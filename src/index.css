@@ -1,0 +1,348 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    font-family: var(--font-sans);
+    background-color: #0B0F19;
+    color: #F1F5F9;
+    width: 100%;
+    max-width: 100%;
+    min-height: 100dvh;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-surface {
+  background: rgba(19, 26, 42, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+@keyframes gift-overlay-lifecycle {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes gift-shockwave {
+  0% {
+    transform: scale(0.18);
+    opacity: 0.95;
+  }
+  65% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes gift-emblem-pop {
+  0% {
+    transform: scale(0.25) rotate(-14deg);
+    opacity: 0;
+  }
+  48% {
+    transform: scale(1.16) rotate(4deg);
+    opacity: 1;
+  }
+  72% {
+    transform: scale(0.95) rotate(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes gift-float {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.05);
+  }
+}
+
+@keyframes gift-banner-rise {
+  0% {
+    transform: translateY(22px) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-gift-lifecycle {
+  animation: gift-overlay-lifecycle 4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-gift-shockwave {
+  animation: gift-shockwave 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-gift-emblem {
+  animation:
+    gift-emblem-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards,
+    gift-float 2.2s ease-in-out 0.55s infinite;
+}
+
+.animate-gift-banner {
+  animation: gift-banner-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+}
+
+@keyframes live-heart-float {
+  0% {
+    transform: translateY(0) translateX(0) scale(0.65);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-28px) translateX(-6px) scale(1.1);
+  }
+  55% {
+    opacity: 0.92;
+    transform: translateY(-120px) translateX(10px) scale(1);
+  }
+  100% {
+    transform: translateY(-240px) translateX(-12px) scale(0.8);
+    opacity: 0;
+  }
+}
+
+.animate-live-heart {
+  animation: live-heart-float 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes eq-wave {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-bar {
+  transform-origin: bottom center;
+  animation: eq-wave 0.9s ease-in-out infinite;
+}
+
+@keyframes voice-halo-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  70% {
+    transform: scale(1.26);
+    opacity: 0.18;
+  }
+  100% {
+    transform: scale(1.34);
+    opacity: 0;
+  }
+}
+
+.animate-voice-ring {
+  animation: voice-halo-ring 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes vip-ribbon-sweep {
+  0% {
+    transform: translateX(100%) scale(0.94);
+    opacity: 0;
+  }
+  12% {
+    transform: translateX(0) scale(1.02);
+    opacity: 1;
+  }
+  84% {
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-28%) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.animate-vip-ribbon {
+  animation: vip-ribbon-sweep 4.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes spotlight-sweep-left {
+  0%, 100% {
+    transform: rotate(-18deg) translateX(-4%);
+    opacity: 0.48;
+  }
+  50% {
+    transform: rotate(-4deg) translateX(6%);
+    opacity: 0.78;
+  }
+}
+
+@keyframes spotlight-sweep-right {
+  0%, 100% {
+    transform: rotate(18deg) translateX(4%);
+    opacity: 0.45;
+  }
+  50% {
+    transform: rotate(4deg) translateX(-6%);
+    opacity: 0.75;
+  }
+}
+
+.animate-spotlight-left {
+  transform-origin: top center;
+  animation: spotlight-sweep-left 7s ease-in-out infinite;
+}
+
+.animate-spotlight-right {
+  transform-origin: top center;
+  animation: spotlight-sweep-right 8.2s ease-in-out infinite;
+}
+
+@keyframes throne-float-3d {
+  0%, 100% {
+    transform: perspective(900px) rotateX(4deg) translateY(0px);
+  }
+  50% {
+    transform: perspective(900px) rotateX(1deg) translateY(-5px);
+  }
+}
+
+.animate-throne-3d {
+  animation: throne-float-3d 4.6s ease-in-out infinite;
+}
+
+@keyframes seat-sit-pop {
+  0% {
+    transform: scale(0.75) translateY(8px);
+    opacity: 0.4;
+  }
+  65% {
+    transform: scale(1.1) translateY(-2px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-seat-pop {
+  animation: seat-sit-pop 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes seat-sparkle-rise {
+  0% {
+    transform: translateY(4px) scale(0.6);
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-28px) scale(1.08);
+    opacity: 0;
+  }
+}
+
+.animate-seat-sparkle {
+  animation: seat-sparkle-rise 1.9s ease-out infinite;
+}
+
+@keyframes coin-rain-fall {
+  0% {
+    transform: translateY(-10vh) rotate(0deg) scale(0.85);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(105vh) rotate(540deg) scale(1);
+    opacity: 0;
+  }
+}
+
+.animate-coin-rain {
+  animation: coin-rain-fall 3.1s linear forwards;
+}
+
+@keyframes sheet-slide-up {
+  0% {
+    transform: translateY(28px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

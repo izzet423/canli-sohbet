@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="az" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="application-name" content="PulTok" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PulTok" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <title>PulTok — Pulsuz Sosial Şəbəkə, Bilik Viktorinası və Əyləncə Platforması</title>
+    <meta name="description" content="PulTok — 100% pulsuz sosial şəbəkə və əyləncə platforması. Video və foto paylaş, Bilik Viktorinası oyna, PulTok Sikkəsi topla və Liderlər Cədvəlində yarış." />
+    <meta property="og:title" content="PulTok — Pulsuz Sosial Şəbəkə və Əyləncə Platforması" />
+    <meta property="og:description" content="Limitsiz paylaşım et, Bilik Viktorinası oyna, virtual hədiyyələr göndər və Top Yaradıcılar sırasında yer al." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="google-adsense-account" content="ca-pub-7306555788309091" />
+    <script>
+      (function () {
+        try {
+          if (window.self === window.top) return;
+          var trusted = ['pultok.com', 'aistudio.google.com', 'localhost', '127.0.0.1'];
+          var suffixes = ['.pultok.com', '.aistudio.google.com', '.googleusercontent.com', '.run.app', '.web.app', '.firebaseapp.com'];
+          var isTrustedHost = function (h) {
+            if (!h) return false;
+            h = h.toLowerCase();
+            if (h === window.location.hostname.toLowerCase()) return true;
+            if (trusted.indexOf(h) !== -1) return true;
+            for (var i = 0; i < suffixes.length; i++) {
+              if (h.slice(-suffixes[i].length) === suffixes[i]) return true;
+            }
+            return false;
+          };
+          var blocked = false;
+          try {
+            if (window.top && window.top.location && isTrustedHost(window.top.location.hostname)) {
+              return;
+            }
+          } catch (e) {}
+          var origins = window.location.ancestorOrigins;
+          if (origins && origins.length > 0) {
+            for (var j = 0; j < origins.length; j++) {
+              var host = new URL(origins[j]).hostname;
+              if (!isTrustedHost(host)) {
+                blocked = true;
+                break;
+              }
+            }
+          } else if (document.referrer) {
+            var refHost = new URL(document.referrer).hostname;
+            if (!isTrustedHost(refHost)) blocked = true;
+          } else if (
+            window.location.hostname.toLowerCase() === 'pultok.com' ||
+            window.location.hostname.toLowerCase().slice(-11) === '.pultok.com'
+          ) {
+            blocked = true;
+          }
+          if (blocked) {
+            try {
+              window.top.location.href = window.self.location.href;
+            } catch (e) {}
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script>
+      (function () {
+        try {
+          var w = window;
+          var nav = w.navigator || {};
+          var ua = nav.userAgent || '';
+          var ref = (document.referrer || '').toLowerCase();
+          var params = new URLSearchParams(w.location.search || '');
+          var modeParam = (
+            params.get('apk') ||
+            params.get('twa') ||
+            params.get('webview') ||
+            params.get('mode') ||
+            ''
+          ).toLowerCase();
+          var isStoredApp = false;
+          try {
+            isStoredApp = w.sessionStorage.getItem('pultok_apk_webview_v1') === '1';
+          } catch (e) {}
+
+          var isAppParam =
+            modeParam === '1' ||
+            modeParam === 'true' ||
+            modeParam === 'apk' ||
+            modeParam === 'webview' ||
+            modeParam === 'twa';
+          var isTwaReferrer = ref.indexOf('android-app://') === 0;
+          var isStandalone =
+            (w.matchMedia &&
+              (w.matchMedia('(display-mode: standalone)').matches ||
+                w.matchMedia('(display-mode: fullscreen)').matches ||
+                w.matchMedia('(display-mode: minimal-ui)').matches)) ||
+            nav.standalone === true;
+          var isWebViewUa =
+            /;\s*wv\)/i.test(ua) ||
+            (/Android/i.test(ua) && /Version\/[\d.]+/i.test(ua) && /Chrome\/[\d.]+/i.test(ua)) ||
+            (/iPhone|iPad|iPod/i.test(ua) && /AppleWebKit/i.test(ua) && !/Safari/i.test(ua));
+          var hasNativeBridge = Boolean(
+            w.ReactNativeWebView ||
+              w.Capacitor ||
+              w.cordova ||
+              w.Android ||
+              w.AndroidInterface ||
+              w.flutter_inappwebview ||
+              w.gonative ||
+              w.median
+          );
+
+          if (isAppParam || isTwaReferrer || isStoredApp || isStandalone || isWebViewUa || hasNativeBridge) {
+            w.__PULTOK_IN_APP__ = true;
+            try {
+              w.sessionStorage.setItem('pultok_apk_webview_v1', '1');
+            } catch (e) {}
+            return;
+          }
+
+          var adScript = document.createElement('script');
+          adScript.async = true;
+          adScript.src =
+            'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7306555788309091';
+          adScript.crossOrigin = 'anonymous';
+          document.head.appendChild(adScript);
+        } catch (e) {}
+      })();
+    </script>
+    <script
+      src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js"
+      defer
+    ></script>
+  </head>
+  <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
+    </script>
+  </body>
+</html>

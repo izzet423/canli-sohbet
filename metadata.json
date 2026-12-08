@@ -1,0 +1,8 @@
+{
+  "name": "PulTok",
+  "description": "PulTok — Azərbaycanın müasir sosial şəbəkə, VIP profil və reklamsız oyun platforması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

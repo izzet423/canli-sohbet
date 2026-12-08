@@ -1,0 +1,35 @@
+{
+  "id": "/",
+  "name": "PulTok",
+  "short_name": "PulTok",
+  "description": "PulTok — 100% pulsuz sosial şəbəkə, canlı yayım, görüntülü zəng və əyləncə platforması.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "az",
+  "gcm_sender_id": "103953800507",
+  "categories": ["social", "entertainment", "games"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
