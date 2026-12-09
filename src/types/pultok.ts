@@ -57,6 +57,8 @@ export interface UserProfile {
   };
   coins: number;
   withdrawableCoins?: number;
+  diamonds?: number;
+  totalCoinsSpent?: number;
   referralCount: number;
   referralCoinsEarned: number;
   birthDate?: string;
@@ -163,6 +165,7 @@ export interface RoomChatMessage {
   senderId: string;
   senderName: string;
   senderUsername: string;
+  senderAvatarUrl?: string;
   senderIsVip?: boolean;
   text: string;
   type: 'chat' | 'system' | 'gift' | 'vip_entry' | 'game' | 'sfx';
@@ -427,7 +430,7 @@ export interface IncomingCallInvite {
   createdAt: number;
 }
 
-export type PaymentMethod = 'm10' | 'binance';
+export type PaymentMethod = 'm10' | 'binance' | 'bank_card';
 
 export type PaymentRegion = 'az' | 'global';
 

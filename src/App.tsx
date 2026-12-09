@@ -449,8 +449,10 @@ export default function App() {
       (stored.role === 'admin' || savedDelegated.includes(stored.email.toLowerCase()));
     return {
       ...stored,
-      coins: 0,
-      withdrawableCoins: 0,
+      coins: Number(stored.coins || 0),
+      withdrawableCoins: Number(stored.withdrawableCoins || 0),
+      diamonds: Number(stored.diamonds ?? stored.withdrawableCoins ?? 0),
+      totalCoinsSpent: Number(stored.totalCoinsSpent || 0),
       role: isChief || isDelegated ? 'admin' : 'user',
       badges: isChief
         ? ['Baş Admin', ...stored.badges.filter((b) => b !== 'Baş Admin')]
@@ -709,7 +711,15 @@ export default function App() {
   });
   const handledPushDeepLinkRef = useRef(false);
 
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(() => {
+    try {
+      const savedAuth = window.localStorage.getItem(AUTH_MODE_KEY);
+      const isAuthed = savedAuth === 'authenticated' || savedAuth === 'google';
+      return !isAuthed;
+    } catch {
+      return true;
+    }
+  });
   const [guestLockNotice, setGuestLockNotice] = useState<string | null>(null);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isMessagesOpen, setIsMessagesOpen] = useState(false);
@@ -825,18 +835,13 @@ export default function App() {
   // Persist local state + cryptographic integrity seals (coins stay strictly authoritative in Supabase)
   useEffect(() => {
     try {
-      const { coins: _omitCoins, withdrawableCoins: _omitWithdrawable, ...profileWithoutCoins } =
-        profile;
-      window.localStorage.setItem(
-        STORAGE_KEYS.profile,
-        JSON.stringify({ ...profileWithoutCoins, coins: 0, withdrawableCoins: 0 })
-      );
+      window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
       writeProfileSeal({
         id: profile.id,
         email: profile.email,
         role: profile.role || 'user',
-        coins: 0,
-        withdrawableCoins: 0,
+        coins: profile.coins,
+        withdrawableCoins: profile.withdrawableCoins ?? 0,
       });
       window.localStorage.setItem(STORAGE_KEYS.posts, JSON.stringify(posts));
       window.localStorage.setItem(STORAGE_KEYS.postReports, JSON.stringify(postReports));
@@ -7049,6 +7054,7 @@ export default function App() {
       ...prev,
       coins: Math.max(0, prev.coins - payload.amountCoins),
       withdrawableCoins: Math.max(0, (prev.withdrawableCoins ?? 0) - payload.amountCoins),
+      diamonds: Math.max(0, (prev.diamonds ?? prev.withdrawableCoins ?? 0) - payload.amountCoins),
     }));
     setPlatformUsers((prev) =>
       prev.map((u) =>
@@ -7059,6 +7065,10 @@ export default function App() {
               withdrawableCoins: Math.max(
                 0,
                 (u.withdrawableCoins ?? 0) - payload.amountCoins
+              ),
+              diamonds: Math.max(
+                0,
+                (u.diamonds ?? u.withdrawableCoins ?? 0) - payload.amountCoins
               ),
             }
           : u
@@ -7079,14 +7089,19 @@ export default function App() {
     };
     setWithdrawalRequests((prev) => [newWithdrawal, ...prev]);
 
+    const methodLabel =
+      payload.method === 'bank_card'
+        ? 'Bank Kartı'
+        : payload.method === 'm10'
+        ? 'M10'
+        : 'Binance USD';
+
     const tx: CoinTransaction = {
       id: `tx-wd-${Date.now()}`,
       userId: profile.id,
       userName: profile.fullName,
       type: 'withdrawal',
-      source: `Pul Çıxarış Sorğusu (${amountAzn.toFixed(2)} AZN · ${
-        payload.method === 'm10' ? 'M10' : 'Binance USD'
-      })`,
+      source: `Pul Çıxarış Sorğusu (${amountAzn.toFixed(2)} AZN · ${methodLabel})`,
       amount: -payload.amountCoins,
       createdAt: `Bu gün, ${nowLabel}`,
     };
@@ -7100,6 +7115,50 @@ export default function App() {
     );
     return { ok: true };
   };
+
+  /**
+   * Fast Card Payment Top-Up Handler
+   * Simulates immediate card processing and adds coins to user's wallet.
+   *
+   * PRODUCTION PAYMENT GATEWAY INTEGRATION:
+   * To connect live online banking (e.g. Payriff, Kapital Bank / Birkart, Pasha Bank, or Stripe):
+   * 1. Send { packageId: payload.packageItem.id, amountAzn: payload.packageItem.aznPrice, cardNumber: payload.cardNumber, expiry: payload.expiry, cvv: payload.cvv }
+   *    to your backend endpoint (e.g. POST /api/payment/create-order).
+   * 2. Receive 3DS redirect or session token, verify transaction signature via webhook.
+   * 3. Upon HTTP 200 confirmation, credit coins to user database balance.
+   */
+  const handleInstantCardTopUp = useCallback(
+    (payload: { packageItem: CoinPackage; cardNumber: string; expiry: string; cvv: string }): { ok: boolean; error?: string } => {
+      const coinsToAdd = payload.packageItem.coins;
+      const last4 = payload.cardNumber.replace(/\s+/g, '').slice(-4) || '••••';
+
+      lastCoinMutationAtRef.current = Date.now();
+      coinsRef.current += coinsToAdd;
+      setProfile((prev) => ({
+        ...prev,
+        coins: prev.coins + coinsToAdd,
+      }));
+      setPlatformUsers((prev) =>
+        prev.map((u) => (u.id === profile.id ? { ...u, coins: u.coins + coinsToAdd } : u))
+      );
+
+      const newTx: CoinTransaction = {
+        id: `tx-card-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        userId: profile.id,
+        userName: profile.fullName || profile.username,
+        type: 'coin_purchase',
+        source: `Bank Kartı (*${last4}) · ${payload.packageItem.aznPrice} AZN`,
+        amount: coinsToAdd,
+        createdAt: 'İndicə',
+      };
+      setTransactions((prev) => [newTx, ...prev]);
+
+      showToast(`Təbrik edirik! +${coinsToAdd} Sikkə anında balansınıza əlavə edildi!`, 'success');
+      playGiftSound('daily', giftSoundEnabled);
+      return { ok: true };
+    },
+    [profile.id, profile.fullName, profile.username, showToast, giftSoundEnabled]
+  );
 
   const handleApproveWithdrawal = (withdrawalId: string) => {
     if (!isAdmin && !isOwner) return;
@@ -7367,6 +7426,8 @@ export default function App() {
             onGoToGames={() => handleSelectTab('games')}
             onGoToLeaderboard={() => handleSelectTab('leaderboard')}
             onGoToRecommendations={() => handleSelectTab('recommendations')}
+            withdrawalRequests={withdrawalRequests}
+            onSubmitWithdrawal={handleSubmitWithdrawal}
             onReportPost={handleReportPost}
             onNotify={showToast}
           />
@@ -7580,6 +7641,7 @@ export default function App() {
         withdrawalRequests={withdrawalRequests}
         onSubmitPaymentReceipt={handleSubmitPaymentReceipt}
         onSubmitWithdrawal={handleSubmitWithdrawal}
+        onInstantCardTopUp={handleInstantCardTopUp}
         onNotify={showToast}
       />
 

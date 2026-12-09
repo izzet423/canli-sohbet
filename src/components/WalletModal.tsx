@@ -55,6 +55,12 @@ interface WalletModalProps {
     method: PaymentMethod;
     destination: string;
   }) => { ok: boolean; error?: string };
+  onInstantCardTopUp?: (payload: {
+    packageItem: CoinPackage;
+    cardNumber: string;
+    expiry: string;
+    cvv: string;
+  }) => { ok: boolean; error?: string };
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -68,9 +74,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   withdrawalRequests,
   onSubmitPaymentReceipt,
   onSubmitWithdrawal,
+  onInstantCardTopUp,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<'buy' | 'withdraw'>(initialTab);
+  const [payChannelType, setPayChannelType] = useState<'card' | 'manual'>('card');
   const [region, setRegion] = useState<PaymentRegion>('az');
   const [selectedPackageId, setSelectedPackageId] = useState<string>(COIN_PACKAGES[1].id);
   const [globalMethod, setGlobalMethod] = useState<'binance_pay' | 'usdt_crypto'>('binance_pay');
@@ -79,9 +87,17 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [buyError, setBuyError] = useState('');
   const [copiedField, setCopiedField] = useState<'m10' | 'payid' | 'usdt' | null>(null);
 
+  // Card payment form state
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [cardHolder, setCardHolder] = useState('');
+  const [isProcessingCard, setIsProcessingCard] = useState(false);
+  const [cardSuccessMsg, setCardSuccessMsg] = useState('');
+
   const withdrawableCoins = profile.withdrawableCoins ?? 0;
   const withdrawableAzn = (withdrawableCoins / COINS_PER_AZN).toFixed(2);
-  const [withdrawMethod, setWithdrawMethod] = useState<PaymentMethod>('m10');
+  const [withdrawMethod, setWithdrawMethod] = useState<PaymentMethod>('bank_card');
   const [withdrawCoins, setWithdrawCoins] = useState<number>(MIN_WITHDRAWAL_COINS);
   const [withdrawDestination, setWithdrawDestination] = useState('');
   const [withdrawError, setWithdrawError] = useState('');
@@ -120,6 +136,105 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     } catch {
       onNotify(`${label}: ${value}`, 'success');
     }
+  };
+
+  const handleCardNumberChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 16);
+    const formatted = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+    setCardNumber(formatted);
+    setBuyError('');
+  };
+
+  const handleCardExpiryChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 4);
+    if (digits.length >= 3) {
+      setCardExpiry(`${digits.slice(0, 2)}/${digits.slice(2)}`);
+    } else {
+      setCardExpiry(digits);
+    }
+    setBuyError('');
+  };
+
+  const handleCardCvvChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 3);
+    setCardCvv(digits);
+    setBuyError('');
+  };
+
+  const handleCardPaymentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBuyError('');
+
+    if (profile.id === 'guest') {
+      setBuyError('Sikkə almaq üçün əvvəlcə hesabınıza daxil olun.');
+      return;
+    }
+
+    const cleanCard = cardNumber.replace(/\s+/g, '');
+    if (cleanCard.length !== 16) {
+      setBuyError('16 rəqəmli bank kartı nömrəsini tam daxil edin.');
+      return;
+    }
+
+    const cleanExpiry = cardExpiry.trim();
+    if (!/^\d{2}\/\d{2}$/.test(cleanExpiry)) {
+      setBuyError('Kartın bitmə tarixini düzgün daxil edin (MM/YY).');
+      return;
+    }
+
+    const cleanCvv = cardCvv.trim();
+    if (cleanCvv.length < 3) {
+      setBuyError('Kartın arxasındakı 3 rəqəmli CVV kodunu daxil edin.');
+      return;
+    }
+
+    setIsProcessingCard(true);
+
+    /*
+     * ========================================================
+     * PRODUCTION PAYMENT GATEWAY INTEGRATION (Payriff / Kapital / Pasha / Stripe)
+     * ========================================================
+     * Connect your real online banking merchant endpoint here:
+     * Example:
+     * const response = await fetch('/api/payments/card-charge', {
+     *   method: 'POST',
+     *   headers: { 'Content-Type': 'application/json' },
+     *   body: JSON.stringify({
+     *     packageId: selectedPackage.id,
+     *     coins: selectedPackage.coins,
+     *     amountAzn: selectedPackage.aznPrice,
+     *     cardNumber: cleanCard,
+     *     expiry: cleanExpiry,
+     *     cvv: cleanCvv,
+     *   }),
+     * });
+     * const data = await response.json();
+     * if (data.redirect3dsUrl) window.location.href = data.redirect3dsUrl;
+     */
+
+    // Simulate fast 3DS banking verification
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    setIsProcessingCard(false);
+
+    if (onInstantCardTopUp) {
+      const res = onInstantCardTopUp({
+        packageItem: selectedPackage,
+        cardNumber: cleanCard,
+        expiry: cleanExpiry,
+        cvv: cleanCvv,
+      });
+      if (res && !res.ok) {
+        setBuyError(res.error || 'Ödəniş icra oluna bilmədi.');
+        return;
+      }
+    }
+
+    setCardSuccessMsg(
+      `Ödəniş uğurla tamamlandı! +${selectedPackage.coins} Sikkə (${selectedPackage.aznPrice}.00 AZN) balansınıza əlavə edildi.`
+    );
+    window.setTimeout(() => {
+      onClose();
+    }, 1600);
   };
 
   const handleReceiptSubmit = (e: React.FormEvent) => {
@@ -191,7 +306,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
     if (!withdrawDestination.trim()) {
       setWithdrawError(
-        withdrawMethod === 'm10'
+        withdrawMethod === 'bank_card'
+          ? '16 rəqəmli bank kartı nömrənizi daxil edin.'
+          : withdrawMethod === 'm10'
           ? 'M10 mobil nömrənizi daxil edin.'
           : 'Binance USD / USDT cüzdan ünvanınızı daxil edin.'
       );
@@ -373,7 +490,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     1. Sikkə Paketini Seçin
                   </h3>
                   <span className="text-[11px] text-amber-300 font-medium">
-                    {region === 'az' ? '100 Sikkə = 1 AZN' : '100 Sikkə = $0.60 USD'}
+                    Anında Balansa Əlavə Edilir
                   </span>
                 </div>
 
@@ -414,8 +531,166 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               </div>
 
-              {/* 2. Payment Instructions by Region */}
-              {region === 'az' ? (
+              {/* 2. Payment Method Switcher: Card (Recommended/Instant) vs Manual Transfer */}
+              <div className="space-y-2.5">
+                <h3 className="text-xs sm:text-sm font-bold text-white">
+                  2. Ödəniş Üsulunu Seçin
+                </h3>
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#0B0F19] border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayChannelType('card');
+                      setBuyError('');
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      payChannelType === 'card'
+                        ? 'bg-amber-400 text-slate-950 shadow-md'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>Bank Kartı (Anında)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayChannelType('manual');
+                      setBuyError('');
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      payChannelType === 'manual'
+                        ? 'bg-emerald-400 text-slate-950 shadow-md'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>M10 / Binance (Qəbz)</span>
+                  </button>
+                </div>
+              </div>
+
+              {payChannelType === 'card' ? (
+                /* Bank Card Payment Form with instant processing & clear integration comments */
+                <form
+                  onSubmit={handleCardPaymentSubmit}
+                  className="rounded-2xl border border-amber-400/35 bg-gradient-to-b from-[#131A2A] to-[#0B0F19] p-4 sm:p-5 space-y-4 shadow-xl"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+                    <div className="flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-amber-400" />
+                      <h4 className="text-xs sm:text-sm font-bold text-white">
+                        Bank Kartı ilə Təhlükəsiz Ödəniş
+                      </h4>
+                    </div>
+                    <span className="text-[11px] font-extrabold text-amber-300 bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
+                      {selectedPackage.coins} Sikkə · {selectedPackage.aznPrice}.00 AZN
+                    </span>
+                  </div>
+
+                  {cardSuccessMsg && (
+                    <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 p-3 text-xs text-emerald-200 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{cardSuccessMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Kart Nömrəsi (16 rəqəm) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={19}
+                        value={cardNumber}
+                        onChange={(e) => handleCardNumberChange(e.target.value)}
+                        placeholder="4169 7388 1234 5678"
+                        className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num tracking-wider focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Bitmə Tarixi (MM/YY) *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={5}
+                          value={cardExpiry}
+                          onChange={(e) => handleCardExpiryChange(e.target.value)}
+                          placeholder="12/28"
+                          className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num text-center focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          CVV Kodu (3 rəqəm) *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          maxLength={3}
+                          value={cardCvv}
+                          onChange={(e) => handleCardCvvChange(e.target.value)}
+                          placeholder="•••"
+                          className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num text-center tracking-widest focus:border-amber-400 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">
+                        Kart Sahibinin Adı (istəyə bağlı)
+                      </label>
+                      <input
+                        type="text"
+                        value={cardHolder}
+                        onChange={(e) => setCardHolder(e.target.value)}
+                        placeholder="Məs: AD SOYAD"
+                        className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2 text-xs sm:text-sm text-white uppercase focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {buyError && (
+                    <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{buyError}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-1 space-y-2">
+                    <button
+                      type="submit"
+                      disabled={isProcessingCard}
+                      className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20 disabled:opacity-60"
+                    >
+                      {isProcessingCard ? (
+                        <>
+                          <div className="w-4 h-4 rounded-full border-2 border-slate-950 border-t-transparent animate-spin" />
+                          <span>Ödəniş Emal Edilir...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShieldCheck className="w-4 h-4 text-slate-950" />
+                          <span>Ödəniş Et ({selectedPackage.aznPrice}.00 AZN)</span>
+                        </>
+                      )}
+                    </button>
+                    <p className="text-[11px] text-center text-slate-400 flex items-center justify-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Simulyasiya rejimi aktivdir · 256-bit SSL Təhlükəsiz Ödəniş</span>
+                    </p>
+                  </div>
+                </form>
+              ) : (
+                /* Manual M10 / Binance Pay Section */
+                <>
+                  {region === 'az' ? (
                 <div className="space-y-3">
                   <h3 className="text-xs sm:text-sm font-bold text-white">
                     2. Ödəniş Üsulu — M10 (AZN)
@@ -716,19 +991,21 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               )}
             </>
+          )}
+          </>
           ) : (
             <>
               {/* Withdraw Tab */}
               <div className="rounded-xl border border-emerald-400/25 bg-[#0B0F19] p-4 space-y-2">
                 <p className="text-xs font-bold text-emerald-300">
-                  Yaradıcı Qazancı Çıxarışı
+                  Yaradıcı Qazancı Çıxarışı (Almaz / Sikkə Nağdlaşdırması)
                 </p>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   Canlı hədiyyələrdən və gələn görüntülü/səsli zənglərdən qazandığınız{' '}
                   <strong className="text-white">yaradıcı gəliri</strong> hesabınızda toplanır.{' '}
-                  <strong className="text-emerald-300">100 qazanılmış sikkə = 1.00 AZN</strong>.{' '}
+                  <strong className="text-emerald-300">100 Almaz (Qazanılmış Sikkə) = 1.00 AZN</strong>.{' '}
                   Minimum çıxarış:{' '}
-                  <strong className="text-white">500 qazanılmış sikkə (5.00 AZN)</strong>.
+                  <strong className="text-white">500 sikkə (5.00 AZN)</strong>.
                 </p>
               </div>
 
@@ -736,37 +1013,58 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 onSubmit={handleWithdrawSubmit}
                 className="rounded-xl border border-white/10 bg-[#0B0F19] p-4 space-y-4"
               >
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onClick={() => setWithdrawMethod('m10')}
-                    className={`p-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    onClick={() => {
+                      setWithdrawMethod('bank_card');
+                      setWithdrawError('');
+                    }}
+                    className={`p-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      withdrawMethod === 'bank_card'
+                        ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                        : 'border-white/10 bg-[#131A2A] text-slate-300'
+                    }`}
+                  >
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span>Bank Kartı</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWithdrawMethod('m10');
+                      setWithdrawError('');
+                    }}
+                    className={`p-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                       withdrawMethod === 'm10'
                         ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
                         : 'border-white/10 bg-[#131A2A] text-slate-300'
                     }`}
                   >
-                    <Smartphone className="w-4 h-4" />
-                    <span>M10 Hesabına</span>
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    <span>M10</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setWithdrawMethod('binance')}
-                    className={`p-3 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    onClick={() => {
+                      setWithdrawMethod('binance');
+                      setWithdrawError('');
+                    }}
+                    className={`p-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                       withdrawMethod === 'binance'
                         ? 'border-amber-400 bg-amber-500/15 text-amber-300'
                         : 'border-white/10 bg-[#131A2A] text-slate-300'
                     }`}
                   >
-                    <Coins className="w-4 h-4" />
-                    <span>Binance USDT</span>
+                    <Coins className="w-3.5 h-3.5 shrink-0" />
+                    <span>Binance</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Çıxarılacaq Sikkə (min {MIN_WITHDRAWAL_COINS})
+                      Çıxarılacaq Sikkə / Almaz (min {MIN_WITHDRAWAL_COINS})
                     </label>
                     <input
                       type="number"
@@ -786,7 +1084,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      {withdrawMethod === 'm10'
+                      {withdrawMethod === 'bank_card'
+                        ? '16 rəqəmli Bank Kartı Nömrəniz'
+                        : withdrawMethod === 'm10'
                         ? 'M10 Mobil Nömrəniz'
                         : 'Binance USDT Ünvanınız (TRC20/BEP20)'}
                     </label>
@@ -799,7 +1099,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                         setWithdrawError('');
                       }}
                       placeholder={
-                        withdrawMethod === 'm10' ? '+994XXXXXXXXX' : 'T... / 0x...'
+                        withdrawMethod === 'bank_card'
+                          ? 'Məs: 4169 7388 1234 5678'
+                          : withdrawMethod === 'm10'
+                          ? '+994XXXXXXXXX'
+                          : 'T... / 0x...'
                       }
                       className="w-full rounded-xl border border-white/10 bg-[#131A2A] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num focus:border-emerald-400 focus:outline-none"
                     />

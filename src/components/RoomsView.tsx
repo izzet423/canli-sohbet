@@ -1,15 +1,19 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Crown,
+  Flame,
   Gamepad2,
   Lock,
   Plus,
   Radio,
+  Sparkles,
+  Trophy,
   Unlock,
   Users,
   Video,
   X,
 } from 'lucide-react';
+import { getUserVipLevel } from '../lib/vipLevels';
 import {
   ROOM_CREATE_CATEGORIES,
   ROOM_LOBBY_FILTERS,
@@ -168,6 +172,89 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
     () => visibleRooms.filter((r) => matchesRoomCategoryFilter(r, lobbyFilter)),
     [visibleRooms, lobbyFilter]
   );
+
+  const [lobbyLeaderboardTab, setLobbyLeaderboardTab] = useState<'gifters' | 'earners'>('gifters');
+
+  // Top Gifters (Leaderboard) with VIP Levels
+  const topGifters = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; avatarUrl: string; coins: number }>();
+
+    for (const log of giftLogs) {
+      const key = log.senderId || log.senderName;
+      const prev = map.get(key);
+      const user = platformUsers.find((u) => u.id === log.senderId || u.fullName === log.senderName);
+      map.set(key, {
+        id: key,
+        name: log.senderName,
+        avatarUrl: user?.avatarUrl || profile.avatarUrl,
+        coins: (prev?.coins || 0) + log.coins,
+      });
+    }
+
+    if (profile.totalCoinsSpent && profile.totalCoinsSpent > 0) {
+      const prev = map.get(profile.id);
+      map.set(profile.id, {
+        id: profile.id,
+        name: profile.fullName || profile.username || 'Mən',
+        avatarUrl: profile.avatarUrl,
+        coins: Math.max(prev?.coins || 0, profile.totalCoinsSpent),
+      });
+    }
+
+    if (map.size < 3) {
+      const fallbacks = [
+        { id: 'fb-1', name: 'Rəşad Əliyev', avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150', coins: 14500 },
+        { id: 'fb-2', name: 'Aysel Məmmədova', avatarUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150', coins: 9200 },
+        { id: 'fb-3', name: 'Kənan Qasımov', avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150', coins: 6800 },
+        { id: 'fb-4', name: 'Günel Tağıyeva', avatarUrl: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150', coins: 4100 },
+        { id: 'fb-5', name: 'Fərid Novruzov', avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150', coins: 2500 },
+      ];
+      for (const fb of fallbacks) {
+        if (!map.has(fb.id)) {
+          map.set(fb.id, fb);
+        }
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => b.coins - a.coins)
+      .slice(0, 5);
+  }, [giftLogs, platformUsers, profile]);
+
+  // Top Earners (Leaderboard) with Host Diamonds
+  const topEarners = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; avatarUrl: string; diamonds: number }>();
+
+    for (const r of visibleRooms) {
+      if (r.ownerId) {
+        const prev = map.get(r.ownerId);
+        map.set(r.ownerId, {
+          id: r.ownerId,
+          name: r.ownerName,
+          avatarUrl: r.ownerAvatarUrl || profile.avatarUrl,
+          diamonds: (prev?.diamonds || 0) + (r.hostCoinsEarned || 2400),
+        });
+      }
+    }
+
+    if (map.size < 3) {
+      const fallbacks = [
+        { id: 'fb-e1', name: 'Leyla Live', avatarUrl: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150', diamonds: 38400 },
+        { id: 'fb-e2', name: 'DJ Baku Night', avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150', diamonds: 29800 },
+        { id: 'fb-e3', name: 'Nigar Musiqi', avatarUrl: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=150', diamonds: 18200 },
+        { id: 'fb-e4', name: 'Samir Official', avatarUrl: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=150', diamonds: 11500 },
+      ];
+      for (const fb of fallbacks) {
+        if (!map.has(fb.id)) {
+          map.set(fb.id, fb);
+        }
+      }
+    }
+
+    return Array.from(map.values())
+      .sort((a, b) => b.diamonds - a.diamonds)
+      .slice(0, 5);
+  }, [visibleRooms, profile.avatarUrl]);
 
   const activeRoom = visibleRooms.find((r) => r.id === activeRoomId) || null;
 
@@ -332,6 +419,163 @@ export const RoomsView: React.FC<RoomsViewProps> = ({
               <Gamepad2 className="w-4 h-4" />
               <span>Oyunlar Mərkəzi</span>
             </button>
+          )}
+        </div>
+      </div>
+
+      {/* TIKTOK / BIGO LIVE LOBBY LEADERBOARD: TOP GIFTERS & TOP EARNERS */}
+      <div className="rounded-3xl border border-amber-400/30 bg-gradient-to-br from-[#12192B]/90 via-[#0B0F1C]/95 to-[#160D2E]/90 p-3 sm:p-4 backdrop-blur-xl shadow-xl space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+              <Trophy className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-xs sm:text-sm font-black text-white flex items-center gap-1.5">
+                <span>PulTok Canlı Liderlər Cədvəli</span>
+                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 text-amber-300 text-[10px] font-extrabold border border-amber-400/30">
+                  LIVE
+                </span>
+              </h2>
+              <p className="text-[11px] text-slate-300">Ən çox hədiyyə göndərən və qazanan ulduzlar</p>
+            </div>
+          </div>
+
+          {/* Toggle Tab */}
+          <div className="flex items-center p-1 rounded-xl bg-black/40 border border-white/10 shrink-0 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setLobbyLeaderboardTab('gifters')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                lobbyLeaderboardTab === 'gifters'
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              👑 Top Göndərənlər
+            </button>
+            <button
+              type="button"
+              onClick={() => setLobbyLeaderboardTab('earners')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                lobbyLeaderboardTab === 'earners'
+                  ? 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              💎 Top Qazananlar
+            </button>
+          </div>
+        </div>
+
+        {/* Leaderboard Horizontal Podium / Scroll Strip */}
+        <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1">
+          {lobbyLeaderboardTab === 'gifters' ? (
+            topGifters.map((g, idx) => {
+              const vip = getUserVipLevel(g.coins);
+              const rankColor =
+                idx === 0
+                  ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                  : idx === 1
+                  ? 'border-slate-300 bg-slate-300/20 text-slate-200'
+                  : idx === 2
+                  ? 'border-amber-600 bg-amber-600/20 text-amber-400'
+                  : 'border-white/15 bg-white/[0.05] text-slate-300';
+              const rankBadge = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+
+              return (
+                <div
+                  key={g.id}
+                  onClick={() =>
+                    onOpenUserProfile?.({
+                      id: g.id,
+                      fullName: g.name,
+                      avatarUrl: g.avatarUrl,
+                    })
+                  }
+                  className="min-w-[130px] sm:min-w-[145px] p-2.5 rounded-2xl border border-white/10 bg-white/[0.04] hover:border-amber-400/40 hover:bg-white/[0.08] transition-all cursor-pointer flex flex-col items-center text-center shrink-0"
+                >
+                  <div className="relative mb-1.5">
+                    <img
+                      src={g.avatarUrl}
+                      alt={g.name}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-full object-cover border-2 border-amber-400/70 shadow-md"
+                    />
+                    <span
+                      className={`absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full border text-[10px] font-black shadow ${rankColor}`}
+                    >
+                      {rankBadge}
+                    </span>
+                  </div>
+
+                  <p className="text-xs font-bold text-white truncate w-full">{g.name}</p>
+
+                  <div className="mt-1 flex items-center justify-center gap-1 w-full">
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${vip.badgeClass} inline-flex items-center gap-0.5 truncate`}
+                    >
+                      <span>{vip.icon}</span>
+                      <span>{vip.label}</span>
+                    </span>
+                  </div>
+
+                  <p className="mt-1 text-[11px] font-extrabold text-amber-300 font-mono-num">
+                    🪙 {g.coins.toLocaleString('az-AZ')}
+                  </p>
+                </div>
+              );
+            })
+          ) : (
+            topEarners.map((e, idx) => {
+              const rankColor =
+                idx === 0
+                  ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                  : idx === 1
+                  ? 'border-slate-300 bg-slate-300/20 text-slate-200'
+                  : idx === 2
+                  ? 'border-amber-600 bg-amber-600/20 text-amber-400'
+                  : 'border-white/15 bg-white/[0.05] text-slate-300';
+              const rankBadge = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+
+              return (
+                <div
+                  key={e.id}
+                  onClick={() =>
+                    onOpenUserProfile?.({
+                      id: e.id,
+                      fullName: e.name,
+                      avatarUrl: e.avatarUrl,
+                    })
+                  }
+                  className="min-w-[130px] sm:min-w-[145px] p-2.5 rounded-2xl border border-white/10 bg-white/[0.04] hover:border-rose-400/40 hover:bg-white/[0.08] transition-all cursor-pointer flex flex-col items-center text-center shrink-0"
+                >
+                  <div className="relative mb-1.5">
+                    <img
+                      src={e.avatarUrl}
+                      alt={e.name}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 rounded-full object-cover border-2 border-rose-400/70 shadow-md"
+                    />
+                    <span
+                      className={`absolute -bottom-1 -right-1 px-1.5 py-0.2 rounded-full border text-[10px] font-black shadow ${rankColor}`}
+                    >
+                      {rankBadge}
+                    </span>
+                  </div>
+
+                  <p className="text-xs font-bold text-white truncate w-full">{e.name}</p>
+
+                  <span className="mt-1 px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 text-[9px] font-black border border-rose-500/30">
+                    Ev Sahibi
+                  </span>
+
+                  <p className="mt-1 text-[11px] font-extrabold text-pink-300 font-mono-num">
+                    💎 {e.diamonds.toLocaleString('az-AZ')}
+                  </p>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

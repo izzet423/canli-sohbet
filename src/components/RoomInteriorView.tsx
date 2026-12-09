@@ -24,14 +24,17 @@ import {
   Smile,
   Sparkles,
   Swords,
+  Trophy,
   Unlock,
   Upload,
+  UserMinus,
   Users,
   Video,
   VideoOff,
   Volume2,
   X,
 } from 'lucide-react';
+import { getUserVipLevel } from '../lib/vipLevels';
 import { playGiftSound, playRoomSoundEffect, playVipSeatChime } from '../lib/giftAudio';
 import {
   ONLINE_MUSIC_STREAMS,
@@ -326,6 +329,21 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   const [isZegoGiftDrawerOpen, setIsZegoGiftDrawerOpen] = useState(false);
   const [activeGiftOverlay, setActiveGiftOverlay] = useState<ZegoGiftEvent | null>(null);
 
+  // PK Winner celebration overlay state
+  const [pkWinnerOverlay, setPkWinnerOverlay] = useState<{
+    winner: 'blue' | 'pink' | 'draw';
+    blueScore: number;
+    pinkScore: number;
+  } | null>(null);
+
+  // Host moderation target user state
+  const [moderationTargetUser, setModerationTargetUser] = useState<{
+    id: string;
+    name: string;
+    avatarUrl?: string;
+  } | null>(null);
+  const prevPkLiveRef = useRef<boolean>(false);
+
   // Real 24/7 Synced Online Music Streams & Optional Local MP3 Player
   const djAudioRef = useRef<HTMLAudioElement | null>(null);
   const djFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -429,18 +447,86 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
 
   const handleZegoInRoomCommand = useCallback(
     (_fromUser: { userID: string; userName?: string }, rawCommand: string) => {
+      // 1. Process host moderation actions
+      try {
+        const parsed = JSON.parse(rawCommand);
+        if (parsed && parsed.type === 'MODERATION') {
+          const myId = profile.id;
+          const myCleanId = cleanZegoUserId(profile.id);
+          const isTargetMe =
+            parsed.targetUserId === myId ||
+            parsed.cleanTargetUserId === myCleanId ||
+            parsed.targetUserId === myCleanId;
+
+          if (isTargetMe) {
+            if (parsed.action === 'mute') {
+              zegoMicControlRef.current?.(false);
+              setZegoMicOn(false);
+              onNotify('Otaq sahibi mikrofonunuzu bağladı.', 'error');
+            } else if (parsed.action === 'invite_cohost') {
+              zegoMicControlRef.current?.(true);
+              setZegoMicOn(true);
+              onNotify(
+                `🎙️ ${parsed.hostName || 'Otaq sahibi'} sizi səhnəyə (mikrofona) dəvət etdi!`,
+                'success'
+              );
+              // Auto-join an available seat
+              const freeSeat = room.seats.find((s) => !s.occupantId && !s.isLocked);
+              if (freeSeat) {
+                onJoinLeaveSeat(room.id, freeSeat.seatNumber);
+              }
+            } else if (parsed.action === 'kick') {
+              onNotify('🚫 Otaq sahibi sizi otaqdan çıxardı.', 'error');
+              zegoLeaveRef.current?.();
+              onExitRoom();
+            }
+            return;
+          }
+        }
+      } catch {
+        // Not a JSON command, continue to gift parsing
+      }
+
+      // 2. Process virtual gift broadcasts
       const parsedGift = parseZegoGiftCommand(rawCommand);
       if (parsedGift) {
         triggerGiftCelebration(parsedGift);
       }
     },
-    [triggerGiftCelebration]
+    [profile.id, onNotify, room.seats, room.id, onJoinLeaveSeat, onExitRoom, triggerGiftCelebration]
   );
 
   const handleAddTestCoins = useCallback(() => {
     setRoomCoins((prev) => prev + 500);
     onNotify('+500 test sikkəsi balansa əlavə edildi!', 'success');
   }, [onNotify]);
+
+  const handleExecuteModeration = useCallback(
+    (action: 'mute' | 'invite_cohost' | 'kick') => {
+      if (!moderationTargetUser) return;
+      const target = moderationTargetUser;
+      setModerationTargetUser(null);
+
+      const payload = {
+        type: 'MODERATION',
+        action,
+        targetUserId: target.id,
+        cleanTargetUserId: cleanZegoUserId(target.id),
+        hostName: profile.fullName || profile.username || 'Otaq Sahibi',
+      };
+
+      void zegoCommandRef.current?.(JSON.stringify(payload));
+
+      if (action === 'mute') {
+        onNotify(`${target.name} istifadəçisinin səsi bağlandı.`);
+      } else if (action === 'invite_cohost') {
+        onNotify(`${target.name} səhnəyə və mikrofona dəvət edildi.`, 'success');
+      } else if (action === 'kick') {
+        onNotify(`${target.name} otaqdan çıxarıldı.`, 'error');
+      }
+    },
+    [moderationTargetUser, profile.fullName, profile.username, onNotify]
+  );
 
   const handleSendZegoGift = useCallback(
     (gift: ZegoRoomGiftItem) => {
@@ -914,6 +1000,131 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   const pkCountdownLabel = `${Math.floor(pkRemainingSec / 60)
     .toString()
     .padStart(2, '0')}:${(pkRemainingSec % 60).toString().padStart(2, '0')}`;
+
+  // Automatically trigger PK Winner celebration when battle countdown expires
+  useEffect(() => {
+    if (prevPkLiveRef.current && !pkIsLive && pkBattle) {
+      const winner: 'blue' | 'pink' | 'draw' =
+        pkBlueScore > pkPinkScore ? 'blue' : pkPinkScore > pkBlueScore ? 'pink' : 'draw';
+      setPkWinnerOverlay({ winner, blueScore: pkBlueScore, pinkScore: pkPinkScore });
+      playGiftSound('luxury', giftSoundEnabled);
+    }
+    prevPkLiveRef.current = pkIsLive;
+  }, [pkIsLive, pkBattle, pkBlueScore, pkPinkScore, giftSoundEnabled]);
+
+  // User spent map for VIP Level calculation
+  const userSpentMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const log of giftLogs) {
+      if (log.senderId) {
+        map.set(log.senderId, (map.get(log.senderId) || 0) + (log.coins || 0));
+      }
+    }
+    if (profile.id) {
+      map.set(profile.id, Math.max(map.get(profile.id) || 0, profile.totalCoinsSpent || 0));
+    }
+    return map;
+  }, [giftLogs, profile]);
+
+  // Complete list of room participants for Host Moderation
+  const roomParticipantsList = useMemo(() => {
+    const list: Array<{ id: string; name: string; avatarUrl: string; isHost?: boolean; inSeat?: number }> = [];
+    const seen = new Set<string>();
+
+    if (room.ownerId) {
+      seen.add(room.ownerId);
+      list.push({
+        id: room.ownerId,
+        name: room.ownerName || 'Otaq Sahibi',
+        avatarUrl: room.ownerAvatarUrl || profile.avatarUrl,
+        isHost: true,
+      });
+    }
+
+    for (const s of eightSeats) {
+      if (s.occupantId && !seen.has(s.occupantId)) {
+        seen.add(s.occupantId);
+        list.push({
+          id: s.occupantId,
+          name: s.occupantName || 'İştirakçı',
+          avatarUrl: s.occupantAvatarUrl || profile.avatarUrl,
+          inSeat: s.seatNumber,
+        });
+      }
+    }
+
+    if (profile.id && !seen.has(profile.id)) {
+      seen.add(profile.id);
+      list.push({
+        id: profile.id,
+        name: profile.fullName || profile.username || 'Mən',
+        avatarUrl: profile.avatarUrl,
+      });
+    }
+
+    for (const msg of room.messages) {
+      if (msg.senderId && !seen.has(msg.senderId)) {
+        seen.add(msg.senderId);
+        list.push({
+          id: msg.senderId,
+          name: msg.senderName,
+          avatarUrl: msg.senderAvatarUrl || profile.avatarUrl,
+        });
+      }
+    }
+
+    for (const u of platformUsers) {
+      if (!seen.has(u.id) && list.length < Math.max(room.participantCount, 6)) {
+        seen.add(u.id);
+        list.push({
+          id: u.id,
+          name: u.fullName || u.username,
+          avatarUrl: u.avatarUrl,
+        });
+      }
+    }
+
+    return list;
+  }, [room.ownerId, room.ownerName, room.ownerAvatarUrl, room.messages, room.participantCount, eightSeats, profile, platformUsers]);
+
+  // Host Moderation Action Executor (Mute, Invite, Kick via Zego command)
+  const handleHostModerationAction = async (
+    targetUserId: string,
+    targetUserName: string,
+    action: 'mute' | 'invite_cohost' | 'kick'
+  ) => {
+    if (!isHostOrAdmin) return;
+    const cleanTarget = cleanZegoUserId(targetUserId);
+
+    const payload = {
+      type: 'MODERATION',
+      action,
+      targetUserId,
+      cleanTargetUserId: cleanTarget,
+      targetUserName,
+      hostName: profile.fullName || profile.username || 'Otaq Sahibi',
+      timestamp: Date.now(),
+    };
+
+    try {
+      await zegoCommandRef.current?.(JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+
+    if (action === 'kick') {
+      const occupiedSeat = eightSeats.find((s) => s.occupantId === targetUserId);
+      if (occupiedSeat) {
+        onJoinLeaveSeat(room.id, occupiedSeat.seatNumber);
+      }
+      onNotify(`${targetUserName} otaqdan çıxarıldı.`, 'success');
+    } else if (action === 'mute') {
+      onNotify(`${targetUserName} üçün səs bağlandı.`, 'success');
+    } else if (action === 'invite_cohost') {
+      onNotify(`${targetUserName} səhnəyə (mikrofona) dəvət edildi.`, 'success');
+    }
+    setModerationTargetUser(null);
+  };
 
   const shortRoomId = formatShortRoomId(room.id);
 
@@ -1918,22 +2129,22 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
         </section>
       )}
 
-      {/* MOBILE-FIRST SAFE-AREA BOTTOM ACTION BAR (Mikrofon, Kamera, Çat, İştirakçılar, Hədiyyə) */}
-      <footer className="relative z-30 shrink-0 w-full px-2.5 sm:px-5 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/80 backdrop-blur-2xl">
-        <div className="grid grid-cols-5 sm:flex sm:items-center sm:justify-center gap-1.5 sm:gap-3 max-w-2xl mx-auto">
+      {/* MOBILE-FIRST SAFE-AREA BOTTOM ACTION BAR (Mikrofon, Kamera, Çat, PK, İştirakçılar, Hədiyyə) */}
+      <footer className="relative z-30 shrink-0 w-full px-2 sm:px-4 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/85 backdrop-blur-2xl">
+        <div className="grid grid-cols-6 sm:flex sm:items-center sm:justify-center gap-1 sm:gap-2.5 max-w-2xl mx-auto">
           {/* Mikrofon */}
           <button
             type="button"
             onClick={handleToggleBottomMic}
             aria-label={effectiveMicOn ? 'Mikrofonu söndür' : 'Mikrofonu aç'}
-            className={`min-h-[46px] px-2 sm:px-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
+            className={`min-h-[46px] px-1 sm:px-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
               effectiveMicOn
                 ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                 : 'border-rose-400/60 bg-rose-600/80 text-white'
             }`}
           >
             {effectiveMicOn ? <Mic className="w-4 h-4 shrink-0" /> : <MicOff className="w-4 h-4 shrink-0" />}
-            <span className="text-[10px] sm:text-xs font-bold leading-none">
+            <span className="text-[9px] sm:text-xs font-bold leading-none">
               {effectiveMicOn ? 'Mikrofon' : 'Səssiz'}
             </span>
           </button>
@@ -1943,14 +2154,14 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             type="button"
             onClick={handleToggleBottomCam}
             aria-label={effectiveCamOn ? 'Kameranı söndür' : 'Kameranı aç'}
-            className={`min-h-[46px] px-2 sm:px-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
+            className={`min-h-[46px] px-1 sm:px-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
               effectiveCamOn
                 ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
                 : 'border-white/15 bg-white/[0.08] text-slate-300 hover:bg-white/15'
             }`}
           >
             {effectiveCamOn ? <Video className="w-4 h-4 shrink-0" /> : <VideoOff className="w-4 h-4 shrink-0" />}
-            <span className="text-[10px] sm:text-xs font-bold leading-none">
+            <span className="text-[9px] sm:text-xs font-bold leading-none">
               Kamera
             </span>
           </button>
@@ -1960,15 +2171,42 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             type="button"
             onClick={() => setIsChatDrawerOpen(true)}
             aria-label="Canlı Çatı Aç"
-            className="relative min-h-[46px] px-2 sm:px-4 rounded-2xl border border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95"
+            className="relative min-h-[46px] px-1 sm:px-3 rounded-2xl border border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95"
           >
             <MessageCircle className="w-4 h-4 text-amber-300 shrink-0" />
-            <span className="text-[10px] sm:text-xs font-bold leading-none">Çat</span>
+            <span className="text-[9px] sm:text-xs font-bold leading-none">Çat</span>
             {unreadChatCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow">
+              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center shadow">
                 {unreadChatCount > 9 ? '9+' : unreadChatCount}
               </span>
             )}
+          </button>
+
+          {/* PK Savaşı (1v1 Battle) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (isHostOrAdmin) {
+                onToggleRoomPkBattle?.(room.id, 180);
+              } else {
+                onNotify(
+                  pkIsLive
+                    ? `PK Savaşı gedir! Qalan vaxt: ${pkCountdownLabel}`
+                    : 'PK döyüşünü yalnız otaq sahibi başlada bilər.'
+                );
+              }
+            }}
+            aria-label={pkIsLive ? 'PK Döyüşü Aktivdir' : 'PK Başlat'}
+            className={`min-h-[46px] px-1 sm:px-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
+              pkIsLive
+                ? 'border-rose-400 bg-rose-600/90 text-white animate-pulse shadow-[0_0_15px_rgba(244,63,94,0.6)]'
+                : 'border-amber-400/40 bg-gradient-to-br from-indigo-950/90 via-purple-950/80 to-slate-900 text-amber-300 hover:border-amber-400/70'
+            }`}
+          >
+            <Swords className="w-4 h-4 shrink-0 text-amber-300" />
+            <span className="text-[9px] sm:text-xs font-black leading-none">
+              {pkIsLive ? pkCountdownLabel : 'PK'}
+            </span>
           </button>
 
           {/* İştirakçılar / Alətlər Drawer */}
@@ -1976,10 +2214,10 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             type="button"
             onClick={() => setIsParticipantsDrawerOpen(true)}
             aria-label="İştirakçılar və Otaq Paneli"
-            className="min-h-[46px] px-2 sm:px-4 rounded-2xl border border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95"
+            className="min-h-[46px] px-1 sm:px-3 rounded-2xl border border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95"
           >
             <Users className="w-4 h-4 text-purple-300 shrink-0" />
-            <span className="text-[10px] sm:text-xs font-bold leading-none truncate max-w-full">
+            <span className="text-[9px] sm:text-xs font-bold leading-none truncate max-w-full">
               İştirakçı
             </span>
           </button>
@@ -1989,10 +2227,10 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             type="button"
             onClick={() => setIsZegoGiftDrawerOpen(true)}
             aria-label="Hədiyyə Göndər"
-            className="min-h-[46px] px-2 sm:px-5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all hover:brightness-105 active:scale-95 shadow-[0_0_20px_rgba(251,191,36,0.45)]"
+            className="min-h-[46px] px-1 sm:px-4 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all hover:brightness-105 active:scale-95 shadow-[0_0_20px_rgba(251,191,36,0.45)]"
           >
             <Gift className="w-4 h-4 shrink-0 stroke-[2.3]" />
-            <span className="text-[10px] sm:text-xs font-extrabold leading-none">Hədiyyə</span>
+            <span className="text-[9px] sm:text-xs font-extrabold leading-none">Hədiyyə</span>
           </button>
         </div>
       </footer>
@@ -2097,10 +2335,18 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
                     );
                   }
                   const nameColor = getUsernameColorClass(msg.senderId || msg.senderName);
+                  const senderSpent = userSpentMap.get(msg.senderId) || 0;
+                  const vipLvl = getUserVipLevel(senderSpent);
                   return (
                     <div key={msg.id} className="flex items-start">
                       <div className="max-w-full rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs sm:text-[13px] text-slate-100 leading-snug">
                         <span className="inline-flex items-center gap-1 mr-1.5 align-baseline">
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${vipLvl.badgeClass} inline-flex items-center gap-0.5`}
+                          >
+                            <span>{vipLvl.icon}</span>
+                            <span>{vipLvl.label}</span>
+                          </span>
                           {msg.senderIsVip && (
                             <span className="inline-flex items-center gap-0.5 text-amber-300 font-extrabold text-[10px]">
                               <Crown className="w-3 h-3 text-amber-300" />
@@ -2288,6 +2534,89 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
                           {isOccupied ? (isMine ? 'Siz' : seat.occupantName?.split(' ')[0]) : `#${seat.seatNumber}`}
                         </span>
                       </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Active Participants List with Host Moderation */}
+              <div className="space-y-2 pt-2 border-t border-white/10">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-200">
+                    Otaq İştirakçıları ({roomParticipantsList.length})
+                  </span>
+                  {isHostOrAdmin && (
+                    <span className="text-[10px] text-amber-300 font-semibold">
+                      İdarə etmək üçün toxunun
+                    </span>
+                  )}
+                </div>
+
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  {roomParticipantsList.map((p) => {
+                    const isMe = p.id === profile.id;
+                    const spent = userSpentMap.get(p.id) || 0;
+                    const vipLvl = getUserVipLevel(spent);
+
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => {
+                          if (isHostOrAdmin && !isMe && !p.isHost) {
+                            setModerationTargetUser(p);
+                          }
+                        }}
+                        className={`rounded-xl border p-2 flex items-center justify-between gap-2 transition-colors ${
+                          isHostOrAdmin && !isMe && !p.isHost
+                            ? 'border-white/10 bg-white/[0.04] hover:border-amber-400/40 hover:bg-white/[0.08] cursor-pointer'
+                            : 'border-white/5 bg-white/[0.02]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={p.avatarUrl}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            className="w-8 h-8 rounded-full object-cover border border-white/20 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-xs font-bold text-white truncate">{p.name}</p>
+                              {p.isHost && (
+                                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 text-amber-300 text-[9px] font-black border border-amber-400/40">
+                                  HOST
+                                </span>
+                              )}
+                              {p.inSeat && (
+                                <span className="px-1.5 py-0.2 rounded bg-purple-500/20 text-purple-300 text-[9px] font-bold border border-purple-400/30">
+                                  #{p.inSeat} Kürsü
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${vipLvl.badgeClass} inline-flex items-center gap-0.5`}
+                              >
+                                <span>{vipLvl.icon}</span>
+                                <span>{vipLvl.label}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isHostOrAdmin && !isMe && !p.isHost && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setModerationTargetUser(p);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[10px] font-bold hover:bg-amber-400/25 shrink-0 cursor-pointer"
+                          >
+                            İdarə Et
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -2911,6 +3240,147 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* CANLI PK QALİBİ POPUP ANIMASIYASI */}
+      {pkWinnerOverlay && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="relative w-full max-w-sm rounded-3xl border-2 border-amber-400 bg-gradient-to-b from-[#1C1236] via-[#0E0720] to-[#070B16] p-6 text-center shadow-[0_0_50px_rgba(251,191,36,0.5)] overflow-hidden">
+            <div className="absolute -top-12 -left-12 w-36 h-36 rounded-full bg-amber-400/20 blur-2xl pointer-events-none" />
+            <div className="absolute -bottom-12 -right-12 w-36 h-36 rounded-full bg-rose-500/20 blur-2xl pointer-events-none" />
+
+            <div className="mx-auto w-20 h-20 rounded-full bg-gradient-to-tr from-amber-400 to-yellow-300 flex items-center justify-center text-slate-950 shadow-2xl mb-4 animate-bounce">
+              <Trophy className="w-10 h-10" />
+            </div>
+
+            <span className="px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-300 text-xs font-black uppercase tracking-wider inline-block mb-2">
+              🏆 Canlı PK Nəticəsi
+            </span>
+
+            <h3 className="font-display text-xl sm:text-2xl font-black text-white mb-2">
+              {pkWinnerOverlay.winner === 'blue'
+                ? '🔵 MAVİ KOMANDA QALİB GƏLDİ!'
+                : pkWinnerOverlay.winner === 'pink'
+                ? '🔴 ÇƏHRAYI KOMANDA QALİB GƏLDİ!'
+                : '🤝 BƏRABƏRƏ BİTDİ!'}
+            </h3>
+
+            <div className="flex items-center justify-center gap-4 my-4 py-2 px-4 rounded-2xl bg-white/[0.06] border border-white/10 font-mono-num text-lg font-black">
+              <span className="text-sky-400">🔵 {pkWinnerOverlay.blueScore}</span>
+              <span className="text-slate-500">VS</span>
+              <span className="text-rose-400">{pkWinnerOverlay.pinkScore} 🔴</span>
+            </div>
+
+            <p className="text-xs text-slate-300 mb-5">
+              Təbriklər! Bütün hədiyyə göndərən və dəstək olan iştirakçılara təşəkkür edirik!
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setPkWinnerOverlay(null)}
+              className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-sm font-black hover:brightness-105 active:scale-95 shadow-[0_0_20px_rgba(251,191,36,0.4)] cursor-pointer"
+            >
+              Əla, Davam Et!
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* HOST MODERATION ACTION MODAL (Mute, Səhnəyə Dəvət, Otaqdan Çıxar) */}
+      {moderationTargetUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setModerationTargetUser(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-white/15 bg-gradient-to-b from-[#151B2E] to-[#0A0F20] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl animate-sheet-up space-y-4"
+          >
+            <div className="w-10 h-1 rounded-full bg-white/20 mx-auto sm:hidden" />
+
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <img
+                  src={moderationTargetUser.avatarUrl || profile.avatarUrl}
+                  alt={moderationTargetUser.name}
+                  className="w-12 h-12 rounded-full object-cover border-2 border-amber-400"
+                />
+                <div>
+                  <h4 className="text-base font-bold text-white">{moderationTargetUser.name}</h4>
+                  <p className="text-xs text-amber-300 font-semibold">Otaq İştirakçısı İdarəetməsi</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModerationTargetUser(null)}
+                className="w-8 h-8 rounded-full bg-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 pt-2">
+              {/* Co-host / Mikrofon ver */}
+              <button
+                type="button"
+                onClick={() => handleExecuteModeration('invite_cohost')}
+                className="min-h-[48px] px-4 rounded-xl border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-sm font-bold flex items-center gap-3 hover:bg-emerald-500/25 active:scale-98 cursor-pointer"
+              >
+                <Mic className="w-5 h-5 text-emerald-400 shrink-0" />
+                <div className="text-left">
+                  <div>Səhnəyə Dəvət Et (Co-Host / Mikrofon ver)</div>
+                  <div className="text-[11px] text-emerald-300/80 font-normal">
+                    İştirakçıya sərbəst danışmaq icazəsi ver
+                  </div>
+                </div>
+              </button>
+
+              {/* Səsi bağla (Mute) */}
+              <button
+                type="button"
+                onClick={() => handleExecuteModeration('mute')}
+                className="min-h-[48px] px-4 rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-200 text-sm font-bold flex items-center gap-3 hover:bg-amber-500/25 active:scale-98 cursor-pointer"
+              >
+                <MicOff className="w-5 h-5 text-amber-400 shrink-0" />
+                <div className="text-left">
+                  <div>Səsi Bağla (Mute)</div>
+                  <div className="text-[11px] text-amber-300/80 font-normal">
+                    İştirakçının mikrofonunu dərhal səssizə al
+                  </div>
+                </div>
+              </button>
+
+              {/* Otaqdan çıxar (Kick) */}
+              <button
+                type="button"
+                onClick={() => handleExecuteModeration('kick')}
+                className="min-h-[48px] px-4 rounded-xl border border-rose-500/40 bg-rose-600/20 text-rose-200 text-sm font-bold flex items-center gap-3 hover:bg-rose-600/30 active:scale-98 cursor-pointer"
+              >
+                <UserMinus className="w-5 h-5 text-rose-400 shrink-0" />
+                <div className="text-left">
+                  <div>Otaqdan Çıxar (Kick)</div>
+                  <div className="text-[11px] text-rose-300/80 font-normal">
+                    İştirakçını otaqdan kənarlaşdır və çıxar
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModerationTargetUser(null)}
+              className="w-full py-2.5 rounded-xl bg-white/[0.08] text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
+            >
+              Ləğv et
+            </button>
           </div>
         </div>
       )}

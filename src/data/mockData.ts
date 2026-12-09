@@ -372,10 +372,10 @@ export const CALL_RATES = {
 } as const;
 
 export const COIN_PACKAGES: CoinPackage[] = [
-  { id: 'pkg-100', coins: 100, aznPrice: 1, usdtPrice: 0.6 },
-  { id: 'pkg-500', coins: 500, aznPrice: 5, usdtPrice: 3.0, popular: true },
-  { id: 'pkg-1000', coins: 1000, aznPrice: 10, usdtPrice: 6.0 },
-  { id: 'pkg-5000', coins: 5000, aznPrice: 50, usdtPrice: 30.0 },
+  { id: 'pkg-100', coins: 100, aznPrice: 2, usdtPrice: 1.2 },
+  { id: 'pkg-500', coins: 500, aznPrice: 9, usdtPrice: 5.3, popular: true },
+  { id: 'pkg-1500', coins: 1500, aznPrice: 25, usdtPrice: 14.7 },
+  { id: 'pkg-5000', coins: 5000, aznPrice: 80, usdtPrice: 47.0 },
 ];
 
 export const DEFAULT_BINANCE_PAY_ID = '543306504';

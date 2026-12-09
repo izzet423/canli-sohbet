@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownToLine,
   Award,
+  CheckCircle2,
+  Clock,
   Coins,
   Copy,
+  CreditCard,
   Crown,
   Edit3,
   ExternalLink,
@@ -30,11 +34,13 @@ import {
   UserCheck,
   UserPlus,
   Wallet,
+  X,
   Youtube,
 } from 'lucide-react';
 import {
   COINS_PER_AZN,
   GIFT_CATALOG,
+  MIN_WITHDRAWAL_COINS,
   VIP_MEMBERSHIP_COST,
   VIP_MEMBERSHIP_DAYS,
 } from '../data/mockData';
@@ -46,9 +52,11 @@ import type {
   GiftDefinition,
   GiftType,
   NativeSponsorConfig,
+  PaymentMethod,
   PostItem,
   ProfileContentTab,
   UserProfile,
+  WithdrawalRequest,
 } from '../types/pultok';
 import { AdSenseBanner } from './AdSenseBanner';
 import { ApkDownloadCard } from './ApkDownloadCard';
@@ -86,8 +94,14 @@ interface VipProfileViewProps {
   onOpenUserProfile?: (userOrPartial: Partial<UserProfile> & { id?: string; username?: string; fullName?: string; avatarUrl?: string }) => void;
   onGoToGames: () => void;
   onGoToLeaderboard: () => void;
-  onGoToRecommendations: () => void;
+  onGoToRecommendations?: () => void;
   onOpenWallet: (tab?: 'buy' | 'withdraw') => void;
+  withdrawalRequests?: WithdrawalRequest[];
+  onSubmitWithdrawal?: (payload: {
+    amountCoins: number;
+    method: PaymentMethod;
+    destination: string;
+  }) => { ok: boolean; error?: string };
   canAccessSecretAdmin?: boolean;
   pendingPaymentsCount?: number;
   onOpenSecretAdmin?: () => void;
@@ -123,6 +137,8 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
   onGoToLeaderboard,
   onGoToRecommendations,
   onOpenWallet,
+  withdrawalRequests = [],
+  onSubmitWithdrawal,
   canAccessSecretAdmin = false,
   pendingPaymentsCount = 0,
   onOpenSecretAdmin,
@@ -142,6 +158,67 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
   const [openReportPostId, setOpenReportPostId] = useState<string | null>(null);
   const [commentText, setCommentText] = useState('');
   const [imgErrorIds, setImgErrorIds] = useState<Record<string, boolean>>({});
+
+  // Diamond Cash-out / Withdraw State & Calculations
+  const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
+  const [withdrawCardNumber, setWithdrawCardNumber] = useState('');
+  const [withdrawAmountDiamonds, setWithdrawAmountDiamonds] = useState(500);
+  const [withdrawMethodPick, setWithdrawMethodPick] = useState<PaymentMethod>('bank_card');
+  const [withdrawFormError, setWithdrawFormError] = useState('');
+
+  const myWithdrawals = withdrawalRequests.filter((w) => w.userId === profile.id);
+  const diamondsCount = Number(profile.diamonds ?? profile.withdrawableCoins ?? 0);
+  const diamondsAzn = (diamondsCount / COINS_PER_AZN).toFixed(2);
+
+  const handleProfileWithdrawSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setWithdrawFormError('');
+
+    if (profile.id === 'guest') {
+      setWithdrawFormError('Pul çıxarmaq üçün əvvəlcə hesabınıza daxil olun.');
+      return;
+    }
+
+    const cleanCard = withdrawCardNumber.replace(/\s+/g, '');
+    if (withdrawMethodPick === 'bank_card' && cleanCard.length !== 16) {
+      setWithdrawFormError('16 rəqəmli bank kartı nömrənizi tam daxil edin.');
+      return;
+    }
+    if (!cleanCard) {
+      setWithdrawFormError('Hesab ünvanını və ya kart nömrəsini daxil edin.');
+      return;
+    }
+
+    if (withdrawAmountDiamonds < MIN_WITHDRAWAL_COINS) {
+      setWithdrawFormError(`Minimum çıxarış məbləği ${MIN_WITHDRAWAL_COINS} Almazdır (5.00 AZN).`);
+      return;
+    }
+
+    if (withdrawAmountDiamonds > diamondsCount) {
+      setWithdrawFormError(
+        `Almaz balansınız kifayət deyil (${diamondsCount} Almaz = ${diamondsAzn} AZN).`
+      );
+      return;
+    }
+
+    if (onSubmitWithdrawal) {
+      const res = onSubmitWithdrawal({
+        amountCoins: withdrawAmountDiamonds,
+        method: withdrawMethodPick,
+        destination: cleanCard,
+      });
+      if (res && !res.ok) {
+        setWithdrawFormError(res.error || 'Çıxarış sorğusu göndərilə bilmədi.');
+        return;
+      }
+    } else {
+      onOpenWallet('withdraw');
+    }
+
+    onNotify('Çıxarış sorğunuz Baş Adminə göndərildi və "Gözləmədə" statusu aldı!', 'success');
+    setIsWithdrawModalOpen(false);
+    setWithdrawCardNumber('');
+  };
 
   useEffect(() => {
     if (!focusedPostId) return;
@@ -476,11 +553,11 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onOpenWallet('withdraw')}
-              className="px-4 py-2 rounded-xl bg-amber-400/10 border border-amber-400/30 text-xs font-semibold text-amber-300 hover:bg-amber-400/20 transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => setIsWithdrawModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-400/40 text-xs font-bold text-emerald-300 hover:brightness-110 transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-md shadow-emerald-500/10"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
-              <span>Pul Çıxar</span>
+              <span>Pul Çıxar (Almaz)</span>
             </button>
             <button
               type="button"
@@ -507,14 +584,16 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
               {formatNumber(profile.stats.followers)}
             </p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-[#131A2A]/75 p-3.5 sm:p-4 text-center sm:text-left">
-            <p className="text-xs text-slate-400">Qazanılmış (Çıxarış)</p>
+          <div className="rounded-xl border border-emerald-400/35 bg-gradient-to-b from-[#131A2A] to-emerald-950/20 p-3.5 sm:p-4 text-center sm:text-left">
+            <p className="text-xs text-emerald-300 font-bold flex items-center justify-center sm:justify-start gap-1">
+              <span>💎 Ev Sahibi Qazancı (Almaz)</span>
+            </p>
             <div className="flex flex-wrap items-baseline justify-center sm:justify-between gap-1 mt-1">
-              <p className="font-mono-num text-xl sm:text-2xl font-bold text-emerald-400">
-                {profile.withdrawableCoins ?? 0}
+              <p className="font-mono-num text-xl sm:text-2xl font-black text-emerald-400">
+                {diamondsCount} 💎
               </p>
-              <span className="font-mono-num text-xs text-emerald-300">
-                {(((profile.withdrawableCoins ?? 0) / COINS_PER_AZN)).toFixed(2)} AZN
+              <span className="font-mono-num text-xs text-emerald-300 font-extrabold">
+                {diamondsAzn} AZN (100 💎 = 1 AZN)
               </span>
             </div>
           </div>
@@ -1032,7 +1111,7 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
       <NativeSponsorSection
         config={nativeSponsorConfig}
         affiliateProducts={affiliateProducts}
-        onOpenRecommendations={onGoToRecommendations}
+        onOpenRecommendations={onGoToRecommendations || (() => {})}
       />
 
       {/* Media Detail & Interactive Comments Modal */}
@@ -1214,6 +1293,203 @@ export const VipProfileView: React.FC<VipProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* EV SAHİBİ QAZANCI — PUL ÇIXAR / ALMAZLARIN NAĞDLAŞDIRILMASI MODALI */}
+      {isWithdrawModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Almazların Nağdlaşdırılması"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-emerald-400/35 bg-[#101726] overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]">
+            <div className="px-5 py-4 border-b border-white/10 bg-[#0B0F19] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
+                  <ArrowDownToLine className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-bold text-white truncate">
+                    Pul Çıxar (Ev Sahibi Qazancı)
+                  </h3>
+                  <p className="text-[11px] text-emerald-300 truncate">
+                    💎 100 Almaz = 1.00 AZN · Bank Kartına Köçürmə
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsWithdrawModalOpen(false)}
+                aria-label="Bağla"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] text-emerald-200">Mövcud Almaz Balansınız</p>
+                  <p className="font-mono-num text-xl font-black text-white mt-0.5">
+                    {diamondsCount} 💎
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] text-emerald-200">AZN Dəyəri</p>
+                  <p className="font-mono-num text-xl font-black text-emerald-400 mt-0.5">
+                    {diamondsAzn} AZN
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleProfileWithdrawSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Çıxarış Üsulu
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawMethodPick('bank_card')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        withdrawMethodPick === 'bank_card'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-white/10 bg-[#0B0F19] text-slate-300'
+                      }`}
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Bank Kartı</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawMethodPick('m10')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        withdrawMethodPick === 'm10'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-white/10 bg-[#0B0F19] text-slate-300'
+                      }`}
+                    >
+                      <span>M10 Cüzdan</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    {withdrawMethodPick === 'bank_card'
+                      ? '16 Rəqəmli Bank Kartı Nömrəsi *'
+                      : 'M10 Mobil Nömrəniz *'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={19}
+                    value={withdrawCardNumber}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (withdrawMethodPick === 'bank_card') {
+                        const digits = val.replace(/\D/g, '').slice(0, 16);
+                        setWithdrawCardNumber(digits.replace(/(\d{4})(?=\d)/g, '$1 '));
+                      } else {
+                        setWithdrawCardNumber(val);
+                      }
+                      setWithdrawFormError('');
+                    }}
+                    placeholder={
+                      withdrawMethodPick === 'bank_card'
+                        ? '4169 7388 1234 5678'
+                        : '+994XXXXXXXXX'
+                    }
+                    className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num tracking-wider focus:border-emerald-400 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <label className="font-semibold text-slate-200">
+                      Çıxarılacaq Almaz Sayı *
+                    </label>
+                    <span className="text-emerald-300 font-mono-num font-bold">
+                      = {(withdrawAmountDiamonds / 100).toFixed(2)} AZN
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={MIN_WITHDRAWAL_COINS}
+                    step={100}
+                    value={withdrawAmountDiamonds}
+                    onChange={(e) => {
+                      setWithdrawAmountDiamonds(Number(e.target.value));
+                      setWithdrawFormError('');
+                    }}
+                    className="w-full rounded-xl border border-white/15 bg-[#0B0F19] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num focus:border-emerald-400 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Minimum çıxarış: {MIN_WITHDRAWAL_COINS} Almaz (5.00 AZN)
+                  </p>
+                </div>
+
+                {withdrawFormError && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{withdrawFormError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-extrabold text-xs sm:text-sm hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-500/20"
+                >
+                  <ArrowDownToLine className="w-4 h-4" />
+                  <span>
+                    Çıxarış Sorğusu Göndər ({(withdrawAmountDiamonds / 100).toFixed(2)} AZN)
+                  </span>
+                </button>
+              </form>
+
+              {/* Çıxarış Tarixçəsi (Pending / Gözləmədə statusu ilə) */}
+              {myWithdrawals.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <h4 className="text-xs font-bold text-slate-300">
+                    Çıxarış Tarixçəniz ({myWithdrawals.length})
+                  </h4>
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {myWithdrawals.map((w) => (
+                      <div
+                        key={w.id}
+                        className="rounded-xl border border-white/10 bg-[#0B0F19] px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate">
+                            {w.amountAzn.toFixed(2)} AZN ({w.amountCoins} Almaz)
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {w.method === 'bank_card' ? 'Bank Kartı' : w.method} · {w.destination} · {w.createdAt}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 ${
+                            w.status === 'Ödənildi'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                              : w.status === 'Rədd edildi'
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-400/30'
+                              : 'bg-amber-400/20 text-amber-300 border border-amber-400/40 animate-pulse'
+                          }`}
+                        >
+                          <Clock className="w-3 h-3" />
+                          <span>{w.status}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <GiftPickerModal
         isOpen={Boolean(giftPickerPost)}
         targetCreatorName={giftPickerPost?.authorName || profile.fullName}
