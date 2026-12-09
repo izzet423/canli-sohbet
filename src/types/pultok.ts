@@ -434,7 +434,7 @@ export type PaymentMethod = 'm10' | 'binance' | 'bank_card';
 
 export type PaymentRegion = 'az' | 'global';
 
-export type PaymentChannel = 'm10' | 'binance_pay' | 'usdt_crypto';
+export type PaymentChannel = 'm10' | 'card_to_card' | 'binance_pay' | 'usdt_crypto';
 
 export interface CoinPackage {
   id: string;
@@ -446,6 +446,8 @@ export interface CoinPackage {
 
 export interface PaymentSettingsConfig {
   m10Number: string;
+  cardNumber?: string;
+  cardHolderName?: string;
   binancePayId?: string;
   binanceAddress: string;
   binanceNetwork: string;

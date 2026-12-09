@@ -378,14 +378,20 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
     return g.name.toLowerCase().includes(normalizedQuery);
   });
 
-  const mutualOnlineUsers = otherUsers.filter(
-    (u) => isMutualFollow(u.id) && u.isOnline
-  );
+  const activeStoryUsers = useMemo(() => {
+    const sorted = [...otherUsers].sort((a, b) => {
+      const aScore = (a.isOnline ? 2 : 0) + (isMutualFollow(a.id) ? 1 : 0);
+      const bScore = (b.isOnline ? 2 : 0) + (isMutualFollow(b.id) ? 1 : 0);
+      return bScore - aScore;
+    });
+    const onlineOnes = sorted.filter((u) => u.isOnline || isMutualFollow(u.id));
+    return (onlineOnes.length > 0 ? onlineOnes : sorted).slice(0, 15);
+  }, [otherUsers, isMutualFollow]);
 
   const activeTypingLabel = (() => {
     if (chatTab === 'direct' && activePeer) {
       const entry = typingIndicators[`dm:${activePeer.id}`];
-      return entry ? 'Yazır...' : null;
+      return entry ? 'yazır...' : null;
     }
     if (chatTab === 'groups' && activeGroup) {
       const prefix = `group:${activeGroup.id}:`;
@@ -661,18 +667,18 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
         )}
 
         <div
-          className={`max-w-[85%] sm:max-w-[76%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2 shadow-sm ${
+          className={`max-w-[85%] sm:max-w-[76%] rounded-3xl px-4 py-2.5 text-xs sm:text-sm space-y-2 shadow-md ${
             isMine
-              ? 'bg-gradient-to-br from-amber-300 via-amber-400 to-amber-500 text-slate-950 font-medium rounded-br-sm shadow-amber-500/15'
-              : 'bg-white/[0.06] backdrop-blur-md border border-white/10 text-slate-100 rounded-bl-sm'
+              ? 'bg-gradient-to-br from-purple-600 via-indigo-600 to-blue-500 text-white font-medium rounded-br-md shadow-indigo-500/20'
+              : 'bg-zinc-800/95 border border-white/10 text-slate-100 rounded-bl-md'
           }`}
         >
           {msg.mediaUrl && msg.mediaType === 'audio' ? (
             <div
-              className={`rounded-xl px-2.5 py-2 flex flex-col gap-1.5 min-w-[210px] sm:min-w-[250px] ${
+              className={`rounded-2xl px-2.5 py-2 flex flex-col gap-1.5 min-w-[205px] sm:min-w-[245px] ${
                 isMine
-                  ? 'bg-slate-950/15 border border-slate-950/15'
-                  : 'bg-[#070B14]/80 border border-white/10'
+                  ? 'bg-black/25 border border-white/20'
+                  : 'bg-zinc-900/90 border border-white/10'
               }`}
             >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold">
@@ -780,37 +786,37 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-1.5 sm:p-4 bg-black/80 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Şəxsi Mesajlar və Qruplar"
     >
-      <div className="w-full max-w-5xl rounded-2xl border border-white/15 bg-[#070B14]/95 backdrop-blur-2xl overflow-hidden shadow-[0_25px_70px_rgba(0,0,0,0.75)] flex flex-col h-[min(92dvh,750px)]">
-        {/* Top Modal Header */}
-        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 bg-gradient-to-r from-[#0B1120] via-[#0F172A] to-[#0B1120] shrink-0">
+      <div className="w-full max-w-5xl rounded-none sm:rounded-3xl border-0 sm:border border-white/15 bg-[#090B12] overflow-hidden shadow-[0_25px_70px_rgba(0,0,0,0.8)] flex flex-col h-[100dvh] sm:h-[min(92dvh,760px)]">
+        {/* Top Modal Header (Instagram Direct / TikTok DM Header) */}
+        <div className="px-3.5 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 border-b border-white/10 flex items-center justify-between gap-3 bg-[#0C0F1A] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-purple-600 via-pink-500 to-amber-400 text-white flex items-center justify-center shrink-0 shadow-md shadow-purple-500/25">
               <MessageCircle className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
-                PulTok Mesajlaşma
+                Mesajlar
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Real vaxt söhbət · Səsli mesaj · {LOCKED_MESSAGE_MEDIA_COST} Sikkəlik özəl media
+                @{profile.username} · Səsli mesaj &amp; özəl media
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="font-mono-num px-2.5 py-1 rounded-lg border border-amber-400/35 bg-amber-400/10 text-xs font-bold text-amber-300 inline-flex items-center gap-1 whitespace-nowrap">
-              <Coins className="w-3.5 h-3.5" />
+            <span className="font-mono-num px-2.5 py-1 rounded-full border border-purple-400/35 bg-purple-500/15 text-xs font-bold text-purple-200 inline-flex items-center gap-1 whitespace-nowrap">
+              <Coins className="w-3.5 h-3.5 text-amber-300" />
               <span>{profile.coins}</span>
             </span>
             <button
               type="button"
               onClick={onClose}
-              className="min-w-[40px] min-h-[40px] rounded-xl text-slate-400 hover:text-white hover:bg-white/10 inline-flex items-center justify-center cursor-pointer transition-colors"
+              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-400 hover:text-white hover:bg-white/10 inline-flex items-center justify-center cursor-pointer transition-colors"
               aria-label="Bağla"
             >
               <X className="w-5 h-5" />
@@ -820,109 +826,123 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
         {/* Main Split Layout */}
         <div className="grid grid-cols-1 md:grid-cols-12 flex-1 min-h-0 overflow-hidden">
-          {/* Sidebar (Conversations & Mutual Online Strip) */}
+          {/* Sidebar (Conversations & Instagram Active Story Strip) */}
           <div
             className={`${
               mobileView === 'thread' ? 'hidden md:flex' : 'flex'
-            } md:col-span-4 border-r border-white/10 bg-[#0A101D]/85 flex-col min-h-0 overflow-hidden`}
+            } md:col-span-4 border-r border-white/10 bg-[#0A0D16] flex-col min-h-0 overflow-hidden`}
           >
             <div className="p-3 border-b border-white/10 space-y-2.5 shrink-0">
               {/* Search Box */}
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="İstifadəçi və ya qrup axtar..."
-                  className="w-full rounded-xl border border-white/10 bg-[#070B14] pl-9 pr-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  placeholder="Axtar..."
+                  className="w-full min-h-[40px] rounded-full border border-white/10 bg-zinc-900 pl-9 pr-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-purple-500 focus:outline-none"
                 />
               </div>
 
               {/* Tabs */}
-              <div className="grid grid-cols-2 gap-1 bg-[#070B14] p-1 rounded-xl border border-white/10">
+              <div className="grid grid-cols-2 gap-1 bg-zinc-900/90 p-1 rounded-2xl border border-white/10">
                 <button
                   type="button"
                   onClick={() => {
                     setChatTab('direct');
                     setShowCreateGroup(false);
                   }}
-                  className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[38px] px-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     chatTab === 'direct'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-gradient-to-r from-purple-600 to-blue-500 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Təkbətək ({otherUsers.length})
+                  Mesajlar ({otherUsers.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setChatTab('groups')}
-                  className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[38px] px-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     chatTab === 'groups'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'bg-gradient-to-r from-purple-600 to-blue-500 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Qruplar ({groupChats.length})
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setChatTab('groups');
-                  setShowCreateGroup((v) => !v);
-                  setMobileView('thread');
-                }}
-                className="w-full min-h-[38px] px-3 rounded-xl border border-sky-400/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Qrup Söhbəti Yarat</span>
-              </button>
+              {chatTab === 'groups' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatTab('groups');
+                    setShowCreateGroup((v) => !v);
+                    setMobileView('thread');
+                  }}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-purple-400/35 bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Yeni Qrup Söhbəti Yarat</span>
+                </button>
+              )}
             </div>
 
-            {/* Active Mutual Followers Strip */}
-            {chatTab === 'direct' && mutualOnlineUsers.length > 0 && (
-              <div className="px-3 py-2.5 border-b border-white/10 shrink-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                  Qarşılıqlı Onlayn ({mutualOnlineUsers.length})
-                </p>
-                <div className="flex items-center gap-3 overflow-x-auto pb-1">
-                  {mutualOnlineUsers.map((u) => (
-                    <button
-                      key={u.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedUserId(u.id);
-                        setShowCreateGroup(false);
-                        setMobileView('thread');
-                      }}
-                      className="flex flex-col items-center gap-1 shrink-0 w-12 cursor-pointer group"
-                    >
-                      <div className="relative">
-                        <img
-                          src={u.avatarUrl}
-                          alt={u.fullName}
-                          className={`w-10 h-10 rounded-full object-cover border-2 transition-transform group-hover:scale-105 ${
-                            selectedUserId === u.id
-                              ? 'border-amber-400'
-                              : 'border-emerald-400/60'
+            {/* Active Friends Circular Story Strip (Instagram Direct Style) */}
+            {chatTab === 'direct' && activeStoryUsers.length > 0 && (
+              <div className="px-3 py-2.5 border-b border-white/10 shrink-0 bg-[#0B0E18]">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-[11px] font-bold text-slate-300">
+                    Aktiv Dostlar
+                  </p>
+                  <span className="text-[10px] text-emerald-400 font-semibold">
+                    {activeStoryUsers.filter((u) => u.isOnline).length} onlayn
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-0.5">
+                  {activeStoryUsers.map((u) => {
+                    const isSelected = selectedUserId === u.id;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedUserId(u.id);
+                          setShowCreateGroup(false);
+                          setMobileView('thread');
+                        }}
+                        className="flex flex-col items-center gap-1 shrink-0 w-14 cursor-pointer group"
+                      >
+                        <div
+                          className={`relative p-[2px] rounded-full transition-transform group-hover:scale-105 ${
+                            u.isOnline || isSelected
+                              ? 'bg-gradient-to-tr from-fuchsia-500 via-rose-500 to-amber-400'
+                              : 'bg-white/20'
                           }`}
-                        />
-                        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#0A101D]" />
-                      </div>
-                      <span className="text-[10px] text-slate-300 truncate w-full text-center">
-                        {u.fullName.split(' ')[0]}
-                      </span>
-                    </button>
-                  ))}
+                        >
+                          <img
+                            src={u.avatarUrl}
+                            alt={u.fullName}
+                            className="w-12 h-12 rounded-full object-cover border-2 border-[#0B0E18]"
+                          />
+                          {u.isOnline && (
+                            <span className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-[#0B0E18]" />
+                          )}
+                        </div>
+                        <span className="text-[10px] font-medium text-slate-200 truncate w-full text-center">
+                          {u.fullName.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {/* Conversation List */}
-            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
+            <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
               {chatTab === 'direct' ? (
                 filteredUsers.length === 0 ? (
                   <p className="p-5 text-center text-xs text-slate-500">
@@ -931,7 +951,6 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 ) : (
                   filteredUsers.map((peer) => {
                     const active = activePeer?.id === peer.id;
-                    const mutual = isMutualFollow(peer.id);
                     const isTyping = Boolean(typingIndicators[`dm:${peer.id}`]);
                     const unreadCount = messages.filter(
                       (m) =>
@@ -960,7 +979,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         }}
                         className={`w-full px-3.5 py-3 text-left transition-colors cursor-pointer flex items-center gap-3 ${
                           active
-                            ? 'bg-amber-400/12'
+                            ? 'bg-purple-500/15 border-l-2 border-purple-400'
                             : 'hover:bg-white/[0.04]'
                         }`}
                       >
@@ -978,50 +997,58 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                               onOpenUserProfile?.(peer);
                             }
                           }}
-                          className="relative shrink-0 rounded-full hover:ring-2 hover:ring-amber-400/70 transition-all"
+                          className={`relative shrink-0 p-[2px] rounded-full ${
+                            peer.isOnline
+                              ? 'bg-gradient-to-tr from-fuchsia-500 via-purple-500 to-blue-400'
+                              : 'bg-white/10'
+                          }`}
                         >
                           <img
                             src={peer.avatarUrl}
                             alt={peer.fullName}
-                            className="w-10 h-10 rounded-full object-cover border border-white/15"
+                            className="w-11 h-11 rounded-full object-cover border-2 border-[#0A0D16]"
                           />
-                          {mutual && (
-                            <span
-                              title={peer.isOnline ? 'Onlayn' : 'Oflayn'}
-                              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#0A101D] ${
-                                peer.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
-                              }`}
-                            />
-                          )}
+                          <span
+                            title={peer.isOnline ? 'Onlayn' : 'Oflayn'}
+                            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#0A0D16] ${
+                              peer.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                            }`}
+                          />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                            <p
+                              className={`text-xs sm:text-sm truncate ${
+                                unreadCount > 0 ? 'font-extrabold text-white' : 'font-semibold text-white'
+                              }`}
+                            >
                               {peer.fullName}
                             </p>
-                            <span className="text-[10px] text-slate-500 shrink-0">
-                              {lastMsg?.createdAt || ''}
+                            <span className="text-[10px] text-slate-400 shrink-0">
+                              {lastMsg?.createdAt || (peer.isOnline ? 'İndi' : '')}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2 mt-0.5">
                             <p
                               className={`text-[11px] truncate ${
-                                isTyping ? 'text-emerald-400 font-semibold' : 'text-slate-400'
+                                isTyping
+                                  ? 'text-emerald-400 font-semibold'
+                                  : unreadCount > 0
+                                  ? 'text-slate-100 font-semibold'
+                                  : 'text-slate-400'
                               }`}
                             >
                               {isTyping
-                                ? 'Yazır...'
+                                ? 'yazır...'
                                 : lastMsg
                                 ? lastMsg.text
-                                : mutual
-                                ? peer.isOnline
-                                  ? 'Onlayn'
-                                  : 'Oflayn'
+                                : peer.isOnline
+                                ? 'Onlayn · Söhbətə başla'
                                 : `@${peer.username}`}
                             </p>
                             {unreadCount > 0 && (
-                              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">
-                                {unreadCount}
+                              <span className="font-mono-num min-w-[20px] h-[20px] px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0 shadow shadow-rose-500/40">
+                                {unreadCount > 99 ? '99+' : unreadCount}
                               </span>
                             )}
                           </div>
@@ -1053,19 +1080,21 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         setMobileView('thread');
                       }}
                       className={`w-full px-3.5 py-3 text-left transition-colors cursor-pointer flex items-center gap-3 ${
-                        active ? 'bg-amber-400/12' : 'hover:bg-white/[0.04]'
+                        active
+                          ? 'bg-purple-500/15 border-l-2 border-purple-400'
+                          : 'hover:bg-white/[0.04]'
                       }`}
                     >
-                      <div className="w-10 h-10 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
-                        <Users className="w-4 h-4" />
+                      <div className="w-11 h-11 rounded-full bg-gradient-to-br from-purple-600/35 to-blue-500/35 border border-purple-400/40 text-purple-200 flex items-center justify-center shrink-0">
+                        <Users className="w-5 h-5" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1.5">
                           <p className="text-xs sm:text-sm font-semibold text-white truncate">
                             {grp.name}
                           </p>
-                          <span className="text-[10px] text-slate-500 shrink-0">
-                            {grp.memberIds.length} üzv
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            {lastGrpMsg?.createdAt || `${grp.memberIds.length} üzv`}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-400 truncate mt-0.5">
@@ -1188,18 +1217,18 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
               (chatTab === 'groups' && activeGroup) ? (
               <>
                 {/* Thread Header */}
-                <div className="px-3 sm:px-4 py-2.5 border-b border-white/10 bg-[#0B1120]/80 backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="px-3 sm:px-4 py-2.5 border-b border-white/10 bg-[#0C0F1A]/90 backdrop-blur-xl flex flex-wrap items-center justify-between gap-2 shrink-0">
                   {chatTab === 'groups' && activeGroup ? (
                     <div className="flex items-center gap-2.5 min-w-0">
                       <button
                         type="button"
                         onClick={() => setMobileView('list')}
-                        className="md:hidden min-w-[38px] min-h-[38px] rounded-xl border border-white/10 bg-white/5 text-slate-200 inline-flex items-center justify-center shrink-0"
+                        className="md:hidden min-w-[44px] min-h-[44px] rounded-xl border border-white/10 bg-white/5 text-slate-200 inline-flex items-center justify-center shrink-0"
                         aria-label="Söhbətlərə qayıt"
                       >
                         <ArrowLeft className="w-4 h-4" />
                       </button>
-                      <div className="w-9 h-9 rounded-full bg-sky-500/20 border border-sky-400/35 text-sky-300 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-600/35 to-blue-500/35 border border-purple-400/35 text-purple-200 flex items-center justify-center shrink-0">
                         <Users className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
@@ -1208,7 +1237,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         </p>
                         <p className="text-xs text-slate-400 truncate">
                           {activeTypingLabel ? (
-                            <span className="text-emerald-400 font-semibold">
+                            <span className="text-emerald-400 font-semibold animate-pulse">
                               {activeTypingLabel}
                             </span>
                           ) : (
@@ -1220,11 +1249,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                   ) : (
                     activePeer && (
                       <>
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
                           <button
                             type="button"
                             onClick={() => setMobileView('list')}
-                            className="md:hidden min-w-[38px] min-h-[38px] rounded-xl border border-white/10 bg-white/5 text-slate-200 inline-flex items-center justify-center shrink-0"
+                            className="md:hidden min-w-[44px] min-h-[44px] rounded-xl border border-white/10 bg-white/5 text-slate-200 inline-flex items-center justify-center shrink-0"
                             aria-label="Söhbətlərə qayıt"
                           >
                             <ArrowLeft className="w-4 h-4" />
@@ -1236,41 +1265,41 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                             className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
                             title="İstifadəçi profilinə bax"
                           >
-                            <div className="relative shrink-0">
+                            <div
+                              className={`relative shrink-0 p-[2px] rounded-full ${
+                                activePeer.isOnline
+                                  ? 'bg-gradient-to-tr from-fuchsia-500 via-purple-500 to-blue-400'
+                                  : 'bg-white/15'
+                              }`}
+                            >
                               <img
                                 src={activePeer.avatarUrl}
                                 alt={activePeer.fullName}
-                                className="w-9 h-9 rounded-full object-cover border border-white/15 group-hover:border-amber-400 transition-colors"
+                                className="w-9 h-9 rounded-full object-cover border-2 border-[#0C0F1A]"
                               />
-                              {isMutualFollow(activePeer.id) && (
-                                <span
-                                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0B1120] ${
-                                    activePeer.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
-                                  }`}
-                                />
-                              )}
+                              <span
+                                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#0C0F1A] ${
+                                  activePeer.isOnline ? 'bg-emerald-400' : 'bg-slate-500'
+                                }`}
+                              />
                             </div>
 
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                <p className="text-sm font-semibold text-white group-hover:text-amber-300 truncate transition-colors">
+                                <p className="text-sm font-semibold text-white group-hover:text-purple-300 truncate transition-colors">
                                   {activePeer.fullName}
                                 </p>
                                 {activeTypingLabel ? (
-                                  <span className="text-[11px] font-semibold text-emerald-400 whitespace-nowrap">
+                                  <span className="text-[11px] font-semibold text-emerald-400 whitespace-nowrap animate-pulse">
                                     {activeTypingLabel}
                                   </span>
-                                ) : isMutualFollow(activePeer.id) ? (
+                                ) : (
                                   <span
                                     className={`text-[11px] font-semibold whitespace-nowrap ${
                                       activePeer.isOnline ? 'text-emerald-400' : 'text-slate-400'
                                     }`}
                                   >
-                                    {activePeer.isOnline ? 'Onlayn' : 'Oflayn'}
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] text-slate-500 whitespace-nowrap">
-                                    Status gizli
+                                    {activePeer.isOnline ? 'Aktivdir' : 'Oflayn'}
                                   </span>
                                 )}
                               </div>
@@ -1291,7 +1320,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                                   onStartCall(activePeer, 'voice');
                                 }}
                                 title={`Səsli Zəng (${CALL_RATES.voice} Sikkə/dəq)`}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                                className="min-h-[40px] px-2.5 py-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                               >
                                 <Phone className="w-3.5 h-3.5" />
                                 <span>Səsli ({CALL_RATES.voice})</span>
@@ -1303,7 +1332,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                                   onStartCall(activePeer, 'video');
                                 }}
                                 title={`Görüntülü Zəng (${CALL_RATES.video} Sikkə/dəq)`}
-                                className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-rose-400/35 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                                className="min-h-[40px] px-2.5 py-1.5 rounded-full border border-rose-400/35 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                               >
                                 <Video className="w-3.5 h-3.5" />
                                 <span>Video ({CALL_RATES.video})</span>
@@ -1314,10 +1343,10 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onToggleFollow(activePeer.id)}
-                            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                            className={`min-h-[40px] px-3 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                               followingIds.includes(activePeer.id)
-                                ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-                                : 'border-white/15 bg-white/5 text-slate-200 hover:border-amber-400/50'
+                                ? 'border-purple-400/45 bg-purple-500/15 text-purple-200'
+                                : 'border-white/15 bg-white/5 text-slate-200 hover:border-purple-400/50'
                             }`}
                           >
                             {followingIds.includes(activePeer.id) ? (
@@ -1462,7 +1491,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
 
                 {/* Composer */}
                 {isRecordingVoice ? (
-                  <div className="p-3 border-t border-rose-400/30 bg-rose-950/25 flex items-center justify-between gap-2 shrink-0">
+                  <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-rose-400/30 bg-rose-950/25 flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-3 h-3 rounded-full bg-rose-500 animate-pulse shrink-0" />
                       <span className="text-xs sm:text-sm font-semibold text-white whitespace-nowrap">
@@ -1474,7 +1503,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       <button
                         type="button"
                         onClick={handleCancelVoiceRecording}
-                        className="min-h-[40px] px-3 rounded-full border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[44px] px-3 rounded-full border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5 text-rose-400" />
                         <span>Ləğv et</span>
@@ -1482,7 +1511,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       <button
                         type="button"
                         onClick={handleStopAndSendVoice}
-                        className="min-h-[40px] px-3.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[44px] px-3.5 rounded-full bg-gradient-to-r from-purple-600 to-blue-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Square className="w-3 h-3 fill-current" />
                         <span>Bitir və Göndər</span>
@@ -1492,11 +1521,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                 ) : (
                   <form
                     onSubmit={handleSubmit}
-                    className="p-2.5 sm:p-3 border-t border-white/10 bg-[#0B1120] flex items-center gap-1.5 sm:gap-2 shrink-0"
+                    className="p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0B0E17] flex items-center gap-1.5 sm:gap-2 shrink-0"
                   >
                     <label
                       title={`Foto/Video əlavə et (${LOCKED_MESSAGE_MEDIA_COST} Sikkəlik kilidli özəl media göndərə bilərsiniz)`}
-                      className={`min-h-[42px] px-2.5 rounded-full border border-amber-400/35 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 shrink-0 inline-flex items-center gap-1 ${
+                      className={`min-w-[42px] min-h-[42px] px-2.5 rounded-full border border-purple-400/35 bg-purple-500/15 text-purple-300 hover:bg-purple-500/25 shrink-0 inline-flex items-center justify-center gap-1 ${
                         isUploadingMedia || isUploadingVoice
                           ? 'opacity-60 pointer-events-none'
                           : 'cursor-pointer'
@@ -1521,8 +1550,8 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       title="Bütün emojilər"
                       className={`min-w-[42px] min-h-[42px] rounded-full border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
                         showEmojiPicker
-                          ? 'border-amber-400/60 bg-amber-400/20 text-amber-300'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:text-white'
+                          ? 'border-purple-400 bg-purple-500/25 text-purple-200'
+                          : 'border-white/10 bg-zinc-900 text-slate-300 hover:text-white'
                       }`}
                       aria-label="Emoji seç"
                     >
@@ -1534,7 +1563,7 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                       onClick={handleStartVoiceRecording}
                       disabled={isUploadingVoice || isUploadingMedia}
                       title="Səsli mesaj göndər"
-                      className="min-w-[42px] min-h-[42px] rounded-full border border-sky-400/30 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                      className="min-w-[42px] min-h-[42px] rounded-full border border-blue-400/30 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors disabled:opacity-50"
                       aria-label="Səsli mesaj yaz"
                     >
                       <Mic className="w-4 h-4" />
@@ -1551,11 +1580,11 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                           : chatTab === 'groups' && activeGroup
                           ? `${activeGroup.name} qrupuna mesaj yazın...`
                           : activePeer
-                          ? `${activePeer.fullName} üçün mesaj yazın...`
+                          ? 'Mesaj yaz...'
                           : 'Mesaj yazın...'
                       }
                       disabled={isUploadingVoice}
-                      className="min-w-0 flex-1 min-h-[42px] rounded-full border border-white/10 bg-[#131B2E] px-4 py-2 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                      className="min-w-0 flex-1 min-h-[44px] rounded-full border border-white/12 bg-zinc-900 px-4 py-2 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-purple-500 focus:outline-none"
                     />
 
                     <button
@@ -1565,9 +1594,9 @@ export const MessagesModal: React.FC<MessagesModalProps> = ({
                         isUploadingVoice ||
                         (!draft.trim() && !attachedMedia)
                       }
-                      className="min-h-[42px] px-4 rounded-full bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 text-slate-950 text-xs font-bold hover:brightness-105 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 whitespace-nowrap shrink-0 shadow-md shadow-amber-500/20"
+                      className="min-w-[44px] min-h-[44px] px-3.5 sm:px-4 rounded-full bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-500 text-white text-xs font-bold hover:brightness-110 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 shadow-md shadow-indigo-500/30"
                     >
-                      <Send className="w-3.5 h-3.5" />
+                      <Send className="w-4 h-4" />
                       <span className="hidden sm:inline">Göndər</span>
                     </button>
                   </form>

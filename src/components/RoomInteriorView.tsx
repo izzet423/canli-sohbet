@@ -345,11 +345,10 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [remoteCamStates, setRemoteCamStates] = useState<Record<string, boolean>>({});
 
-  // Mobile-First Drawers (Chat + Participants/Tools) & Unread Counter
-  const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
+  // Mobile-First Floating Chat & Participants/Tools Drawer
+  const [isFloatingChatInputOpen, setIsFloatingChatInputOpen] = useState(false);
   const [isParticipantsDrawerOpen, setIsParticipantsDrawerOpen] = useState(false);
-  const [unreadChatCount, setUnreadChatCount] = useState(0);
-  const seenMsgCountRef = useRef<number>(room.messages.length);
+  const floatingChatInputRef = useRef<HTMLInputElement | null>(null);
 
   // Wallet (initial 1000 Sikkə), Host Diamond counter & Zego Gift Drawer / Animation
   const [roomCoins, setRoomCoins] = useState<number>(() =>
@@ -931,15 +930,8 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   }, [theme.imageUrl]);
 
   useEffect(() => {
-    if (isChatDrawerOpen) {
-      seenMsgCountRef.current = room.messages.length;
-      setUnreadChatCount(0);
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    } else if (room.messages.length > seenMsgCountRef.current) {
-      setUnreadChatCount((prev) => prev + (room.messages.length - seenMsgCountRef.current));
-      seenMsgCountRef.current = room.messages.length;
-    }
-  }, [room.messages.length, isChatDrawerOpen]);
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [room.messages.length]);
 
   // Show center golden ribbon immediately on entry or whenever a vip_entry message lands
   useEffect(() => {
@@ -1542,10 +1534,8 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
     }
   };
 
-  const latestRoomMessage = room.messages[room.messages.length - 1];
-
   return (
-    <div className="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden bg-gradient-to-b from-[#120726] via-[#1B0E36] to-[#080513] flex flex-col">
+    <div className="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden bg-gradient-to-b from-[#170933] via-[#210F42] to-[#090514] flex flex-col">
 
       {Object.entries(remoteStreams).map(([peerId, stream]) => (
         <audio
@@ -2057,39 +2047,174 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             </div>
           </div>
 
-          {/* Otaqdaxili Son Mesajlar (Şüşə effekti ilə) */}
-          <div className="space-y-1.5">
-            {room.messages.slice(-4).map((msg) => (
-              <div
-                key={msg.id}
-                onClick={() => setIsChatDrawerOpen(true)}
-                className="cursor-pointer max-w-[94%] rounded-2xl border border-white/10 bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs text-slate-100 flex items-center gap-1.5 hover:bg-black/75 transition-all shadow"
-              >
-                <span className="font-extrabold text-amber-300 shrink-0">{msg.senderName}:</span>
-                <span className="truncate text-white/90">{msg.text}</span>
+          {/* EKRANIN SOL AŞAĞI HİSSƏSİNDƏ TİKTOK LİVE ÜSLUBUNDA ŞƏFFAF ÜZƏN (FLOATING) CANLI ÇAT */}
+          <div className="mt-auto pt-2 flex flex-col items-start w-full max-w-md self-start pointer-events-auto">
+            <div className="w-full max-h-[155px] sm:max-h-[195px] overflow-y-auto no-scrollbar space-y-1.5 pr-1 [mask-image:linear-gradient(to_bottom,transparent_0%,black_22%,black_100%)]">
+              {room.messages.length === 0 ? (
+                <div className="inline-flex items-center gap-1.5 rounded-2xl bg-black/30 backdrop-blur-md border border-white/10 px-3 py-1.5 text-[11px] text-amber-200/85">
+                  <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span>Canlı söhbətə xoş gəlmisiniz! İlk mesajı yazın.</span>
+                </div>
+              ) : (
+                room.messages.slice(-25).map((msg) => {
+                  if (msg.type === 'vip_entry') {
+                    return (
+                      <div
+                        key={msg.id}
+                        className="inline-flex max-w-[92%] items-center gap-1.5 rounded-2xl border border-amber-300/45 bg-gradient-to-r from-amber-500/35 via-yellow-400/20 to-amber-500/20 backdrop-blur-md px-3 py-1 text-[11px] font-bold text-amber-200 shadow-sm"
+                      >
+                        <Crown className="w-3 h-3 text-amber-300 shrink-0" />
+                        <span className="break-words">{msg.text}</span>
+                      </div>
+                    );
+                  }
+                  if (msg.type === 'gift') {
+                    return (
+                      <div
+                        key={msg.id}
+                        className="inline-flex max-w-[92%] items-center gap-1.5 rounded-2xl border border-rose-400/40 bg-gradient-to-r from-rose-500/30 via-amber-500/25 to-purple-500/25 backdrop-blur-md px-3 py-1 text-[11px] font-bold text-amber-100 shadow-sm"
+                      >
+                        <span className="text-sm shrink-0">{msg.giftEmoji || '🎁'}</span>
+                        <span className="break-words">{msg.text}</span>
+                      </div>
+                    );
+                  }
+                  if (msg.type === 'game' || msg.type === 'sfx') {
+                    return (
+                      <div
+                        key={msg.id}
+                        className="inline-flex max-w-[92%] items-center gap-1.5 rounded-2xl border border-emerald-400/35 bg-emerald-500/20 backdrop-blur-md px-3 py-1 text-[11px] font-semibold text-emerald-200 shadow-sm"
+                      >
+                        <span className="break-words">{msg.text}</span>
+                      </div>
+                    );
+                  }
+                  if (msg.type === 'system') {
+                    return (
+                      <div key={msg.id} className="flex items-start">
+                        <p className="max-w-[90%] text-[11px] text-slate-200/90 bg-black/28 backdrop-blur-md border border-white/10 rounded-2xl px-2.5 py-1">
+                          {msg.text}
+                        </p>
+                      </div>
+                    );
+                  }
+                  const nameColor = getUsernameColorClass(msg.senderId || msg.senderName);
+                  const senderSpent = userSpentMap.get(msg.senderId) || 0;
+                  const vipLvl = getUserVipLevel(senderSpent);
+                  return (
+                    <div key={msg.id} className="flex items-start">
+                      <div className="max-w-[92%] rounded-2xl border border-white/10 bg-black/32 backdrop-blur-md px-2.5 py-1 text-[11px] sm:text-xs text-slate-100 leading-snug shadow-sm">
+                        <span className="inline-flex items-center gap-1 mr-1.5 align-baseline">
+                          <span
+                            className={`px-1 py-0.2 rounded text-[9px] font-black border ${vipLvl.badgeClass} inline-flex items-center gap-0.5`}
+                          >
+                            <span>{vipLvl.icon}</span>
+                            <span>{vipLvl.label}</span>
+                          </span>
+                          {msg.senderIsVip && (
+                            <span className="inline-flex items-center gap-0.5 text-amber-300 font-extrabold text-[9px]">
+                              <Crown className="w-2.5 h-2.5 text-amber-300" />
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenUserProfile?.({
+                                id: msg.senderId,
+                                fullName: msg.senderName,
+                                isVip: msg.senderIsVip,
+                              })
+                            }
+                            className={`font-bold hover:underline cursor-pointer ${nameColor}`}
+                          >
+                            {msg.senderName}:
+                          </button>
+                        </span>
+                        <span className="text-white/95 break-words">{msg.text}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Kompakt şəffaf TikTok Live üzən mesaj yazma zolağı */}
+            {isFloatingChatInputOpen && (
+              <div className="w-full mt-2 space-y-1.5">
+                {isStickerTrayOpen && (
+                  <div className="px-2 py-1.5 rounded-2xl bg-black/55 backdrop-blur-xl border border-white/15 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {ROOM_QUICK_STICKERS.map((sticker) => (
+                      <button
+                        key={sticker}
+                        type="button"
+                        onClick={() => {
+                          onSendRoomMessage(room.id, `${sticker} ${sticker}`, 'chat');
+                          setIsStickerTrayOpen(false);
+                        }}
+                        className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.08] hover:bg-amber-400/25 text-base flex items-center justify-center cursor-pointer shrink-0"
+                        aria-label={`Stiker ${sticker}`}
+                      >
+                        {sticker}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    handleChatSubmit(e);
+                  }}
+                  className="w-full rounded-full border border-amber-400/35 bg-black/55 backdrop-blur-xl px-2 py-1 flex items-center gap-1.5 shadow-lg"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIsStickerTrayOpen((v) => !v)}
+                    aria-label="Emoji və Stiker"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                      isStickerTrayOpen
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-white/10 text-amber-300 hover:bg-white/20'
+                    }`}
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+                  <input
+                    ref={floatingChatInputRef}
+                    type="text"
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                    placeholder="Şərh yaz..."
+                    className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-xs sm:text-sm text-white placeholder:text-slate-300/75 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!chatDraft.trim()}
+                    aria-label="Mesaj göndər"
+                    className="w-8 h-8 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 disabled:opacity-40 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsFloatingChatInputOpen(false);
+                      setIsStickerTrayOpen(false);
+                    }}
+                    aria-label="Yazma zolağını gizlət"
+                    className="w-7 h-7 rounded-full text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
               </div>
-            ))}
+            )}
           </div>
         </div>
-
-        {/* Kompakt son mesaj düyməsi */}
-        {latestRoomMessage && !isChatDrawerOpen && (
-          <button
-            type="button"
-            onClick={() => setIsChatDrawerOpen(true)}
-            className="self-start mt-2 max-w-[85%] rounded-full border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1 text-left text-[11px] text-slate-200 flex items-center gap-1.5 shadow-lg cursor-pointer hover:bg-black/85"
-          >
-            <MessageCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span className="truncate">
-              <strong className="text-amber-300 mr-1">{latestRoomMessage.senderName}:</strong>
-              {latestRoomMessage.text}
-            </span>
-          </button>
-        )}
       </section>
 
       {/* MOBILE-FIRST SAFE-AREA BOTTOM ACTION BAR (Mikrofon, Kamera, Çat, PK, İştirakçılar, Hədiyyə) */}
-      <footer className="relative z-30 shrink-0 w-full px-2 sm:px-4 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/85 backdrop-blur-2xl">
+      <footer className="relative z-30 shrink-0 w-full px-2 sm:px-4 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/80 backdrop-blur-2xl">
         <div className="grid grid-cols-6 sm:flex sm:items-center sm:justify-center gap-1 sm:gap-2.5 max-w-2xl mx-auto">
           {/* Mikrofon */}
           <button
@@ -2125,20 +2250,27 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             </span>
           </button>
 
-          {/* Çat (Drawer Toggle + Unread Badge) */}
+          {/* Çat (Toggles compact floating inline chat composer without blocking screen) */}
           <button
             type="button"
-            onClick={() => setIsChatDrawerOpen(true)}
-            aria-label="Canlı Çatı Aç"
-            className="relative min-h-[46px] px-1 sm:px-3 rounded-2xl border border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95"
+            onClick={() => {
+              setIsFloatingChatInputOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  window.setTimeout(() => floatingChatInputRef.current?.focus(), 60);
+                }
+                return next;
+              });
+            }}
+            aria-label="Şərh yaz"
+            className={`relative min-h-[46px] px-1 sm:px-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 cursor-pointer transition-all active:scale-95 ${
+              isFloatingChatInputOpen
+                ? 'border-amber-400/60 bg-amber-400/20 text-amber-200'
+                : 'border-white/15 bg-white/[0.08] text-slate-100 hover:bg-white/15'
+            }`}
           >
             <MessageCircle className="w-4 h-4 text-amber-300 shrink-0" />
             <span className="text-[9px] sm:text-xs font-bold leading-none">Çat</span>
-            {unreadChatCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center shadow">
-                {unreadChatCount > 9 ? '9+' : unreadChatCount}
-              </span>
-            )}
           </button>
 
           {/* PK Savaşı (1v1 Battle) */}
@@ -2193,190 +2325,6 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
           </button>
         </div>
       </footer>
-
-      {/* TOGGLEABLE MOBILE-FIRST CHAT DRAWER / MODAL */}
-      {isChatDrawerOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm flex items-end sm:items-stretch sm:justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Otaq Çatı"
-          onClick={() => setIsChatDrawerOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:w-[400px] h-[74dvh] sm:h-full rounded-t-3xl sm:rounded-none sm:border-l border-t sm:border-t-0 border-white/15 bg-[#0A0F20]/95 backdrop-blur-2xl flex flex-col overflow-hidden animate-sheet-up shadow-2xl"
-          >
-            <div className="w-10 h-1 rounded-full bg-white/25 mx-auto mt-2.5 sm:hidden shrink-0" />
-
-            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-amber-300" />
-                <h2 className="font-display text-sm sm:text-base font-bold text-white">
-                  Canlı Söhbət
-                </h2>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsStickerTrayOpen((v) => !v);
-                    setIsSfxTrayOpen(false);
-                  }}
-                  aria-label="Emoji və Stiker"
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center cursor-pointer ${
-                    isStickerTrayOpen
-                      ? 'border-amber-300 bg-amber-400 text-slate-950'
-                      : 'border-white/15 bg-white/[0.06] text-amber-200'
-                  }`}
-                >
-                  <Smile className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsChatDrawerOpen(false)}
-                  aria-label="Çatı bağla"
-                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Scrollable Messages */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-2 no-scrollbar">
-              {room.messages.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-8">
-                  İlk mesajı göndər və söhbətə başla!
-                </p>
-              ) : (
-                room.messages.map((msg) => {
-                  if (msg.type === 'vip_entry') {
-                    return (
-                      <div
-                        key={msg.id}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-amber-300/45 bg-gradient-to-r from-amber-500/30 via-yellow-400/20 to-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-200"
-                      >
-                        <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span className="break-words">{msg.text}</span>
-                      </div>
-                    );
-                  }
-                  if (msg.type === 'gift') {
-                    return (
-                      <div
-                        key={msg.id}
-                        className="inline-flex max-w-full items-center gap-2 rounded-xl border border-rose-400/45 bg-gradient-to-r from-rose-500/25 via-amber-500/20 to-emerald-500/20 px-3 py-1.5 text-xs font-bold text-amber-100"
-                      >
-                        <span className="text-base shrink-0">{msg.giftEmoji || '🎁'}</span>
-                        <span className="break-words">{msg.text}</span>
-                      </div>
-                    );
-                  }
-                  if (msg.type === 'game' || msg.type === 'sfx') {
-                    return (
-                      <div
-                        key={msg.id}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200"
-                      >
-                        <span className="break-words">{msg.text}</span>
-                      </div>
-                    );
-                  }
-                  if (msg.type === 'system') {
-                    return (
-                      <p
-                        key={msg.id}
-                        className="text-[11px] text-slate-300/85 bg-white/[0.06] rounded-lg px-2.5 py-1 inline-block"
-                      >
-                        {msg.text}
-                      </p>
-                    );
-                  }
-                  const nameColor = getUsernameColorClass(msg.senderId || msg.senderName);
-                  const senderSpent = userSpentMap.get(msg.senderId) || 0;
-                  const vipLvl = getUserVipLevel(senderSpent);
-                  return (
-                    <div key={msg.id} className="flex items-start">
-                      <div className="max-w-full rounded-2xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs sm:text-[13px] text-slate-100 leading-snug">
-                        <span className="inline-flex items-center gap-1 mr-1.5 align-baseline">
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-black border ${vipLvl.badgeClass} inline-flex items-center gap-0.5`}
-                          >
-                            <span>{vipLvl.icon}</span>
-                            <span>{vipLvl.label}</span>
-                          </span>
-                          {msg.senderIsVip && (
-                            <span className="inline-flex items-center gap-0.5 text-amber-300 font-extrabold text-[10px]">
-                              <Crown className="w-3 h-3 text-amber-300" />
-                              <span>VIP</span>
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenUserProfile?.({
-                                id: msg.senderId,
-                                fullName: msg.senderName,
-                                isVip: msg.senderIsVip,
-                              })
-                            }
-                            className={`font-bold hover:underline cursor-pointer ${nameColor}`}
-                          >
-                            {msg.senderName}:
-                          </button>
-                        </span>
-                        <span className="text-white/95 break-words">{msg.text}</span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            {isStickerTrayOpen && (
-              <div className="px-3 py-2 border-t border-white/10 bg-black/50 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-                {ROOM_QUICK_STICKERS.map((sticker) => (
-                  <button
-                    key={sticker}
-                    type="button"
-                    onClick={() => {
-                      onSendRoomMessage(room.id, `${sticker} ${sticker}`, 'chat');
-                      setIsStickerTrayOpen(false);
-                    }}
-                    className="min-w-[40px] min-h-[40px] rounded-xl bg-white/[0.06] hover:bg-amber-400/20 border border-white/10 text-lg flex items-center justify-center cursor-pointer shrink-0"
-                    aria-label={`Stiker ${sticker}`}
-                  >
-                    {sticker}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <form
-              onSubmit={handleChatSubmit}
-              className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/60 flex items-center gap-2 shrink-0"
-            >
-              <input
-                type="text"
-                value={chatDraft}
-                onChange={(e) => setChatDraft(e.target.value)}
-                placeholder="Mesaj yaz..."
-                className="min-w-0 flex-1 h-11 rounded-full border border-white/15 bg-white/[0.08] px-4 text-xs sm:text-sm text-white placeholder:text-slate-300/75 focus:border-amber-400 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!chatDraft.trim()}
-                aria-label="Mesaj göndər"
-                className="w-11 h-11 rounded-full bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-45 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* TOGGLEABLE MOBILE-FIRST PARTICIPANTS, SEATS, MUSIC & HOST CONTROLS DRAWER */}
       {isParticipantsDrawerOpen && (

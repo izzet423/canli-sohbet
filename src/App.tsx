@@ -6853,10 +6853,17 @@ export default function App() {
     }
 
     const resolvedChannel: PaymentChannel =
-      payload.paymentChannel || (payload.method === 'm10' ? 'm10' : 'binance_pay');
+      payload.paymentChannel ||
+      (payload.method === 'm10'
+        ? 'm10'
+        : payload.method === 'bank_card'
+        ? 'card_to_card'
+        : 'binance_pay');
     const usdAmount = payload.packageItem.usdtPrice;
     const channelPrefix =
-      resolvedChannel === 'binance_pay'
+      resolvedChannel === 'card_to_card'
+        ? `[Kartdan-Karta · ${payload.packageItem.aznPrice} AZN]`
+        : resolvedChannel === 'binance_pay'
         ? `[Binance Pay ID · $${usdAmount.toFixed(2)}]`
         : resolvedChannel === 'usdt_crypto'
         ? `[Kripto USDT · $${usdAmount.toFixed(2)}]`
@@ -6938,7 +6945,9 @@ export default function App() {
         : Number((req.amountAzn * 0.6).toFixed(2));
     const methodText =
       req.method === 'm10'
-        ? `M10 · ${req.amountAzn} AZN`
+        ? `m10 · ${req.amountAzn} AZN`
+        : req.method === 'bank_card' || req.paymentChannel === 'card_to_card'
+        ? `Kartdan-Karta · ${req.amountAzn} AZN`
         : req.paymentChannel === 'usdt_crypto'
         ? `Kripto USDT · $${usdAmount.toFixed(2)} USD`
         : `Binance Pay ID · $${usdAmount.toFixed(2)} USD`;
@@ -7116,49 +7125,6 @@ export default function App() {
     return { ok: true };
   };
 
-  /**
-   * Fast Card Payment Top-Up Handler
-   * Simulates immediate card processing and adds coins to user's wallet.
-   *
-   * PRODUCTION PAYMENT GATEWAY INTEGRATION:
-   * To connect live online banking (e.g. Payriff, Kapital Bank / Birkart, Pasha Bank, or Stripe):
-   * 1. Send { packageId: payload.packageItem.id, amountAzn: payload.packageItem.aznPrice, cardNumber: payload.cardNumber, expiry: payload.expiry, cvv: payload.cvv }
-   *    to your backend endpoint (e.g. POST /api/payment/create-order).
-   * 2. Receive 3DS redirect or session token, verify transaction signature via webhook.
-   * 3. Upon HTTP 200 confirmation, credit coins to user database balance.
-   */
-  const handleInstantCardTopUp = useCallback(
-    (payload: { packageItem: CoinPackage; cardNumber: string; expiry: string; cvv: string }): { ok: boolean; error?: string } => {
-      const coinsToAdd = payload.packageItem.coins;
-      const last4 = payload.cardNumber.replace(/\s+/g, '').slice(-4) || '••••';
-
-      lastCoinMutationAtRef.current = Date.now();
-      coinsRef.current += coinsToAdd;
-      setProfile((prev) => ({
-        ...prev,
-        coins: prev.coins + coinsToAdd,
-      }));
-      setPlatformUsers((prev) =>
-        prev.map((u) => (u.id === profile.id ? { ...u, coins: u.coins + coinsToAdd } : u))
-      );
-
-      const newTx: CoinTransaction = {
-        id: `tx-card-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        userId: profile.id,
-        userName: profile.fullName || profile.username,
-        type: 'coin_purchase',
-        source: `Bank Kartı (*${last4}) · ${payload.packageItem.aznPrice} AZN`,
-        amount: coinsToAdd,
-        createdAt: 'İndicə',
-      };
-      setTransactions((prev) => [newTx, ...prev]);
-
-      showToast(`Təbrik edirik! +${coinsToAdd} Sikkə anında balansınıza əlavə edildi!`, 'success');
-      playGiftSound('daily', giftSoundEnabled);
-      return { ok: true };
-    },
-    [profile.id, profile.fullName, profile.username, showToast, giftSoundEnabled]
-  );
 
   const handleApproveWithdrawal = (withdrawalId: string) => {
     if (!isAdmin && !isOwner) return;
@@ -7641,7 +7607,6 @@ export default function App() {
         withdrawalRequests={withdrawalRequests}
         onSubmitPaymentReceipt={handleSubmitPaymentReceipt}
         onSubmitWithdrawal={handleSubmitWithdrawal}
-        onInstantCardTopUp={handleInstantCardTopUp}
         onNotify={showToast}
       />
 

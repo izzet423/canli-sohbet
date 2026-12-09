@@ -380,8 +380,12 @@ export const COIN_PACKAGES: CoinPackage[] = [
 
 export const DEFAULT_BINANCE_PAY_ID = '543306504';
 
+export const DEFAULT_ADMIN_CARD_NUMBER = '4169 7388 0045 8912';
+
 export const INITIAL_PAYMENT_SETTINGS: PaymentSettingsConfig = {
   m10Number: '+994773771896',
+  cardNumber: DEFAULT_ADMIN_CARD_NUMBER,
+  cardHolderName: 'PulTok Rəsmi Kart',
   binancePayId: DEFAULT_BINANCE_PAY_ID,
   binanceAddress: '',
   binanceNetwork: 'USDT (TRC20 / BEP20)',

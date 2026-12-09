@@ -410,7 +410,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                       <span>Sikkə Al / Pul Çıxar</span>
                     </span>
                     <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                      M10/USDT
+                      Kart / m10
                     </span>
                   </button>
 

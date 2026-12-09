@@ -286,8 +286,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [showZegoSecret, setShowZegoSecret] = useState(false);
   const [zegoError, setZegoError] = useState('');
 
-  // Payment settings (M10 & Binance Pay ID / USDT wallet)
+  // Payment settings (Kartdan-Karta, M10 & Binance Pay ID / USDT wallet)
   const [m10NumberInput, setM10NumberInput] = useState(paymentSettings.m10Number);
+  const [cardNumberInput, setCardNumberInput] = useState(
+    paymentSettings.cardNumber || '4169 7388 0045 8912'
+  );
+  const [cardHolderInput, setCardHolderInput] = useState(
+    paymentSettings.cardHolderName || 'PulTok Rəsmi Kart'
+  );
   const [binancePayIdInput, setBinancePayIdInput] = useState(
     paymentSettings.binancePayId || '543306504'
   );
@@ -296,6 +302,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   useEffect(() => {
     setM10NumberInput(paymentSettings.m10Number);
+    setCardNumberInput(paymentSettings.cardNumber || '4169 7388 0045 8912');
+    setCardHolderInput(paymentSettings.cardHolderName || 'PulTok Rəsmi Kart');
     setBinancePayIdInput(paymentSettings.binancePayId || '543306504');
     setBinanceAddressInput(paymentSettings.binanceAddress);
     setBinanceNetworkInput(paymentSettings.binanceNetwork);
@@ -524,6 +532,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     e.preventDefault();
     onSavePaymentSettings({
       m10Number: m10NumberInput.trim() || '+994773771896',
+      cardNumber: cardNumberInput.trim() || '4169 7388 0045 8912',
+      cardHolderName: cardHolderInput.trim() || 'PulTok Rəsmi Kart',
       binancePayId: binancePayIdInput.trim() || '543306504',
       binanceAddress: binanceAddressInput.trim(),
       binanceNetwork: binanceNetworkInput.trim() || 'USDT (TRC20 / BEP20)',
@@ -709,17 +719,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <span className="text-slate-400 font-normal">@{req.userUsername}</span>
                       </p>
                       <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold shrink-0">
-                        {req.method === 'm10' ? 'M10' : 'USD'}
+                        {req.method === 'm10' ? 'M10' : req.method === 'bank_card' ? 'Kart' : 'USD'}
                       </span>
                     </div>
                     <p className="font-mono-num text-xs font-extrabold text-amber-300">
                       +{req.packageCoins} Sikkə ·{' '}
-                      {req.method === 'm10'
+                      {req.method === 'm10' || req.method === 'bank_card'
                         ? `${req.amountAzn} AZN`
                         : `$${usdAmount.toFixed(2)} USD`}
                     </p>
                     <p className="text-[11px] text-slate-300 truncate">
-                      TxID: <code className="text-cyan-300 font-mono-num">{req.transactionId}</code>
+                      Kart / Kod: <code className="text-cyan-300 font-mono-num">{req.transactionId}</code>
                     </p>
                   </div>
 
@@ -787,6 +797,32 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="min-w-0">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Admin 16-Rəqəmli Bank Kartı (Kartdan-Karta Köçürmə)
+              </label>
+              <input
+                type="text"
+                value={cardNumberInput}
+                onChange={(e) => setCardNumberInput(e.target.value)}
+                placeholder="4169 7388 0045 8912"
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-[#131A2A] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label className="block text-xs font-medium text-slate-300 mb-1">
+                Kart Sahibinin Adı / Bank Qeydi
+              </label>
+              <input
+                type="text"
+                value={cardHolderInput}
+                onChange={(e) => setCardHolderInput(e.target.value)}
+                placeholder="PulTok Rəsmi Kart"
+                className="w-full min-w-0 rounded-xl border border-white/10 bg-[#131A2A] px-3.5 py-2.5 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
             <div className="min-w-0">
               <label className="block text-xs font-medium text-slate-300 mb-1">
                 M10 Mobil Pul Kisəsi Nömrəsi (AZN)
@@ -930,7 +966,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   : Number((req.amountAzn * 0.6).toFixed(2));
               const methodLabel =
                 req.method === 'm10'
-                  ? 'M10 Mobil Pul Kisəsi (AZN)'
+                  ? 'm10 ilə Ödəniş (AZN)'
+                  : req.method === 'bank_card' || req.paymentChannel === 'card_to_card'
+                  ? 'Kartdan-Karta Köçürmə (AZN)'
                   : req.paymentChannel === 'usdt_crypto'
                   ? 'Kripto USDT (TRC20 / BEP20)'
                   : 'Binance Pay ID (543306504 · USD)';
@@ -949,7 +987,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     </p>
                     <p className="text-xs text-amber-300 font-mono-num font-bold mt-0.5">
                       +{req.packageCoins} Sikkə ·{' '}
-                      {req.method === 'm10'
+                      {req.method === 'm10' || req.method === 'bank_card'
                         ? `${req.amountAzn}.00 AZN`
                         : `$${usdAmount.toFixed(2)} USD (${req.amountAzn} AZN)`}
                     </p>
