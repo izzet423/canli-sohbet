@@ -241,6 +241,33 @@ function formatTrackDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+const SeatVideoView: React.FC<{
+  stream: MediaStream;
+  isMuted?: boolean;
+  className?: string;
+}> = ({ stream, isMuted = true, className = '' }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  return (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted={isMuted}
+      className={className}
+    />
+  );
+};
+
 export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   room,
   profile,
@@ -308,12 +335,15 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
   const seenGiftIdsRef = useRef<Set<string>>(new Set());
   const [zegoConnected, setZegoConnected] = useState(false);
   const [zegoMicOn, setZegoMicOn] = useState(true);
-  const [zegoCamOn, setZegoCamOn] = useState(true);
+  const [zegoCamOn, setZegoCamOn] = useState(false);
   const [mediaPermissionReady, setMediaPermissionReady] = useState(false);
   const [micVolumeLevel, setMicVolumeLevel] = useState(0);
   const [isCameraOn, setIsCameraOn] = useState(false);
+  const isCameraOnRef = useRef(false);
+  isCameraOnRef.current = isCameraOn;
   const [localCamStream, setLocalCamStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [remoteCamStates, setRemoteCamStates] = useState<Record<string, boolean>>({});
 
   // Mobile-First Drawers (Chat + Participants/Tools) & Unread Counter
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
@@ -470,8 +500,10 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
                 `🎙️ ${parsed.hostName || 'Otaq sahibi'} sizi səhnəyə (mikrofona) dəvət etdi!`,
                 'success'
               );
-              // Auto-join an available seat
-              const freeSeat = room.seats.find((s) => !s.occupantId && !s.isLocked);
+              // Auto-join an available guest seat (seats 2-8; seat 1 is reserved for Host)
+              const freeSeat = room.seats.find(
+                (s) => s.seatNumber >= 2 && !s.occupantId && !s.isLocked
+              );
               if (freeSeat) {
                 onJoinLeaveSeat(room.id, freeSeat.seatNumber);
               }
@@ -482,6 +514,14 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             }
             return;
           }
+        }
+        if (parsed && parsed.type === 'CAM_STATE' && parsed.userId) {
+          setRemoteCamStates((prev) => ({
+            ...prev,
+            [parsed.userId]: Boolean(parsed.isOn),
+            [cleanZegoUserId(parsed.userId)]: Boolean(parsed.isOn),
+          }));
+          return;
         }
       } catch {
         // Not a JSON command, continue to gift parsing
@@ -664,47 +704,40 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
     };
   }, [micActive, zegoReady]);
 
-  // Local Camera Preview + Supabase Broadcast WebRTC Audio/Video Fallback (when Zego is unavailable)
+  // Cleanup local camera stream on unmount
   useEffect(() => {
-    const canBroadcastMedia = Boolean(mySeat) || room.ownerId === profile.id;
-    const wantsCamera = isCameraOn && canBroadcastMedia && !zegoReady;
-    const wantsP2pMic = micActive && canBroadcastMedia && !zegoReady;
-
-    if (!wantsCamera && !wantsP2pMic) {
+    return () => {
       setLocalCamStream((prev) => {
         prev?.getTracks().forEach((t) => t.stop());
         return null;
       });
-      return;
-    }
+    };
+  }, []);
 
-    if (!navigator.mediaDevices?.getUserMedia) return;
+  // Supabase Broadcast WebRTC Audio Fallback (when Zego is unavailable)
+  useEffect(() => {
+    const canBroadcastMedia = Boolean(mySeat) || room.ownerId === profile.id;
+    const wantsP2pMic = micActive && canBroadcastMedia && !zegoReady;
+
+    if (!wantsP2pMic || !navigator.mediaDevices?.getUserMedia) return;
     let cancelled = false;
     let captured: MediaStream | null = null;
 
-    const openMedia = async () => {
+    const openAudio = async () => {
       try {
         captured = await navigator.mediaDevices.getUserMedia({
-          audio: wantsP2pMic,
-          video: wantsCamera ? { facingMode: 'user', width: 480, height: 480 } : false,
+          audio: true,
+          video: false,
         });
         if (cancelled) {
           captured.getTracks().forEach((t) => t.stop());
-          return;
         }
-        setLocalCamStream(wantsCamera ? captured : null);
       } catch {
-        if (!cancelled) {
-          setLocalCamStream(null);
-          if (wantsCamera) {
-            setIsCameraOn(false);
-            onNotify('Kamera icazəsi verilmədi və ya cihaz tapılmadı.', 'error');
-          }
-        }
+        // Ignore fallback audio capture failure
       }
     };
 
-    void openMedia();
+    void openAudio();
 
     return () => {
       cancelled = true;
@@ -712,7 +745,7 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
         captured.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [isCameraOn, micActive, zegoReady, Boolean(mySeat), room.ownerId, profile.id, onNotify]);
+  }, [micActive, zegoReady, Boolean(mySeat), room.ownerId, profile.id]);
 
   useEffect(() => {
     const shouldUseP2p =
@@ -987,6 +1020,47 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
       }
     );
   });
+
+  // Exactly 8 circular seats for the Voice Chat Table (Seat 1: Ev Sahibi, Seats 2-8: Qonaqlar)
+  const tableSeats = useMemo(() => {
+    const hostSeat = {
+      seatNumber: 1,
+      isHost: true,
+      occupantId: room.ownerId,
+      occupantName: room.ownerName || 'Ev Sahibi',
+      occupantAvatarUrl: room.ownerAvatarUrl || profile.avatarUrl,
+      isMuted: Boolean(room.hostMuted),
+      isLocked: false,
+      coinsEarned: room.hostCoinsEarned || 0,
+    };
+
+    const guestSeats = Array.from({ length: 7 }, (_, idx) => {
+      const seatNumber = idx + 2;
+      const existing = room.seats.find((s) => s.seatNumber === seatNumber);
+      return (
+        existing
+          ? { ...existing, isHost: false }
+          : {
+              seatNumber,
+              isHost: false,
+              isMuted: false,
+              isLocked: Boolean(room.seatsLocked),
+              coinsEarned: 0,
+            }
+      );
+    });
+
+    return [hostSeat, ...guestSeats];
+  }, [
+    room.ownerId,
+    room.ownerName,
+    room.ownerAvatarUrl,
+    room.hostMuted,
+    room.hostCoinsEarned,
+    room.seats,
+    room.seatsLocked,
+    profile.avatarUrl,
+  ]);
 
   const pkBattle = room.pkBattle;
   const pkRemainingSec = pkBattle?.isActive
@@ -1393,25 +1467,78 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
     hostRawStream && hostRawStream.getVideoTracks().length > 0 ? hostRawStream : null;
   const zegoActive = zegoReady && mediaPermissionReady && profile.id !== 'guest';
   const effectiveMicOn = zegoActive ? zegoMicOn : micActive;
-  const effectiveCamOn = zegoActive ? zegoCamOn : isCameraOn;
+  const effectiveCamOn = isCameraOn;
 
   const handleToggleBottomMic = () => {
     if (zegoActive) {
       const next = !zegoMicOn;
       setZegoMicOn(next);
       zegoMicControlRef.current?.(next);
+      if (room.ownerId === profile.id || Boolean(mySeat)) {
+        onToggleSeatMute(room.id);
+      }
     } else {
       onToggleSeatMute(room.id);
     }
   };
 
-  const handleToggleBottomCam = () => {
-    if (zegoActive) {
-      const next = !zegoCamOn;
-      setZegoCamOn(next);
-      zegoCamControlRef.current?.(next);
+  const handleToggleBottomCam = async () => {
+    const isUserSeated =
+      room.ownerId === profile.id ||
+      eightSeats.some((s) => s.seatNumber >= 2 && s.occupantId === profile.id);
+
+    if (!isUserSeated) {
+      const freeSeat = eightSeats.find(
+        (s) => s.seatNumber >= 2 && !s.occupantId && !s.isLocked
+      );
+      if (freeSeat) {
+        onJoinLeaveSeat(room.id, freeSeat.seatNumber);
+        onNotify(`Kameranı yandırmaq üçün #${freeSeat.seatNumber} kürsüyə əyləşdiniz.`, 'success');
+      } else {
+        onNotify('Bütün masalar doludur. Kamera açmaq üçün masada boş yer olmalıdır.', 'error');
+        return;
+      }
+    }
+
+    if (isCameraOn) {
+      if (localCamStream) {
+        localCamStream.getVideoTracks().forEach((track) => track.stop());
+      }
+      setLocalCamStream(null);
+      setIsCameraOn(false);
+      setZegoCamOn(false);
+      zegoCamControlRef.current?.(false);
+      void zegoCommandRef.current?.(
+        JSON.stringify({
+          type: 'CAM_STATE',
+          userId: profile.id,
+          isOn: false,
+        })
+      );
+      onNotify('Kamera bağlandı — profil şəkliniz göstərilir.');
     } else {
-      setIsCameraOn((prev) => !prev);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        setLocalCamStream(stream);
+        setIsCameraOn(true);
+        setZegoCamOn(true);
+        zegoCamControlRef.current?.(true);
+        void zegoCommandRef.current?.(
+          JSON.stringify({
+            type: 'CAM_STATE',
+            userId: profile.id,
+            isOn: true,
+          })
+        );
+        onNotify('Kamera açıldı — görüntünüz öz oturacağınızda yayımlanır!', 'success');
+      } catch {
+        setIsCameraOn(false);
+        setZegoCamOn(false);
+        onNotify('Kameraya icazə verilmədi və ya kamera tapılmadı.', 'error');
+      }
     }
   };
 
@@ -1687,11 +1814,11 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
         </div>
       )}
 
-      {/* MAIN FULLSCREEN ZEGOCLOUD VIDEO/AUDIO STAGE (flex-1 min-h-0 so it fits 100dvh without overflow) */}
-      {zegoActive ? (
-        <section
-          aria-label="Canlı Video və Səs Otağı"
-          className="relative z-10 flex-1 min-h-0 w-full overflow-hidden bg-[#070B16]/70"
+      {/* BACKGROUND WEBRTC ENGINE (Audio, Commands & Gift Sync Offscreen — NO LARGE TOP CAMERA WINDOW) */}
+      {zegoReady && profile.id !== 'guest' && (
+        <div
+          aria-hidden="true"
+          className="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none overflow-hidden"
         >
           <ZegoRoomContainer
             roomID={cleanZegoRoomId(room.id, 'pultok1')}
@@ -1710,424 +1837,256 @@ export const RoomInteriorView: React.FC<RoomInteriorViewProps> = ({
             onInRoomCommand={handleZegoInRoomCommand}
             onJoined={handleZegoJoined}
             onLeave={handleZegoLeft}
+            onLocalStreamUpdate={(stream) => {
+              if (isCameraOnRef.current && stream && stream.getVideoTracks().length > 0) {
+                setLocalCamStream((prev) => prev || stream);
+              }
+            }}
+            onRemoteStreamsUpdate={setRemoteStreams}
             suppressErrorAlert={true}
             onError={(msg) => onNotify(msg, 'error')}
-            className="w-full h-full relative overflow-hidden"
+            className="w-1 h-1"
           />
-
-          {/* Compact floating last-message preview pill (tap to open Chat Drawer) */}
-          {latestRoomMessage && !isChatDrawerOpen && (
-            <button
-              type="button"
-              onClick={() => setIsChatDrawerOpen(true)}
-              className="absolute left-3 bottom-3 z-20 max-w-[78%] sm:max-w-sm rounded-full border border-white/15 bg-black/65 backdrop-blur-md px-3 py-1.5 text-left text-[11px] text-slate-100 flex items-center gap-1.5 shadow-lg cursor-pointer hover:bg-black/80"
-            >
-              <MessageCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span className="truncate">
-                <strong className="text-amber-300 mr-1">{latestRoomMessage.senderName}:</strong>
-                {latestRoomMessage.text}
-              </span>
-            </button>
-          )}
-        </section>
-      ) : (
-        /* FALLBACK THRONE & SEATS WHEN GUEST OR ZEGO NOT READY */
-        <section
-          aria-label="3D Qızıl Qanadlı Kral Taxtı və VIP Mikrofon Oturacaqları"
-          className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 pt-4 pb-4 space-y-5"
-        >
-        {/* HOST 3D GOLDEN WINGED ROYAL THRONE */}
-        <div className="flex flex-col items-center">
-          <div className="relative flex items-center justify-center w-full max-w-sm">
-            {/* Custom Inline SVG 3D Golden Wings Behind Throne */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 360 140"
-              className="w-[300px] sm:w-[340px] h-auto pointer-events-none select-none drop-shadow-[0_0_24px_rgba(251,191,36,0.55)] animate-throne-3d"
-            >
-              <defs>
-                <linearGradient id="wingGoldLeft" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#FEF08A" />
-                  <stop offset="50%" stopColor="#F59E0B" />
-                  <stop offset="100%" stopColor="#92400E" />
-                </linearGradient>
-                <linearGradient id="wingGoldRight" x1="100%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#FEF08A" />
-                  <stop offset="50%" stopColor="#F59E0B" />
-                  <stop offset="100%" stopColor="#92400E" />
-                </linearGradient>
-              </defs>
-              {/* Left Wing Feathers */}
-              <path
-                d="M145 78 C105 32, 42 16, 12 24 C36 44, 62 56, 98 72 C58 58, 30 56, 22 62 C52 76, 86 84, 118 90 C84 86, 56 88, 44 96 C78 104, 118 104, 148 98 Z"
-                fill="url(#wingGoldLeft)"
-                opacity="0.9"
-              />
-              {/* Right Wing Feathers */}
-              <path
-                d="M215 78 C255 32, 318 16, 348 24 C324 44, 298 56, 262 72 C302 58, 330 56, 338 62 C308 76, 274 84, 242 90 C276 86, 304 88, 316 96 C282 104, 242 104, 212 98 Z"
-                fill="url(#wingGoldRight)"
-                opacity="0.9"
-              />
-              {/* 3D Golden Pedestal Arc */}
-              <ellipse
-                cx="180"
-                cy="118"
-                rx="78"
-                ry="12"
-                fill="rgba(251, 191, 36, 0.22)"
-                stroke="#FBBF24"
-                strokeWidth="1.5"
-              />
-            </svg>
-
-            {/* Centered Host Crowned Avatar Pedestal */}
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <button
-                type="button"
-                onClick={() => {
-                  if (room.ownerId === profile.id) {
-                    onToggleSeatMute(room.id);
-                  } else {
-                    setSelectedGiftRecipientId(room.ownerId);
-                    onNotify(
-                      `Otaq sahibi ${room.ownerName} hədiyyə alıcısı seçildi.`,
-                      'success'
-                    );
-                  }
-                }}
-                className="relative w-20 h-20 sm:w-[88px] sm:h-[88px] rounded-full p-[3px] bg-gradient-to-tr from-amber-500 via-yellow-200 to-amber-400 shadow-[0_0_34px_rgba(251,191,36,0.75)] cursor-pointer transition-transform hover:scale-105"
-                aria-label={`Otaq sahibi ${room.ownerName}`}
-              >
-                {!hostMuted &&
-                  (room.ownerId !== profile.id || isLocalVoiceDetected || zegoConnected) && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        style={
-                          room.ownerId === profile.id && micVolumeLevel > 0
-                            ? { transform: `scale(${1 + micVolumeLevel * 0.22})` }
-                            : undefined
-                        }
-                        className="absolute -inset-2.5 rounded-full border-2 border-amber-300/80 animate-voice-ring pointer-events-none transition-transform"
-                      />
-                      <span
-                        aria-hidden="true"
-                        style={{ animationDelay: '0.65s' }}
-                        className="absolute -inset-2.5 rounded-full border border-emerald-300/60 animate-voice-ring pointer-events-none"
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-2 -left-4 text-xs animate-seat-sparkle pointer-events-none"
-                      >
-                        ✨
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        style={{ animationDelay: '0.8s' }}
-                        className="absolute -top-2 -right-4 text-xs animate-seat-sparkle pointer-events-none"
-                      >
-                        💖
-                      </span>
-                    </>
-                  )}
-
-                {room.ownerId === profile.id &&
-                localCamStream &&
-                localCamStream.getVideoTracks().length > 0 &&
-                isCameraOn ? (
-                  <video
-                    autoPlay
-                    muted
-                    playsInline
-                    ref={(el) => {
-                      if (el && el.srcObject !== localCamStream) {
-                        el.srcObject = localCamStream;
-                      }
-                    }}
-                    className="w-full h-full rounded-full object-cover scale-x-[-1] border-2 border-[#060913]"
-                  />
-                ) : hostRemoteVideo ? (
-                  <video
-                    autoPlay
-                    muted
-                    playsInline
-                    ref={(el) => {
-                      if (el && el.srcObject !== hostRemoteVideo) {
-                        el.srcObject = hostRemoteVideo;
-                      }
-                    }}
-                    className="w-full h-full rounded-full object-cover border-2 border-[#060913]"
-                  />
-                ) : (
-                  <img
-                    src={room.ownerAvatarUrl || profile.avatarUrl}
-                    alt={room.ownerName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full rounded-full object-cover border-2 border-[#060913]"
-                  />
-                )}
-
-                <span
-                  className="absolute -top-3.5 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-200 text-slate-950 flex items-center justify-center shadow-lg border-2 border-[#060913]"
-                  title="Qızıl Qanadlı Kral Taxtı"
-                >
-                  <Crown className="w-4 h-4" />
-                </span>
-
-                <span
-                  className={`absolute -bottom-1 -right-1 w-7 h-7 rounded-full border-2 border-[#060913] flex items-center justify-center shadow ${
-                    hostMuted
-                      ? 'bg-rose-500 text-white'
-                      : 'bg-emerald-400 text-slate-950'
-                  }`}
-                >
-                  {hostMuted ? (
-                    <MicOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <Mic className="w-3.5 h-3.5" />
-                  )}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          <div className="text-center -mt-1">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenUserProfile?.({
-                  id: room.ownerId,
-                  fullName: room.ownerName,
-                  username: room.ownerUsername,
-                  avatarUrl: room.ownerAvatarUrl,
-                })
-              }
-              className="text-sm sm:text-base font-extrabold text-white hover:text-amber-300 tracking-tight cursor-pointer transition-colors"
-            >
-              {room.ownerName}
-            </button>
-            <p className="text-[11px] font-semibold text-amber-300/95">
-              Qızıl Qanadlı Kral Taxtı ·{' '}
-              {giftRecipientId === room.ownerId
-                ? 'Hədiyyə Alıcısı'
-                : 'Hədiyyə üçün toxun'}
-            </p>
-            <span className="mt-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/45 text-[11px] font-mono-num font-bold text-amber-300">
-              🪙 {room.hostCoinsEarned || 0} Sikkə
-            </span>
-          </div>
         </div>
+      )}
 
-        {/* 8 OR 12 GLOWING VIP MICROPHONE SEATS IN 4-COLUMN GRID */}
-        <div className="max-w-xl mx-auto">
-          <div className="grid grid-cols-4 gap-3 sm:gap-4">
-            {eightSeats.map((seat) => {
-              const isMine = seat.occupantId === profile.id;
-              const isOccupied = Boolean(seat.occupantId);
-              const isLocked = Boolean(seat.isLocked || room.seatsLocked) && !isOccupied;
-              const isGiftTarget = isOccupied && seat.occupantId === giftRecipientId;
-              const isSpeaking =
-                isOccupied &&
-                !seat.isMuted &&
-                (!isMine || isLocalVoiceDetected || zegoConnected);
-              const popActive = justSatSeat === seat.seatNumber;
+      {/* SƏSLİ SÖHBƏT MASASI (8 Dairəvi Oturacaq: 1-ci Ev Sahibi, 2-8-ci Qonaqlar) */}
+      <section
+        aria-label="Səsli Söhbət Masası və 8 Dairəvi Oturacaq"
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-2.5 sm:py-4 flex flex-col justify-between"
+      >
+        <div className="w-full max-w-lg mx-auto space-y-3">
+          <div className="rounded-3xl border border-amber-400/25 bg-gradient-to-b from-[#181230]/85 via-[#100B22]/90 to-[#070512]/95 backdrop-blur-2xl p-3 sm:p-5 shadow-[0_10px_35px_rgba(0,0,0,0.6)]">
+            <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-white/10 text-xs">
+              <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
+                <span>Səsli Söhbət Masası</span>
+                <span className="px-1.5 py-0.2 rounded bg-amber-400/20 text-[9px] font-black border border-amber-400/40">
+                  8 YERLİK
+                </span>
+              </div>
+              <span className="text-[11px] text-amber-200 font-semibold font-mono-num">
+                💎 {hostDiamonds} Almaz
+              </span>
+            </div>
 
-              return (
-                <div
-                  key={seat.seatNumber}
-                  className="min-w-0 flex flex-col items-center gap-1.5"
-                >
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => handleSeatPress(seat.seatNumber)}
-                      className={`relative w-14 h-14 sm:w-[68px] sm:h-[68px] rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                        popActive ? 'animate-seat-pop' : ''
-                      } ${
-                        isOccupied
-                          ? isGiftTarget
-                            ? 'ring-2 ring-amber-300 ring-offset-2 ring-offset-[#060913] bg-[#151E35] shadow-[0_0_26px_rgba(251,191,36,0.55)]'
-                            : seat.isMuted
-                            ? 'border-2 border-slate-500/75 bg-[#101728]'
-                            : 'border-2 border-amber-300 bg-[#151E35] shadow-[0_0_24px_rgba(251,191,36,0.45)]'
-                          : isLocked
-                          ? 'border border-amber-400/45 bg-black/55 text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.12)] hover:border-amber-300'
-                          : 'border border-amber-300/45 bg-white/[0.06] backdrop-blur-md text-amber-200 shadow-[0_0_18px_rgba(251,191,36,0.18)] hover:border-emerald-300 hover:text-emerald-300 hover:bg-emerald-500/15'
-                      }`}
-                      aria-label={
-                        isOccupied
-                          ? `${seat.occupantName} - VIP Taxt #${seat.seatNumber}`
-                          : isLocked
-                          ? `Kilidli VIP Taxt #${seat.seatNumber}`
-                          : `Boş VIP Taxt #${seat.seatNumber}`
-                      }
-                    >
-                      {/* Pulsing Neon Voice Rings & Floating Heart/Star Sparkles when real speech / live audio active */}
+            {/* 8 Dairəvi Masa Yeri (4 sütun x 2 sıra) */}
+            <div className="grid grid-cols-4 gap-x-2 gap-y-4 sm:gap-x-4 sm:gap-y-5">
+              {tableSeats.map((seat) => {
+                const isMine = seat.isHost
+                  ? room.ownerId === profile.id
+                  : seat.occupantId === profile.id;
+                const isOccupied = Boolean(seat.occupantId);
+                const isLocked = Boolean(seat.isLocked || room.seatsLocked) && !isOccupied;
+
+                const isSeatCamActive = isMine
+                  ? Boolean(isCameraOn && localCamStream && localCamStream.getVideoTracks().length > 0)
+                  : Boolean(
+                      remoteCamStates[seat.occupantId || ''] ||
+                        (seat.occupantId &&
+                          getRemoteStreamForUser(seat.occupantId)
+                            ?.getVideoTracks()
+                            .some((t) => t.enabled && t.readyState === 'live'))
+                    );
+
+                const activeStream = isMine
+                  ? localCamStream
+                  : seat.occupantId
+                  ? getRemoteStreamForUser(seat.occupantId)
+                  : null;
+
+                const isSpeaking =
+                  isOccupied &&
+                  !seat.isMuted &&
+                  (isMine
+                    ? isLocalVoiceDetected || (effectiveMicOn && zegoConnected)
+                    : zegoConnected || Boolean(activeStream));
+
+                return (
+                  <div key={seat.seatNumber} className="flex flex-col items-center group">
+                    <div className="relative">
+                      {/* Danışanda ətrafında yanan səs dalğası animasiyası */}
                       {isSpeaking && (
                         <>
                           <span
                             aria-hidden="true"
-                            style={
-                              isMine && micVolumeLevel > 0
-                                ? { transform: `scale(${1 + micVolumeLevel * 0.24})` }
-                                : undefined
-                            }
-                            className="absolute -inset-2 rounded-full border-2 border-amber-300/80 animate-voice-ring pointer-events-none transition-transform"
+                            className="absolute -inset-2 rounded-full border-2 border-emerald-400/80 animate-ping opacity-70 pointer-events-none"
                           />
                           <span
                             aria-hidden="true"
-                            style={{ animationDelay: '0.55s' }}
-                            className="absolute -inset-2 rounded-full border border-emerald-400/70 animate-voice-ring pointer-events-none"
+                            className="absolute -inset-1 rounded-full border-2 border-emerald-400 ring-2 ring-amber-300/50 shadow-[0_0_20px_#10B981] animate-pulse pointer-events-none"
                           />
-                          <span
-                            aria-hidden="true"
-                            className="absolute -top-2 -left-2 text-[11px] animate-seat-sparkle pointer-events-none"
-                          >
-                            💖
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            style={{ animationDelay: '0.75s' }}
-                            className="absolute -top-2 -right-2 text-[11px] animate-seat-sparkle pointer-events-none"
-                          >
-                            ⭐
-                          </span>
                         </>
                       )}
 
-                      {isOccupied ? (
-                        <>
-                          {isMine &&
-                          localCamStream &&
-                          localCamStream.getVideoTracks().length > 0 &&
-                          isCameraOn ? (
-                            <video
-                              autoPlay
-                              muted
-                              playsInline
-                              ref={(el) => {
-                                if (el && el.srcObject !== localCamStream) {
-                                  el.srcObject = localCamStream;
-                                }
-                              }}
-                              className="w-full h-full rounded-full object-cover scale-x-[-1]"
-                            />
-                          ) : (() => {
-                            const seatRemoteStream = getRemoteStreamForUser(seat.occupantId);
-                            const seatHasVideo =
-                              seatRemoteStream && seatRemoteStream.getVideoTracks().length > 0;
-                            return seatHasVideo ? (
-                              <video
-                                autoPlay
-                                muted
-                                playsInline
-                                ref={(el) => {
-                                  if (el && el.srcObject !== seatRemoteStream) {
-                                    el.srcObject = seatRemoteStream;
-                                  }
-                                }}
-                                className="w-full h-full rounded-full object-cover"
-                              />
-                            ) : (
-                              <img
-                                src={seat.occupantAvatarUrl || profile.avatarUrl}
-                                alt={seat.occupantName || 'İştirakçı'}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full rounded-full object-cover"
-                              />
-                            );
-                          })()}
-                          {seat.occupantIsVip && (
-                            <span
-                              title="VIP Üzv"
-                              className="absolute -top-1.5 -left-1 w-5 h-5 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-200 text-slate-950 flex items-center justify-center shadow border border-[#060913]"
-                            >
-                              <Crown className="w-2.5 h-2.5" />
-                            </span>
-                          )}
-                          <span
-                            className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border-2 border-[#060913] flex items-center justify-center ${
-                              seat.isMuted
-                                ? 'bg-rose-500 text-white'
-                                : 'bg-emerald-400 text-slate-950'
-                            }`}
-                          >
-                            {seat.isMuted ? (
-                              <MicOff className="w-2.5 h-2.5" />
-                            ) : (
-                              <Mic className="w-2.5 h-2.5" />
-                            )}
-                          </span>
-                        </>
-                      ) : isLocked ? (
-                        <Lock className="w-4 h-4 text-amber-300" />
-                      ) : (
-                        <Plus className="w-5 h-5" />
-                      )}
-                    </button>
-
-                    {/* Host/Admin quick lock/unlock corner toggle on unoccupied seat */}
-                    {isHostOrAdmin && !isOccupied && onToggleSeatLock && (
+                      {/* Dairəvi Masa Oturacağı (Kamera bağlıdırsa profil şəkli, açıldıqda məhz bu dairədə video) */}
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSeatLock(room.id, seat.seatNumber);
+                        onClick={() => {
+                          if (seat.isHost) {
+                            if (room.ownerId === profile.id) {
+                              handleToggleBottomMic();
+                            } else {
+                              setSelectedGiftRecipientId(room.ownerId);
+                              onNotify(`${room.ownerName} hədiyyə alıcısı seçildi.`, 'success');
+                            }
+                          } else {
+                            handleSeatPress(seat.seatNumber);
+                          }
                         }}
-                        title={isLocked ? 'Oturacağı aç' : 'Oturacağı kilidlə'}
-                        aria-label={isLocked ? 'Oturacağı aç' : 'Oturacağı kilidlə'}
-                        className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#060913] border border-amber-300/40 text-amber-300 flex items-center justify-center hover:bg-amber-400 hover:text-slate-950 cursor-pointer"
+                        className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center cursor-pointer overflow-hidden transition-transform active:scale-95 ${
+                          seat.isHost
+                            ? 'ring-2 ring-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.5)] bg-[#1A1333]'
+                            : isOccupied
+                            ? 'ring-2 ring-purple-400/60 shadow-md bg-[#120F24]'
+                            : 'ring-1.5 ring-dashed ring-white/25 bg-white/[0.04] hover:ring-amber-400/60'
+                        }`}
+                        aria-label={`Oturacaq #${seat.seatNumber} ${seat.occupantName || 'Boş'}`}
                       >
-                        {isLocked ? (
-                          <Unlock className="w-2.5 h-2.5" />
+                        {isOccupied ? (
+                          isSeatCamActive && activeStream ? (
+                            <SeatVideoView
+                              stream={activeStream}
+                              isMuted={isMine}
+                              className={`w-full h-full object-cover rounded-full ${
+                                isMine ? 'scale-x-[-1]' : ''
+                              }`}
+                            />
+                          ) : (
+                            <img
+                              src={seat.occupantAvatarUrl || profile.avatarUrl}
+                              alt={seat.occupantName || 'Profil'}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover rounded-full"
+                            />
+                          )
+                        ) : isLocked ? (
+                          <Lock className="w-5 h-5 text-amber-300" />
                         ) : (
-                          <Lock className="w-2.5 h-2.5" />
+                          <Plus className="w-5 h-5 text-slate-400 group-hover:text-amber-300 transition-colors" />
+                        )}
+
+                        {isSeatCamActive && (
+                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-cyan-500 border border-black flex items-center justify-center text-white shadow">
+                            <Video className="w-2.5 h-2.5" />
+                          </span>
                         )}
                       </button>
-                    )}
-                  </div>
 
-                  {/* Seat Number, Occupant Label & Live Coin Counter */}
-                  <div className="flex flex-col items-center gap-0.5 max-w-[88px]">
-                    <div className="flex items-center gap-1 max-w-full">
-                      <span className="font-mono-num text-[10px] font-bold text-amber-300 shrink-0">
-                        #{seat.seatNumber}
-                      </span>
-                      {isOccupied ? (
+                      {/* Ev Sahibi üçün Tac/HOST nişanı, qonaqlar üçün #yer nömrəsi */}
+                      {seat.isHost ? (
+                        <span
+                          className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 font-black text-[9px] shadow flex items-center gap-0.5 border border-amber-200 pointer-events-none whitespace-nowrap"
+                          title="Ev Sahibi"
+                        >
+                          <Crown className="w-2.5 h-2.5 shrink-0" />
+                          <span>HOST</span>
+                        </span>
+                      ) : (
+                        <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-full bg-black/80 border border-white/20 text-slate-300 font-mono-num font-bold text-[9px] pointer-events-none">
+                          #{seat.seatNumber}
+                        </span>
+                      )}
+
+                      {/* Host/Admin kilid aç/bağla */}
+                      {!seat.isHost && isHostOrAdmin && !isOccupied && onToggleSeatLock && (
                         <button
                           type="button"
-                          onClick={() =>
-                            onOpenUserProfile?.({
-                              id: seat.occupantId,
-                              fullName: seat.occupantName,
-                              avatarUrl: seat.occupantAvatarUrl,
-                              isVip: seat.occupantIsVip,
-                            })
-                          }
-                          className="text-[11px] font-medium text-slate-200 hover:text-amber-300 truncate cursor-pointer transition-colors"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleSeatLock(room.id, seat.seatNumber);
+                          }}
+                          title={isLocked ? 'Oturacağı aç' : 'Oturacağı kilidlə'}
+                          aria-label={isLocked ? 'Oturacağı aç' : 'Oturacağı kilidlə'}
+                          className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-[#060913] border border-amber-300/40 text-amber-300 flex items-center justify-center hover:bg-amber-400 hover:text-slate-950 cursor-pointer"
                         >
-                          {isMine ? 'Siz' : seat.occupantName?.split(' ')[0]}
+                          {isLocked ? (
+                            <Unlock className="w-2.5 h-2.5" />
+                          ) : (
+                            <Lock className="w-2.5 h-2.5" />
+                          )}
                         </button>
-                      ) : (
-                        <span className="text-[11px] font-medium text-slate-200 truncate">
-                          {isLocked ? 'Kilidli' : 'Boş'}
+                      )}
+
+                      {/* Mikrofon / Mute nişanı */}
+                      {isOccupied && (
+                        <span
+                          className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full border border-black flex items-center justify-center shadow text-white pointer-events-none ${
+                            seat.isMuted
+                              ? 'bg-rose-600'
+                              : isSpeaking
+                              ? 'bg-emerald-500 animate-pulse'
+                              : 'bg-slate-700'
+                          }`}
+                        >
+                          {seat.isMuted ? (
+                            <MicOff className="w-2.5 h-2.5" />
+                          ) : (
+                            <Mic className="w-2.5 h-2.5" />
+                          )}
                         </span>
                       )}
                     </div>
-                    {isOccupied && (
-                      <span className="font-mono-num text-[10px] font-bold text-amber-300 bg-purple-950/80 border border-amber-400/30 rounded-full px-1.5 py-0.2">
-                        🪙 {seat.coinsEarned || 0}
-                      </span>
-                    )}
+
+                    {/* Oturacaq Sahibinin Adı və Sikkə/Almaz Sayğacı */}
+                    <div className="mt-1.5 flex flex-col items-center max-w-[76px] sm:max-w-[84px] text-center">
+                      <p className="text-[11px] font-bold text-white truncate w-full">
+                        {isOccupied
+                          ? isMine
+                            ? 'Siz'
+                            : seat.occupantName?.split(' ')[0]
+                          : isLocked
+                          ? 'Kilidli'
+                          : '+ Otur'}
+                      </p>
+                      {seat.isHost ? (
+                        <span className="text-[10px] text-amber-300 font-semibold font-mono-num">
+                          💎 {hostDiamonds}
+                        </span>
+                      ) : isOccupied ? (
+                        <span className="text-[10px] text-amber-300 font-semibold font-mono-num">
+                          🪙 {seat.coinsEarned || 0}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Boş</span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Otaqdaxili Son Mesajlar (Şüşə effekti ilə) */}
+          <div className="space-y-1.5">
+            {room.messages.slice(-4).map((msg) => (
+              <div
+                key={msg.id}
+                onClick={() => setIsChatDrawerOpen(true)}
+                className="cursor-pointer max-w-[94%] rounded-2xl border border-white/10 bg-black/55 backdrop-blur-md px-3 py-1.5 text-xs text-slate-100 flex items-center gap-1.5 hover:bg-black/75 transition-all shadow"
+              >
+                <span className="font-extrabold text-amber-300 shrink-0">{msg.senderName}:</span>
+                <span className="truncate text-white/90">{msg.text}</span>
+              </div>
+            ))}
           </div>
         </div>
-        </section>
-      )}
+
+        {/* Kompakt son mesaj düyməsi */}
+        {latestRoomMessage && !isChatDrawerOpen && (
+          <button
+            type="button"
+            onClick={() => setIsChatDrawerOpen(true)}
+            className="self-start mt-2 max-w-[85%] rounded-full border border-white/15 bg-black/70 backdrop-blur-md px-3 py-1 text-left text-[11px] text-slate-200 flex items-center gap-1.5 shadow-lg cursor-pointer hover:bg-black/85"
+          >
+            <MessageCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="truncate">
+              <strong className="text-amber-300 mr-1">{latestRoomMessage.senderName}:</strong>
+              {latestRoomMessage.text}
+            </span>
+          </button>
+        )}
+      </section>
 
       {/* MOBILE-FIRST SAFE-AREA BOTTOM ACTION BAR (Mikrofon, Kamera, Çat, PK, İştirakçılar, Hədiyyə) */}
       <footer className="relative z-30 shrink-0 w-full px-2 sm:px-4 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/85 backdrop-blur-2xl">

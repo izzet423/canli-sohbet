@@ -327,18 +327,10 @@ const ZegoRoomContainerInner: React.FC<ZegoRoomContainerProps> = ({
 
         if (navigator.mediaDevices?.getUserMedia) {
           try {
-            const mediaProbe = await navigator.mediaDevices.getUserMedia({
-              audio: true,
-              video: true,
-            });
-            mediaProbe.getTracks().forEach((track) => track.stop());
+            const audioProbe = await navigator.mediaDevices.getUserMedia({ audio: true });
+            audioProbe.getTracks().forEach((track) => track.stop());
           } catch {
-            try {
-              const audioProbe = await navigator.mediaDevices.getUserMedia({ audio: true });
-              audioProbe.getTracks().forEach((track) => track.stop());
-            } catch {
-              // Permission declined or device unavailable; proceed with joinRoom
-            }
+            // Microphone permission declined or device unavailable; proceed with joinRoom
           }
         }
 
@@ -381,7 +373,7 @@ const ZegoRoomContainerInner: React.FC<ZegoRoomContainerProps> = ({
             container: containerRef.current,
             scenario,
             showPreJoinView: false,
-            turnOnCameraWhenJoining: true,
+            turnOnCameraWhenJoining: false,
             turnOnMicrophoneWhenJoining: true,
             showMyCameraToggleButton: true,
             showMyMicrophoneToggleButton: true,
