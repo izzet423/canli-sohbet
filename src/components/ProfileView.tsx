@@ -7,7 +7,6 @@ import {
   Gem,
   Grid,
   Heart,
-  LogIn,
   Megaphone,
   Plus,
   ShieldCheck,
@@ -91,17 +90,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onClick={onOpenAuthModal}
               className="min-h-[40px] px-3 rounded-xl bg-white/8 border border-white/10 hover:bg-white/12 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {profile.id === 'guest' ? (
-                <>
-                  <LogIn className="w-4 h-4 text-amber-300" />
-                  <span>Daxil ol</span>
-                </>
-              ) : (
-                <>
-                  <Edit3 className="w-4 h-4 text-amber-300" />
-                  <span>Profil &amp; Hesab</span>
-                </>
-              )}
+              <Edit3 className="w-4 h-4 text-amber-300" />
+              <span>Profil &amp; Hesab</span>
             </button>
           </div>
         </div>

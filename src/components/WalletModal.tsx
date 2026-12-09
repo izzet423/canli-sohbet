@@ -146,11 +146,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setBuyError('');
     setBuySuccessMsg('');
 
-    if (profile.id === 'guest') {
-      setBuyError('Sikkə almaq üçün əvvəlcə hesabınıza daxil olun.');
-      return;
-    }
-
     const rawProof = senderProofInput.trim();
     if (buyMethod === 'card_to_card') {
       const digitsOnly = rawProof.replace(/\s+/g, '');
@@ -202,11 +197,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const handleWithdrawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setWithdrawError('');
-
-    if (profile.id === 'guest') {
-      setWithdrawError('Pul çıxarmaq üçün əvvəlcə hesabınıza daxil olun.');
-      return;
-    }
 
     const coinsNum = Math.floor(Number(withdrawCoins) || 0);
     if (coinsNum < MIN_WITHDRAWAL_COINS) {

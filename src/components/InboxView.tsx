@@ -10,10 +10,12 @@ import {
   Pause,
   Phone,
   Play,
+  Plus,
   Send,
   Square,
   UserPlus,
   Video,
+  X,
 } from 'lucide-react';
 import { DmVideoCallModal } from './DmVideoCallModal';
 import type {
@@ -22,6 +24,7 @@ import type {
   GiftDefinition,
   InboxFriend,
   InboxNotification,
+  StoryItem,
   UserProfile,
 } from '../types/pultok';
 import { GiftDrawerSheet } from './GiftDrawerSheet';
@@ -45,6 +48,8 @@ interface InboxViewProps {
   ) => void;
   onSendChatGift: (friendId: string, gift: GiftDefinition) => boolean;
   onOpenWallet: () => void;
+  stories?: StoryItem[];
+  onUpdateMyStory?: (noteText: string) => void;
   giftCatalog?: GiftDefinition[];
 }
 
@@ -59,6 +64,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onSendMessage,
   onSendChatGift,
   onOpenWallet,
+  stories = [],
+  onUpdateMyStory,
   giftCatalog,
 }) => {
   const [messageText, setMessageText] = useState('');
@@ -68,6 +75,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [activeCallMode, setActiveCallMode] = useState<'audio' | 'video' | null>(null);
   const [showAllNotifs, setShowAllNotifs] = useState(false);
+  const [isStoryEditorOpen, setIsStoryEditorOpen] = useState(false);
+  const [storyDraft, setStoryDraft] = useState('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeFriend =
@@ -418,38 +427,142 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
       <div className="max-w-3xl mx-auto space-y-5 pt-4">
         {/* 1. Top Horizontal Active Friends / Notes & Stories Strip */}
-        <section aria-label="Aktiv dostlar və qeydlər">
+        <section aria-label="Aktiv dostlar və qeydlər" className="space-y-2.5">
           <div className="flex items-start gap-4 overflow-x-auto no-scrollbar px-4 pb-1">
-            {friends.map((friend) => (
+            {onUpdateMyStory && (
               <button
-                key={friend.id}
                 type="button"
-                onClick={() => onSelectFriend(friend.id)}
+                onClick={() => {
+                  const myExisting = stories.find((s) => s.userId === currentUser.id);
+                  setStoryDraft(myExisting?.noteText || '');
+                  setIsStoryEditorOpen((prev) => !prev);
+                }}
                 className="flex flex-col items-center gap-1.5 w-[72px] shrink-0 cursor-pointer group"
               >
                 <div className="relative">
-                  {/* Note Bubble */}
-                  <div className="mb-1 px-2 py-0.5 rounded-xl bg-[#182034] border border-white/10 text-[10px] text-slate-200 truncate max-w-[74px] text-center shadow">
-                    {friend.noteText}
+                  <div className="mb-1 px-2 py-0.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-[10px] text-amber-200 truncate max-w-[74px] text-center shadow">
+                    {stories.find((s) => s.userId === currentUser.id)?.noteText ||
+                      'Qeyd yaz'}
                   </div>
-                  <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500">
+                  <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-violet-500">
                     <img
-                      src={friend.avatarUrl}
-                      alt={friend.name}
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.fullName}
                       referrerPolicy="no-referrer"
                       className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
                     />
                   </div>
-                  {friend.isOnline && (
-                    <span className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
-                  )}
+                  <span className="absolute bottom-0 right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 border-2 border-[#0B0F19] flex items-center justify-center">
+                    <Plus className="w-3 h-3 stroke-[3]" />
+                  </span>
                 </div>
-                <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
-                  {friend.name.split(' ')[0]}
+                <span className="text-[11px] font-medium text-amber-200 truncate max-w-full">
+                  Hekayəm
                 </span>
               </button>
-            ))}
+            )}
+
+            {stories
+              .filter((s) => s.userId !== currentUser.id && !friends.some((f) => f.id === s.userId))
+              .map((story) => (
+                <button
+                  key={story.id}
+                  type="button"
+                  onClick={() => onSelectFriend(story.userId)}
+                  className="flex flex-col items-center gap-1.5 w-[72px] shrink-0 cursor-pointer group"
+                >
+                  <div className="relative">
+                    <div className="mb-1 px-2 py-0.5 rounded-xl bg-[#182034] border border-white/10 text-[10px] text-slate-200 truncate max-w-[74px] text-center shadow">
+                      {story.noteText}
+                    </div>
+                    <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500">
+                      <img
+                        src={story.avatarUrl}
+                        alt={story.userName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
+                      />
+                    </div>
+                    {story.isOnline && (
+                      <span className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
+                    )}
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
+                    {story.userName.split(' ')[0]}
+                  </span>
+                </button>
+              ))}
+
+            {friends.map((friend) => {
+              const liveStory = stories.find((s) => s.userId === friend.id);
+              return (
+                <button
+                  key={friend.id}
+                  type="button"
+                  onClick={() => onSelectFriend(friend.id)}
+                  className="flex flex-col items-center gap-1.5 w-[72px] shrink-0 cursor-pointer group"
+                >
+                  <div className="relative">
+                    {/* Note Bubble */}
+                    <div className="mb-1 px-2 py-0.5 rounded-xl bg-[#182034] border border-white/10 text-[10px] text-slate-200 truncate max-w-[74px] text-center shadow">
+                      {liveStory?.noteText || friend.noteText}
+                    </div>
+                    <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500">
+                      <img
+                        src={friend.avatarUrl}
+                        alt={friend.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
+                      />
+                    </div>
+                    {friend.isOnline && (
+                      <span className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
+                    )}
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
+                    {friend.name.split(' ')[0]}
+                  </span>
+                </button>
+              );
+            })}
           </div>
+
+          {isStoryEditorOpen && onUpdateMyStory && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!storyDraft.trim()) return;
+                onUpdateMyStory(storyDraft.trim());
+                setIsStoryEditorOpen(false);
+                setStoryDraft('');
+              }}
+              className="mx-4 p-2.5 rounded-2xl bg-[#121728] border border-amber-400/35 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                maxLength={40}
+                value={storyDraft}
+                onChange={(e) => setStoryDraft(e.target.value)}
+                placeholder="Canlı hekayə qeydi paylaş (məs: Yayımdayam! 🔥)"
+                className="flex-1 min-h-[40px] rounded-xl bg-[#0A0F1D] border border-white/10 px-3 text-xs text-white focus:border-amber-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!storyDraft.trim()}
+                className="min-h-[40px] px-3.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-45 cursor-pointer"
+              >
+                Paylaş
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsStoryEditorOpen(false)}
+                aria-label="Bağla"
+                className="min-w-[36px] min-h-[36px] rounded-xl bg-white/8 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </form>
+          )}
         </section>
 
         {/* 2. Notification Boxes (TikTok Inbox Activity Rows) */}

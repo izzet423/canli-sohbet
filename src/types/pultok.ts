@@ -66,7 +66,20 @@ export interface FeedPost {
   sharesCount: number;
   isLiked: boolean;
   isBookmarked: boolean;
+  likedByIds?: string[];
   comments: FeedComment[];
+  createdAt: string;
+}
+
+export interface StoryItem {
+  id: string;
+  userId: string;
+  userName: string;
+  username: string;
+  avatarUrl: string;
+  noteText: string;
+  mediaUrl?: string;
+  isOnline: boolean;
   createdAt: string;
 }
 
