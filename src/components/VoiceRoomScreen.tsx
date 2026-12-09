@@ -9,9 +9,11 @@ import {
   Mic,
   MicOff,
   Plus,
+  Radio,
   Send,
   Users,
 } from 'lucide-react';
+import { isZegoCloudConfigured } from '../lib/zegocloud';
 import type {
   GiftDefinition,
   UserProfile,
@@ -19,6 +21,7 @@ import type {
 } from '../types/pultok';
 import { GiftDrawerSheet } from './GiftDrawerSheet';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
+import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 interface VoiceRoomScreenProps {
   room: VoiceRoom;
@@ -50,6 +53,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [isSimulatedCam, setIsSimulatedCam] = useState(false);
   const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
+  const [zegoFailed, setZegoFailed] = useState(false);
+  const [isZegoDockExpanded, setIsZegoDockExpanded] = useState(true);
   const micStreamRef = useRef<MediaStream | null>(null);
   const camStreamRef = useRef<MediaStream | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -57,6 +62,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const mySeat = room.seats.find((s) => s.occupantId === currentUser.id) || null;
   const isSeated = Boolean(mySeat);
   const isMicActive = Boolean(mySeat && !mySeat.isMuted);
+  const useZegoVoice = isZegoCloudConfigured() && !zegoFailed;
 
   // Safely manage real browser microphone stream when user sits and unmutes
   useEffect(() => {
@@ -357,6 +363,44 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </p>
           )}
         </div>
+
+        {/* Real Multi-Device ZEGOCLOUD Audio/Video Bridge */}
+        {useZegoVoice && (
+          <div className="max-w-lg mx-auto mt-3 rounded-2xl border border-white/15 bg-black/45 overflow-hidden">
+            <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/10">
+              <span className="text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1.5">
+                <Radio className="w-3 h-3 animate-pulse" />
+                <span>ZEGOCLOUD Canlı Səs / Video</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsZegoDockExpanded((prev) => !prev)}
+                className="text-[11px] font-semibold text-amber-300 cursor-pointer"
+              >
+                {isZegoDockExpanded ? 'Kiçilt' : 'Göstər'}
+              </button>
+            </div>
+            <div
+              className={
+                isZegoDockExpanded
+                  ? 'h-40 sm:h-44 w-full'
+                  : 'h-0 w-full opacity-0 pointer-events-none overflow-hidden'
+              }
+            >
+              <ZegoPrebuiltStage
+                mode="voice"
+                roomId={room.id}
+                userId={currentUser.id}
+                userName={currentUser.fullName}
+                userAvatarUrl={currentUser.avatarUrl}
+                initialMicOn={isMicActive}
+                initialCameraOn={false}
+                showBottomControls={true}
+                onFallback={() => setZegoFailed(true)}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Open Live Chat Area */}

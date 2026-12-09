@@ -1,25 +1,46 @@
 import type { ZegoCloudConfig } from '../types/pultok';
 
-const ZEGO_APP_ID = 1609394970;
-const ZEGO_APP_ID_STR = '1609394970';
-const ZEGO_SERVER_SECRET = 'b0771341b00bfb881c244a558802023a';
+function readEnvZegoAppId(): number {
+  const raw = (import.meta.env.VITE_ZEGO_APP_ID as string | undefined)?.trim() || '';
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
 
-export function resolveZegoCredentials(_config?: ZegoCloudConfig | null): {
+function readEnvZegoAppIdStr(): string {
+  return (import.meta.env.VITE_ZEGO_APP_ID as string | undefined)?.trim() || '';
+}
+
+function readEnvZegoServerSecret(): string {
+  return (
+    (import.meta.env.VITE_ZEGO_SERVER_SECRET as string | undefined)?.trim() || ''
+  );
+}
+
+export function resolveZegoCredentials(config?: ZegoCloudConfig | null): {
   appId: number;
   appIdStr: string;
   serverSecret: string;
   enabled: boolean;
 } {
+  const envAppId = readEnvZegoAppId();
+  const envAppIdStr = readEnvZegoAppIdStr();
+  const envSecret = readEnvZegoServerSecret();
+
+  const appId = envAppId || Number(config?.appId || 0);
+  const appIdStr = envAppIdStr || (appId ? String(appId) : '');
+  const serverSecret = envSecret || String(config?.serverSecret || '').trim();
+  const enabled = Boolean(appId > 0 && serverSecret.length === 32);
+
   return {
-    appId: ZEGO_APP_ID,
-    appIdStr: ZEGO_APP_ID_STR,
-    serverSecret: ZEGO_SERVER_SECRET,
-    enabled: true,
+    appId,
+    appIdStr,
+    serverSecret,
+    enabled,
   };
 }
 
-export function isZegoCloudConfigured(_config?: ZegoCloudConfig | null): boolean {
-  const resolved = resolveZegoCredentials(_config);
+export function isZegoCloudConfigured(config?: ZegoCloudConfig | null): boolean {
+  const resolved = resolveZegoCredentials(config);
   return resolved.enabled && resolved.appId > 0 && resolved.serverSecret.length === 32;
 }
 
@@ -29,9 +50,9 @@ export function buildOneOnOneCallRoomId(
 ): string {
   const first = String(callerEmailOrId || 'usera').trim().toLowerCase();
   const second = String(receiverEmailOrId || 'userb').trim().toLowerCase();
-  const sortedEmails = [first, second].sort();
+  const sortedIds = [first, second].sort();
   return (
-    ('call' + sortedEmails[0] + sortedEmails[1])
+    ('call' + sortedIds[0] + sortedIds[1])
       .replace(/[^a-zA-Z0-9]/g, '')
       .slice(0, 64) || 'callpultok1'
   );

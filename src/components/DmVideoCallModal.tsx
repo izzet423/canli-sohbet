@@ -5,16 +5,23 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  Radio,
   Video,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
+import {
+  buildOneOnOneCallRoomId,
+  isZegoCloudConfigured,
+} from '../lib/zegocloud';
 import type { InboxFriend } from '../types/pultok';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
+import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 interface DmVideoCallModalProps {
   isOpen: boolean;
   friend: InboxFriend | null;
   callMode?: 'audio' | 'video';
+  currentUserId?: string;
   currentUserAvatarUrl?: string;
   currentUserName?: string;
   onClose: () => void;
@@ -24,6 +31,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   isOpen,
   friend,
   callMode = 'video',
+  currentUserId = 'self',
   currentUserAvatarUrl = ASSETS.vipAvatar,
   currentUserName = 'Sən',
   onClose,
@@ -33,9 +41,12 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   const [hasCameraStream, setHasCameraStream] = useState(false);
   const [isSimulatedMode, setIsSimulatedMode] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
+  const [zegoFailed, setZegoFailed] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+
+  const useZegoRealCall = isZegoCloudConfigured() && !zegoFailed;
 
   useEffect(() => {
     if (!isOpen || !friend) {
@@ -46,6 +57,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
       setHasCameraStream(false);
       setIsSimulatedMode(false);
       setCallSeconds(0);
+      setZegoFailed(false);
       return;
     }
 
@@ -55,40 +67,45 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
     setCallSeconds(0);
     setIsSimulatedMode(false);
 
-    const constraints: MediaStreamConstraints =
-      callMode === 'audio'
-        ? { audio: true, video: false }
-        : { video: { facingMode: 'user' }, audio: true };
-
-    if (navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia(constraints)
-        .then((media) => {
-          if (cancelled) {
-            media.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          streamRef.current = media;
-          if (callMode === 'video' && localVideoRef.current) {
-            localVideoRef.current.srcObject = media;
-          }
-          setHasCameraStream(callMode === 'video' && media.getVideoTracks().length > 0);
-          setIsSimulatedMode(false);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setHasCameraStream(false);
-            setIsSimulatedMode(callMode === 'video');
-          }
-        });
-    } else {
-      setHasCameraStream(false);
-      setIsSimulatedMode(callMode === 'video');
-    }
-
     const timer = window.setInterval(() => {
       setCallSeconds((prev) => prev + 1);
     }, 1000);
+
+    // Only run manual local getUserMedia when ZegoUIKitPrebuilt is not driving the call
+    if (!useZegoRealCall) {
+      const constraints: MediaStreamConstraints =
+        callMode === 'audio'
+          ? { audio: true, video: false }
+          : { video: { facingMode: 'user' }, audio: true };
+
+      if (navigator.mediaDevices?.getUserMedia) {
+        navigator.mediaDevices
+          .getUserMedia(constraints)
+          .then((media) => {
+            if (cancelled) {
+              media.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            streamRef.current = media;
+            if (callMode === 'video' && localVideoRef.current) {
+              localVideoRef.current.srcObject = media;
+            }
+            setHasCameraStream(
+              callMode === 'video' && media.getVideoTracks().length > 0
+            );
+            setIsSimulatedMode(false);
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setHasCameraStream(false);
+              setIsSimulatedMode(callMode === 'video');
+            }
+          });
+      } else {
+        setHasCameraStream(false);
+        setIsSimulatedMode(callMode === 'video');
+      }
+    }
 
     return () => {
       cancelled = true;
@@ -98,7 +115,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
         streamRef.current = null;
       }
     };
-  }, [isOpen, friend, callMode]);
+  }, [isOpen, friend, callMode, useZegoRealCall]);
 
   useEffect(() => {
     const stream = streamRef.current;
@@ -120,6 +137,65 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 
   const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
   const secs = String(callSeconds % 60).padStart(2, '0');
+  const sharedRoomId = buildOneOnOneCallRoomId(currentUserId, friend.id);
+
+  if (useZegoRealCall) {
+    return (
+      <div
+        className="fixed inset-0 z-[90] h-[100dvh] w-full bg-[#090D18] text-white flex flex-col overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${friend.name} ilə canlı zəng`}
+      >
+        <header className="relative z-30 pt-[max(12px,env(safe-area-inset-top))] px-4 pb-2.5 bg-[#090D18]/90 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={friend.avatarUrl}
+              alt={friend.name}
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded-full object-cover border border-amber-400/50 shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-white truncate">
+                {friend.name}
+              </p>
+              <p className="text-[11px] text-emerald-300 flex items-center gap-1 font-mono-num">
+                <Radio className="w-3 h-3 animate-pulse" />
+                <span>
+                  {callMode === 'audio' ? 'Səsli Zəng' : 'Video Zəng'} · {mins}:{secs}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Zəngi bitir"
+            className="min-h-[40px] px-3.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
+          >
+            <PhoneOff className="w-4 h-4" />
+            <span>Bitir</span>
+          </button>
+        </header>
+
+        <div className="flex-1 min-h-0 relative">
+          <ZegoPrebuiltStage
+            mode="call"
+            roomId={sharedRoomId}
+            userId={currentUserId}
+            userName={currentUserName}
+            userAvatarUrl={currentUserAvatarUrl}
+            initialMicOn={true}
+            initialCameraOn={callMode === 'video'}
+            showBottomControls={true}
+            onLeaveRoom={onClose}
+            onFallback={() => setZegoFailed(true)}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

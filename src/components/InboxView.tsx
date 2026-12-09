@@ -397,6 +397,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           isOpen={activeCallMode !== null}
           friend={activeFriend}
           callMode={activeCallMode || 'video'}
+          currentUserId={currentUser.id}
           currentUserAvatarUrl={currentUser.avatarUrl}
           currentUserName={currentUser.fullName}
           onClose={() => setActiveCallMode(null)}

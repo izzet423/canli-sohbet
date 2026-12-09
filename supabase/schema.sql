@@ -53,8 +53,9 @@ create table if not exists public.stories (
   created_at timestamptz default now()
 );
 
-create table if not exists public.voice_rooms (
+create table if not exists public.live_rooms (
   id text primary key,
+  room_type text not null default 'voice',
   title text not null,
   cover_url text not null,
   country_flag text default '🇦🇿',
@@ -62,28 +63,16 @@ create table if not exists public.voice_rooms (
   category text default 'Söhbət',
   owner_id text not null,
   owner_name text not null,
+  owner_username text default '',
   owner_avatar_url text not null,
   participant_count integer default 1,
+  total_diamonds integer default 0,
   seats jsonb default '[]'::jsonb,
   messages jsonb default '[]'::jsonb,
   updated_at timestamptz default now()
 );
 
-create table if not exists public.live_streams (
-  id text primary key,
-  title text not null,
-  host_id text not null,
-  host_name text not null,
-  host_username text not null,
-  host_avatar_url text not null,
-  cover_url text not null,
-  viewer_count integer default 1,
-  total_diamonds integer default 0,
-  messages jsonb default '[]'::jsonb,
-  updated_at timestamptz default now()
-);
-
-create table if not exists public.dm_messages (
+create table if not exists public.direct_messages (
   id text primary key,
   sender_id text not null,
   recipient_id text not null,
@@ -120,9 +109,8 @@ create table if not exists public.coin_orders (
 alter table public.profiles enable row level security;
 alter table public.posts enable row level security;
 alter table public.stories enable row level security;
-alter table public.voice_rooms enable row level security;
-alter table public.live_streams enable row level security;
-alter table public.dm_messages enable row level security;
+alter table public.live_rooms enable row level security;
+alter table public.direct_messages enable row level security;
 alter table public.coin_orders enable row level security;
 
 create policy "Public read profiles" on public.profiles for select using (true);
@@ -134,14 +122,11 @@ create policy "Auth write posts" on public.posts for all using (auth.role() = 'a
 create policy "Public read stories" on public.stories for select using (true);
 create policy "Auth write stories" on public.stories for all using (auth.role() = 'authenticated');
 
-create policy "Public read voice_rooms" on public.voice_rooms for select using (true);
-create policy "Auth write voice_rooms" on public.voice_rooms for all using (auth.role() = 'authenticated');
+create policy "Public read live_rooms" on public.live_rooms for select using (true);
+create policy "Auth write live_rooms" on public.live_rooms for all using (auth.role() = 'authenticated');
 
-create policy "Public read live_streams" on public.live_streams for select using (true);
-create policy "Auth write live_streams" on public.live_streams for all using (auth.role() = 'authenticated');
-
-create policy "Auth read dm_messages" on public.dm_messages for select using (auth.role() = 'authenticated');
-create policy "Auth write dm_messages" on public.dm_messages for all using (auth.role() = 'authenticated');
+create policy "Auth read direct_messages" on public.direct_messages for select using (auth.role() = 'authenticated');
+create policy "Auth write direct_messages" on public.direct_messages for all using (auth.role() = 'authenticated');
 
 create policy "Auth read coin_orders" on public.coin_orders for select using (auth.role() = 'authenticated');
 create policy "Auth write coin_orders" on public.coin_orders for all using (auth.role() = 'authenticated');
@@ -151,7 +136,6 @@ alter publication supabase_realtime add table
   public.profiles,
   public.posts,
   public.stories,
-  public.voice_rooms,
-  public.live_streams,
-  public.dm_messages,
+  public.live_rooms,
+  public.direct_messages,
   public.coin_orders;

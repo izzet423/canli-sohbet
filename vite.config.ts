@@ -62,13 +62,14 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['/sw.js'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: null,
           globPatterns: ['**/*.{js,css,ico,png,svg,woff,woff2}'],
           globIgnores: [
+            '**/zego-vendor*',
             '**/zego-uikit-prebuilt*',
             '**/404.html',
             '**/OneSignalSDKWorker.js',
@@ -177,6 +178,11 @@ export default defineConfig(() => {
                 name: 'react-vendor',
                 test: /node_modules\/(react|react-dom|scheduler)\//,
                 priority: 30,
+              },
+              {
+                name: 'zego-vendor',
+                test: /node_modules\/(@zegocloud|zego-express-engine-webrtc)\//,
+                priority: 28,
               },
               {
                 name: 'supabase-vendor',

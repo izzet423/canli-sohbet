@@ -14,6 +14,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
+import { isZegoCloudConfigured } from '../lib/zegocloud';
 import type {
   GiftDefinition,
   LiveStreamRoom,
@@ -21,6 +22,7 @@ import type {
 } from '../types/pultok';
 import { GiftDrawerSheet } from './GiftDrawerSheet';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
+import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 interface LiveStreamScreenProps {
   stream: LiveStreamRoom;
@@ -57,6 +59,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [micOn, setMicOn] = useState(Boolean(stream.isHostSelf));
   const [cameraReady, setCameraReady] = useState(false);
   const [isSimulatedCam, setIsSimulatedCam] = useState(false);
+  const [zegoFailed, setZegoFailed] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -69,10 +72,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       currentUser.role === 'superadmin' ||
       currentUser.role === 'admin'
   );
+  const useZegoLive = isZegoCloudConfigured() && !zegoFailed;
 
-  // Start camera preview safely with visual fallback when broadcast camera is active
+  // Start fallback camera preview only when ZegoPrebuiltStage is unavailable
   useEffect(() => {
-    if (!canToggleBroadcastCam || !cameraOn) {
+    if (useZegoLive || !canToggleBroadcastCam || !cameraOn) {
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
@@ -116,7 +120,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         mediaStreamRef.current = null;
       }
     };
-  }, [canToggleBroadcastCam, cameraOn, micOn]);
+  }, [useZegoLive, canToggleBroadcastCam, cameraOn, micOn]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -141,8 +145,22 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   return (
     <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#090D18] text-white overflow-hidden flex flex-col">
       {/* Full-Screen Live Video or Rich Broadcaster Stage Backdrop */}
-      <div className="absolute inset-0">
-        {canToggleBroadcastCam && cameraOn && cameraReady ? (
+      <div className="absolute inset-0 z-0">
+        {useZegoLive ? (
+          <ZegoPrebuiltStage
+            mode="live"
+            roomId={stream.id}
+            userId={currentUser.id}
+            userName={currentUser.fullName}
+            userAvatarUrl={currentUser.avatarUrl}
+            isHost={canToggleBroadcastCam}
+            initialMicOn={canToggleBroadcastCam}
+            initialCameraOn={canToggleBroadcastCam}
+            showBottomControls={canToggleBroadcastCam}
+            onLeaveRoom={onExit}
+            onFallback={() => setZegoFailed(true)}
+          />
+        ) : canToggleBroadcastCam && cameraOn && cameraReady ? (
           <video
             ref={videoRef}
             autoPlay
@@ -164,13 +182,13 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             className="w-full h-full object-cover"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-transparent to-black/85 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 pointer-events-none" />
       </div>
 
       {/* Top Overlay: Left = Broadcaster Profile & Live Viewers, Right = Coins & Exit */}
-      <header className="relative z-10 pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-3 flex items-center justify-between gap-2 shrink-0">
+      <header className="relative z-20 pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-3 flex items-center justify-between gap-2 shrink-0 pointer-events-none">
         {/* Top-Left Broadcaster Pill + Live Viewer Count */}
-        <div className="flex items-center gap-2 bg-black/45 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3 max-w-[65%]">
+        <div className="pointer-events-auto flex items-center gap-2 bg-black/45 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3 max-w-[65%]">
           <img
             src={stream.hostAvatarUrl}
             alt={stream.hostName}
@@ -213,7 +231,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         </div>
 
         {/* Top-Right Coin Pill + Close */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenWallet}
@@ -235,22 +253,22 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       </header>
 
       {/* Stream Title Banner */}
-      <div className="relative z-10 px-4 space-y-1.5">
+      <div className="relative z-20 px-4 space-y-1.5 pointer-events-none">
         <p className="inline-block px-3 py-1 rounded-xl bg-black/40 backdrop-blur-md text-xs font-medium text-white/95">
           {stream.title}
         </p>
-        {canToggleBroadcastCam && cameraOn && isSimulatedCam && (
+        {!useZegoLive && canToggleBroadcastCam && cameraOn && isSimulatedCam && (
           <p className="block max-w-fit px-3 py-1 rounded-xl bg-black/55 backdrop-blur-md border border-sky-400/30 text-[11px] text-sky-200">
             Simulyasiya edilmiş kamera aktivdir (Real kamera əsas domen/APK-da açılacaq)
           </p>
         )}
       </div>
 
-      {/* Spacer */}
-      <div className="flex-1" />
+      {/* Spacer (keeps Zego stage interactive in middle) */}
+      <div className="flex-1 pointer-events-none" />
 
       {/* Bottom Live Overlay: Floating Translucent Chat + Actions */}
-      <div className="relative z-10 px-3.5 pb-[max(14px,env(safe-area-inset-bottom))] space-y-2.5">
+      <div className="relative z-20 px-3.5 pb-[max(14px,env(safe-area-inset-bottom))] space-y-2.5 pointer-events-none">
         {/* Floating Hearts Layer */}
         <div className="pointer-events-none absolute right-5 bottom-20 w-16 h-64 overflow-visible">
           {floatingHearts.map((h) => (
@@ -303,7 +321,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         </div>
 
         {/* Bottom Controls Row: Chat Input + Host Camera/Mic + Heart + Gift */}
-        <div className="flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
           <form onSubmit={handleChatSubmit} className="flex-1 flex items-center gap-1.5">
             <input
               type="text"
@@ -323,7 +341,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             )}
           </form>
 
-          {canToggleBroadcastCam && (
+          {!useZegoLive && canToggleBroadcastCam && (
             <>
               <button
                 type="button"

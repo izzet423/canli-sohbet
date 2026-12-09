@@ -432,31 +432,23 @@ export default function App() {
         if (!active || !data) return;
         setStories(data.map((r) => mapStoryFromRow(r as Record<string, unknown>)));
       },
-      onVoiceRoomsChange: async () => {
+      onLiveRoomsChange: async () => {
         const { data } = await client
-          .from('voice_rooms')
+          .from('live_rooms')
           .select('*')
           .order('updated_at', { ascending: false });
         if (!active || !data) return;
-        setVoiceRooms(
-          data.map((r) => mapVoiceRoomFromRow(r as Record<string, unknown>))
-        );
-      },
-      onLiveStreamsChange: async () => {
-        const { data } = await client
-          .from('live_streams')
-          .select('*')
-          .order('updated_at', { ascending: false });
-        if (!active || !data) return;
+        const rows = data as Record<string, unknown>[];
+        const voiceRows = rows.filter((r) => r.room_type !== 'live');
+        const liveRows = rows.filter((r) => r.room_type === 'live');
+        setVoiceRooms(voiceRows.map((r) => mapVoiceRoomFromRow(r)));
         setLiveStreams(
-          data.map((r) =>
-            mapLiveStreamFromRow(r as Record<string, unknown>, currentUserId)
-          )
+          liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
         );
       },
-      onDmMessagesChange: async () => {
+      onDirectMessagesChange: async () => {
         const { data } = await client
-          .from('dm_messages')
+          .from('direct_messages')
           .select('*')
           .order('created_at', { ascending: true });
         if (!active || !data) return;

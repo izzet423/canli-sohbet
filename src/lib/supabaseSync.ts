@@ -165,6 +165,7 @@ export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
 export function mapVoiceRoomToRow(room: VoiceRoom) {
   return {
     id: room.id,
+    room_type: 'voice',
     title: room.title,
     cover_url: room.coverUrl,
     country_flag: room.countryFlag,
@@ -172,8 +173,10 @@ export function mapVoiceRoomToRow(room: VoiceRoom) {
     category: room.category,
     owner_id: room.ownerId,
     owner_name: room.ownerName,
+    owner_username: '',
     owner_avatar_url: room.ownerAvatarUrl,
     participant_count: room.participantCount,
+    total_diamonds: 0,
     seats: room.seats,
     messages: room.messages,
     updated_at: new Date().toISOString(),
@@ -187,16 +190,18 @@ export function mapLiveStreamFromRow(
   const messages = Array.isArray(row.messages)
     ? (row.messages as RoomChatMessage[])
     : [];
-  const hostId = String(row.host_id || '');
+  const hostId = String(row.owner_id || row.host_id || '');
   return {
     id: String(row.id || ''),
     title: String(row.title || ''),
     hostId,
-    hostName: String(row.host_name || ''),
-    hostUsername: String(row.host_username || ''),
-    hostAvatarUrl: String(row.host_avatar_url || ASSETS.vipAvatar),
+    hostName: String(row.owner_name || row.host_name || ''),
+    hostUsername: String(row.owner_username || row.host_username || ''),
+    hostAvatarUrl: String(
+      row.owner_avatar_url || row.host_avatar_url || ASSETS.vipAvatar
+    ),
     coverUrl: String(row.cover_url || ASSETS.coverBaku),
-    viewerCount: Number(row.viewer_count ?? 1),
+    viewerCount: Number(row.participant_count ?? row.viewer_count ?? 1),
     totalDiamonds: Number(row.total_diamonds ?? 0),
     isHostSelf: hostId === currentUserId,
     messages,
@@ -206,14 +211,19 @@ export function mapLiveStreamFromRow(
 export function mapLiveStreamToRow(stream: LiveStreamRoom) {
   return {
     id: stream.id,
+    room_type: 'live',
     title: stream.title,
-    host_id: stream.hostId,
-    host_name: stream.hostName,
-    host_username: stream.hostUsername,
-    host_avatar_url: stream.hostAvatarUrl,
     cover_url: stream.coverUrl,
-    viewer_count: stream.viewerCount,
+    country_flag: '🇦🇿',
+    country_name: 'Azərbaycan',
+    category: 'Canlı Yayım',
+    owner_id: stream.hostId,
+    owner_name: stream.hostName,
+    owner_username: stream.hostUsername,
+    owner_avatar_url: stream.hostAvatarUrl,
+    participant_count: stream.viewerCount,
     total_diamonds: stream.totalDiamonds,
+    seats: [],
     messages: stream.messages,
     updated_at: new Date().toISOString(),
   };
@@ -349,25 +359,25 @@ export async function syncUpsertStory(story: StoryItem) {
 export async function syncUpsertVoiceRoom(room: VoiceRoom) {
   if (!supabase) return;
   await supabase
-    .from('voice_rooms')
+    .from('live_rooms')
     .upsert(mapVoiceRoomToRow(room), { onConflict: 'id' });
 }
 
 export async function syncDeleteVoiceRoom(roomId: string) {
   if (!supabase) return;
-  await supabase.from('voice_rooms').delete().eq('id', roomId);
+  await supabase.from('live_rooms').delete().eq('id', roomId);
 }
 
 export async function syncUpsertLiveStream(stream: LiveStreamRoom) {
   if (!supabase) return;
   await supabase
-    .from('live_streams')
+    .from('live_rooms')
     .upsert(mapLiveStreamToRow(stream), { onConflict: 'id' });
 }
 
 export async function syncDeleteLiveStream(streamId: string) {
   if (!supabase) return;
-  await supabase.from('live_streams').delete().eq('id', streamId);
+  await supabase.from('live_rooms').delete().eq('id', streamId);
 }
 
 export async function syncInsertDmMessage(
@@ -375,7 +385,7 @@ export async function syncInsertDmMessage(
   recipientId: string
 ) {
   if (!supabase) return;
-  await supabase.from('dm_messages').upsert(
+  await supabase.from('direct_messages').upsert(
     {
       id: msg.id,
       sender_id: msg.senderId,
@@ -408,8 +418,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     profilesRes,
     postsRes,
     storiesRes,
-    voiceRes,
-    liveRes,
+    liveRoomsRes,
     dmRes,
     ordersRes,
   ] = await Promise.all([
@@ -423,15 +432,11 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       .select('*')
       .order('created_at', { ascending: false }),
     supabase
-      .from('voice_rooms')
+      .from('live_rooms')
       .select('*')
       .order('updated_at', { ascending: false }),
     supabase
-      .from('live_streams')
-      .select('*')
-      .order('updated_at', { ascending: false }),
-    supabase
-      .from('dm_messages')
+      .from('direct_messages')
       .select('*')
       .order('created_at', { ascending: true }),
     supabase
@@ -439,6 +444,10 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       .select('*')
       .order('created_at', { ascending: false }),
   ]);
+
+  const rawRooms = (liveRoomsRes.data || []) as Record<string, unknown>[];
+  const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
+  const liveRows = rawRooms.filter((r) => r.room_type === 'live');
 
   return {
     profiles: profilesRes.data
@@ -452,13 +461,11 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     stories: storiesRes.data
       ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
       : null,
-    voiceRooms: voiceRes.data
-      ? voiceRes.data.map((r) => mapVoiceRoomFromRow(r as Record<string, unknown>))
+    voiceRooms: liveRoomsRes.data
+      ? voiceRows.map((r) => mapVoiceRoomFromRow(r))
       : null,
-    liveStreams: liveRes.data
-      ? liveRes.data.map((r) =>
-          mapLiveStreamFromRow(r as Record<string, unknown>, currentUserId)
-        )
+    liveStreams: liveRoomsRes.data
+      ? liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
       : null,
     dmMessages: dmRes.data
       ? dmRes.data.map((r) => mapDmFromRow(r as Record<string, unknown>))
@@ -473,9 +480,8 @@ export function subscribePulTokRealtime(handlers: {
   onProfilesChange: () => void;
   onPostsChange: () => void;
   onStoriesChange: () => void;
-  onVoiceRoomsChange: () => void;
-  onLiveStreamsChange: () => void;
-  onDmMessagesChange: () => void;
+  onLiveRoomsChange: () => void;
+  onDirectMessagesChange: () => void;
   onCoinOrdersChange: () => void;
 }): RealtimeChannel | null {
   if (!supabase) return null;
@@ -499,18 +505,13 @@ export function subscribePulTokRealtime(handlers: {
     )
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'voice_rooms' },
-      handlers.onVoiceRoomsChange
+      { event: '*', schema: 'public', table: 'live_rooms' },
+      handlers.onLiveRoomsChange
     )
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: 'live_streams' },
-      handlers.onLiveStreamsChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'dm_messages' },
-      handlers.onDmMessagesChange
+      { event: '*', schema: 'public', table: 'direct_messages' },
+      handlers.onDirectMessagesChange
     )
     .on(
       'postgres_changes',
