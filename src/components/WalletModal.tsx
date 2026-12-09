@@ -36,6 +36,7 @@ interface WalletModalProps {
   onClose: () => void;
   profile: UserProfile;
   paymentSettings: PaymentSettingsConfig;
+  coinPackages?: CoinPackage[];
   paymentRequests: PaymentReceiptRequest[];
   withdrawalRequests: WithdrawalRequest[];
   onSubmitPaymentReceipt: (payload: {
@@ -60,15 +61,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   onClose,
   profile,
   paymentSettings,
+  coinPackages,
   paymentRequests,
   withdrawalRequests,
   onSubmitPaymentReceipt,
   onSubmitWithdrawal,
   onNotify,
 }) => {
+  const activePackages =
+    coinPackages && coinPackages.length > 0 ? coinPackages : COIN_PACKAGES;
   const [activeTab, setActiveTab] = useState<'buy' | 'withdraw'>(initialTab);
   const [buyMethod, setBuyMethod] = useState<'card_to_card' | 'm10'>('card_to_card');
-  const [selectedPackageId, setSelectedPackageId] = useState<string>(COIN_PACKAGES[1].id);
+  const [selectedPackageId, setSelectedPackageId] = useState<string>(
+    (activePackages[1] || activePackages[0]).id
+  );
   const [senderProofInput, setSenderProofInput] = useState('');
   const [senderNote, setSenderNote] = useState('');
   const [buyError, setBuyError] = useState('');
@@ -94,7 +100,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   if (!isOpen) return null;
 
   const selectedPackage =
-    COIN_PACKAGES.find((p) => p.id === selectedPackageId) || COIN_PACKAGES[0];
+    activePackages.find((p) => p.id === selectedPackageId) || activePackages[0];
   const myPaymentRequests = paymentRequests.filter((r) => r.userId === profile.id);
   const myWithdrawals = withdrawalRequests.filter((w) => w.userId === profile.id);
 
@@ -339,7 +345,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {COIN_PACKAGES.map((pkg) => {
+                  {activePackages.map((pkg) => {
                     const active = pkg.id === selectedPackage.id;
                     return (
                       <button

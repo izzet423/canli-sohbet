@@ -339,6 +339,22 @@
   animation: sheet-slide-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes simulated-cam-pan {
+  0%, 100% {
+    transform: scale(1.06) translate3d(0px, 0px, 0px);
+  }
+  33% {
+    transform: scale(1.11) translate3d(-2%, -1.5%, 0px);
+  }
+  66% {
+    transform: scale(1.09) translate3d(2%, 1%, 0px);
+  }
+}
+
+.animate-simulated-cam {
+  animation: simulated-cam-pan 7.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
