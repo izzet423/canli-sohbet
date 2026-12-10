@@ -43,6 +43,7 @@ import { playGiftSound } from './lib/giftAudio';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAllSupabaseCollections,
+  fetchRoomSeats,
   mapCoinOrderFromRow,
   mapDmFromRow,
   mapLiveStreamFromRow,
@@ -51,15 +52,18 @@ import {
   mapStoryFromRow,
   mapVoiceRoomFromRow,
   subscribePulTokRealtime,
+  syncClearUserSeats,
   syncDeleteLiveStream,
   syncDeletePost,
   syncDeleteProfile,
+  syncDeleteRoomSeat,
   syncDeleteVoiceRoom,
   syncInsertDmMessage,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
   syncUpsertPost,
   syncUpsertProfile,
+  syncUpsertRoomSeat,
   syncUpsertStory,
   syncUpsertVoiceRoom,
   type DmMessageRow,
@@ -497,6 +501,40 @@ export default function App() {
         setLiveStreams(
           liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
         );
+      },
+      onRoomSeatsChange: async () => {
+        const rooms = await Promise.all(
+          voiceRooms.map(async (room) => {
+            const seatsRows = await fetchRoomSeats(room.id);
+            const seats = Array.from({ length: 8 }, (_, idx) => {
+              const found = seatsRows.find((s) => s.seat_index === idx);
+              if (found) {
+                return {
+                  seatNumber: idx + 1,
+                  occupantId: found.user_id,
+                  occupantName: found.user_name,
+                  occupantAvatarUrl: found.user_avatar,
+                  isMuted: Boolean(found.is_muted),
+                  isCameraOn: Boolean(found.is_camera_on),
+                  isHost: room.ownerId === found.user_id,
+                };
+              }
+              return {
+                seatNumber: idx + 1,
+                isMuted: true,
+                isCameraOn: false,
+                isHost: false,
+              };
+            });
+            const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+            return {
+              ...room,
+              participantCount: occupiedCount,
+              seats,
+            };
+          })
+        );
+        setVoiceRooms(rooms);
       },
       onDirectMessagesChange: async () => {
         const { data } = await client
@@ -1203,45 +1241,47 @@ export default function App() {
         return transformRoom(room);
       })
     );
-
-    if (!supabase || !isSupabaseConfigured) {
-      return;
-    }
-
-    const client = supabase;
-    void (async () => {
-      const { data } = await client
-        .from('live_rooms')
-        .select('*')
-        .eq('id', roomId)
-        .maybeSingle();
-
-      const baseRoom = data
-        ? stripLegacyFakeSeats(
-            mapVoiceRoomFromRow(data as Record<string, unknown>)
-          ).room
-        : voiceRooms.find((r) => r.id === roomId);
-
-      if (!baseRoom) return;
-      const mergedRoom = transformRoom(baseRoom);
-      await syncUpsertVoiceRoom(mergedRoom);
-      setVoiceRooms((prev) =>
-        prev.map((r) => (r.id === roomId ? mergedRoom : r))
-      );
-    })();
   };
 
   const handleSitInSeat = (roomId: string, seatNumber: number) => {
-    syncRoomSeatsAtomically(roomId, (room) => {
-      const targetSeat = room.seats.find((s) => s.seatNumber === seatNumber);
-      if (
-        targetSeat &&
-        targetSeat.occupantId &&
-        targetSeat.occupantId !== profile.id
-      ) {
-        return room;
-      }
+    const seatIndex = seatNumber - 1; // 0 to 7
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
 
+    const targetSeat = currentRoom.seats.find((s) => s.seatNumber === seatNumber);
+    if (
+      targetSeat &&
+      targetSeat.occupantId &&
+      targetSeat.occupantId !== profile.id
+    ) {
+      notify('Bu oturacaq artıq məşğuldur.', 'error');
+      return;
+    }
+
+    // Clear any previous seat occupied by user in this room first
+    const prevSeat = currentRoom.seats.find(
+      (s) => s.occupantId === profile.id
+    );
+    if (prevSeat && prevSeat.seatNumber !== seatNumber) {
+      void syncDeleteRoomSeat(`${roomId}:${prevSeat.seatNumber - 1}`);
+    }
+
+    const isMuted = false;
+    const isCameraOn = false;
+
+    // Upsert to Supabase room_seats table
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: isMuted,
+      is_camera_on: isCameraOn,
+    });
+
+    syncRoomSeatsAtomically(roomId, (room) => {
       const seats = room.seats.map((seat) => {
         if (seat.occupantId === profile.id && seat.seatNumber !== seatNumber) {
           return {
@@ -1257,8 +1297,8 @@ export default function App() {
             occupantId: profile.id,
             occupantName: profile.fullName,
             occupantAvatarUrl: profile.avatarUrl,
-            isMuted: false,
-            isCameraOn: false,
+            isMuted,
+            isCameraOn,
             isHost: room.ownerId === profile.id,
           };
         }
@@ -1275,6 +1315,16 @@ export default function App() {
   };
 
   const handleLeaveSeat = (roomId: string) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (currentRoom) {
+      const myOccupiedSeat = currentRoom.seats.find(
+        (s) => s.occupantId === profile.id
+      );
+      if (myOccupiedSeat) {
+        void syncDeleteRoomSeat(`${roomId}:${myOccupiedSeat.seatNumber - 1}`);
+      }
+    }
+
     syncRoomSeatsAtomically(roomId, (room) => {
       const seats = room.seats.map((seat) =>
         seat.occupantId === profile.id
@@ -1297,17 +1347,54 @@ export default function App() {
   };
 
   const handleToggleSeatMute = (roomId: string) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
+    const mySeat = currentRoom.seats.find((s) => s.occupantId === profile.id);
+    if (!mySeat) return;
+
+    const nextMuted = !mySeat.isMuted;
+    const seatIndex = mySeat.seatNumber - 1;
+
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: nextMuted,
+      is_camera_on: Boolean(mySeat.isCameraOn),
+    });
+
     syncRoomSeatsAtomically(roomId, (room) => ({
       ...room,
       seats: room.seats.map((seat) =>
         seat.occupantId === profile.id
-          ? { ...seat, isMuted: !seat.isMuted }
+          ? { ...seat, isMuted: nextMuted }
           : seat
       ),
     }));
   };
 
   const handleToggleSeatCamera = (roomId: string, isCameraOn: boolean) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
+    const mySeat = currentRoom.seats.find((s) => s.occupantId === profile.id);
+    if (!mySeat) return;
+
+    const seatIndex = mySeat.seatNumber - 1;
+
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: Boolean(mySeat.isMuted),
+      is_camera_on: isCameraOn,
+    });
+
     syncRoomSeatsAtomically(roomId, (room) => ({
       ...room,
       seats: room.seats.map((seat) =>

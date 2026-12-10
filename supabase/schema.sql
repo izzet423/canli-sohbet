@@ -72,6 +72,18 @@ create table if not exists public.live_rooms (
   updated_at timestamptz default now()
 );
 
+create table if not exists public.room_seats (
+  id text primary key, -- formatted as room_id:seat_index
+  room_id text not null,
+  seat_index integer not null, -- 0 to 7
+  user_id text not null,
+  user_name text not null,
+  user_avatar text default '',
+  is_muted boolean default true,
+  is_camera_on boolean default false,
+  updated_at timestamptz default now()
+);
+
 create table if not exists public.direct_messages (
   id text primary key,
   sender_id text not null,
@@ -110,6 +122,7 @@ alter table public.profiles enable row level security;
 alter table public.posts enable row level security;
 alter table public.stories enable row level security;
 alter table public.live_rooms enable row level security;
+alter table public.room_seats enable row level security;
 alter table public.direct_messages enable row level security;
 alter table public.coin_orders enable row level security;
 
@@ -125,6 +138,9 @@ create policy "Auth write stories" on public.stories for all using (auth.role() 
 create policy "Public read live_rooms" on public.live_rooms for select using (true);
 create policy "Auth write live_rooms" on public.live_rooms for all using (auth.role() = 'authenticated');
 
+create policy "Public read room_seats" on public.room_seats for select using (true);
+create policy "Auth write room_seats" on public.room_seats for all using (auth.role() = 'authenticated');
+
 create policy "Auth read direct_messages" on public.direct_messages for select using (auth.role() = 'authenticated');
 create policy "Auth write direct_messages" on public.direct_messages for all using (auth.role() = 'authenticated');
 
@@ -137,5 +153,6 @@ alter publication supabase_realtime add table
   public.posts,
   public.stories,
   public.live_rooms,
+  public.room_seats,
   public.direct_messages,
   public.coin_orders;

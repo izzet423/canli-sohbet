@@ -164,9 +164,23 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        '@supabase/supabase-js',
+        '@zegocloud/zego-uikit-prebuilt',
+        'zego-express-engine-webrtc',
+        'lucide-react',
+      ],
     },
     build: {
       chunkSizeWarningLimit: 6000,

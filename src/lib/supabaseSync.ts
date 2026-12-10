@@ -411,6 +411,41 @@ export async function syncUpsertCoinOrder(order: PaymentReceiptRequest) {
     .upsert(mapCoinOrderToRow(order), { onConflict: 'id' });
 }
 
+export interface RoomSeatRow {
+  id: string;
+  room_id: string;
+  seat_index: number;
+  user_id: string;
+  user_name: string;
+  user_avatar: string;
+  is_muted: boolean;
+  is_camera_on: boolean;
+}
+
+export async function syncUpsertRoomSeat(seat: RoomSeatRow) {
+  if (!supabase) return;
+  await supabase.from('room_seats').upsert(seat, { onConflict: 'id' });
+}
+
+export async function syncDeleteRoomSeat(seatId: string) {
+  if (!supabase) return;
+  await supabase.from('room_seats').delete().eq('id', seatId);
+}
+
+export async function syncClearUserSeats(userId: string) {
+  if (!supabase) return;
+  await supabase.from('room_seats').delete().eq('user_id', userId);
+}
+
+export async function fetchRoomSeats(roomId: string): Promise<RoomSeatRow[]> {
+  if (!supabase) return [];
+  const { data } = await supabase
+    .from('room_seats')
+    .select('*')
+    .eq('room_id', roomId);
+  return (data || []) as RoomSeatRow[];
+}
+
 export async function fetchAllSupabaseCollections(currentUserId: string) {
   if (!supabase) return null;
 
@@ -419,6 +454,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     postsRes,
     storiesRes,
     liveRoomsRes,
+    seatsRes,
     dmRes,
     ordersRes,
   ] = await Promise.all([
@@ -435,6 +471,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       .from('live_rooms')
       .select('*')
       .order('updated_at', { ascending: false }),
+    supabase.from('room_seats').select('*'),
     supabase
       .from('direct_messages')
       .select('*')
@@ -448,6 +485,40 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
   const rawRooms = (liveRoomsRes.data || []) as Record<string, unknown>[];
   const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
   const liveRows = rawRooms.filter((r) => r.room_type === 'live');
+  const allSeats = (seatsRes.data || []) as RoomSeatRow[];
+
+  const voiceRoomsMapped = voiceRows.map((r) => {
+    const base = mapVoiceRoomFromRow(r);
+    const roomSeatsRows = allSeats.filter((s) => s.room_id === base.id);
+    if (roomSeatsRows.length > 0) {
+      const seats = Array.from({ length: 8 }, (_, idx) => {
+        const found = roomSeatsRows.find((s) => s.seat_index === idx);
+        if (found) {
+          return {
+            seatNumber: idx + 1,
+            occupantId: found.user_id,
+            occupantName: found.user_name,
+            occupantAvatarUrl: found.user_avatar,
+            isMuted: Boolean(found.is_muted),
+            isCameraOn: Boolean(found.is_camera_on),
+            isHost: base.ownerId === found.user_id,
+          };
+        }
+        return {
+          seatNumber: idx + 1,
+          isMuted: true,
+          isCameraOn: false,
+          isHost: false,
+        };
+      });
+      return {
+        ...base,
+        participantCount: roomSeatsRows.length,
+        seats,
+      };
+    }
+    return base;
+  });
 
   return {
     profiles: profilesRes.data
@@ -461,9 +532,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     stories: storiesRes.data
       ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
       : null,
-    voiceRooms: liveRoomsRes.data
-      ? voiceRows.map((r) => mapVoiceRoomFromRow(r))
-      : null,
+    voiceRooms: voiceRoomsMapped,
     liveStreams: liveRoomsRes.data
       ? liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
       : null,
@@ -481,6 +550,7 @@ export function subscribePulTokRealtime(handlers: {
   onPostsChange: () => void;
   onStoriesChange: () => void;
   onLiveRoomsChange: () => void;
+  onRoomSeatsChange: () => void;
   onDirectMessagesChange: () => void;
   onCoinOrdersChange: () => void;
 }): RealtimeChannel | null {
@@ -510,6 +580,11 @@ export function subscribePulTokRealtime(handlers: {
     )
     .on(
       'postgres_changes',
+      { event: '*', schema: 'public', table: 'room_seats' },
+      handlers.onRoomSeatsChange
+    )
+    .on(
+      'postgres_changes',
       { event: '*', schema: 'public', table: 'direct_messages' },
       handlers.onDirectMessagesChange
     )
@@ -520,3 +595,4 @@ export function subscribePulTokRealtime(handlers: {
     )
     .subscribe();
 }
+
