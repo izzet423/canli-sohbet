@@ -264,51 +264,25 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    // Ensure we have a base history entry so back button doesn't exit site
+    window.history.replaceState({ page: 'home' }, '');
+
     const handlePopState = (_e: PopStateEvent) => {
-      // Handle back button presses gracefully
-      if (activeVoiceRoomId) {
-        setActiveVoiceRoomId(null);
-        return;
-      }
-      if (activeLiveStreamId) {
-        setActiveLiveStreamId(null);
-        return;
-      }
-      if (activeChatFriendId) {
-        setActiveChatFriendId(null);
-        return;
-      }
-      if (isCreateOpen) {
-        setIsCreateOpen(false);
-        return;
-      }
-      if (isWalletOpen) {
-        setIsWalletOpen(false);
-        return;
-      }
-      if (isAdminOpen) {
-        setIsAdminOpen(false);
-        return;
-      }
-      if (activeTab !== 'home') {
-        setActiveTab('home');
-        return;
-      }
+      setActiveVoiceRoomId(null);
+      setActiveLiveStreamId(null);
+      setActiveChatFriendId(null);
+      setIsCreateOpen(false);
+      setIsWalletOpen(false);
+      setIsAdminOpen(false);
+      setActiveTab('home');
+      window.history.pushState({ page: 'home' }, '');
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [
-    activeVoiceRoomId,
-    activeLiveStreamId,
-    activeChatFriendId,
-    isCreateOpen,
-    isWalletOpen,
-    isAdminOpen,
-    activeTab,
-  ]);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
