@@ -262,18 +262,77 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (siteSettings.siteName?.trim()) {
-      document.title = `${siteSettings.siteName.trim()} — Canlı Yayım və Səsli Söhbət`;
-    }
-  }, [siteSettings.siteName]);
+    if (typeof window === 'undefined') return;
 
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+    const handlePopState = (_e: PopStateEvent) => {
+      // Handle back button presses gracefully
+      if (activeVoiceRoomId) {
+        setActiveVoiceRoomId(null);
+        return;
+      }
+      if (activeLiveStreamId) {
+        setActiveLiveStreamId(null);
+        return;
+      }
+      if (activeChatFriendId) {
+        setActiveChatFriendId(null);
+        return;
+      }
+      if (isCreateOpen) {
+        setIsCreateOpen(false);
+        return;
+      }
+      if (isWalletOpen) {
+        setIsWalletOpen(false);
+        return;
+      }
+      if (isAdminOpen) {
+        setIsAdminOpen(false);
+        return;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return;
       }
     };
-  }, []);
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [
+    activeVoiceRoomId,
+    activeLiveStreamId,
+    activeChatFriendId,
+    isCreateOpen,
+    isWalletOpen,
+    isAdminOpen,
+    activeTab,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hasOverlay =
+      Boolean(activeVoiceRoomId) ||
+      Boolean(activeLiveStreamId) ||
+      Boolean(activeChatFriendId) ||
+      isCreateOpen ||
+      isWalletOpen ||
+      isAdminOpen ||
+      activeTab !== 'home';
+
+    if (hasOverlay) {
+      window.history.pushState({ modalOpen: true }, '');
+    }
+  }, [
+    activeVoiceRoomId,
+    activeLiveStreamId,
+    activeChatFriendId,
+    isCreateOpen,
+    isWalletOpen,
+    isAdminOpen,
+    activeTab,
+  ]);
 
   // Resolve Supabase Auth Session -> Public Profile
   const resolveSupabaseUser = useCallback(
