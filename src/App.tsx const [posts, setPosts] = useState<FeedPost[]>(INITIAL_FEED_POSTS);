@@ -184,7 +184,8 @@ export default function App() {
     volume: 5350,
     count: 24,
   });
-  const [posts, setPosts] = useState<FeedPost[]>(INITIAL_FEED_POSTS);
+ const [posts, setPosts] = useState<FeedPost[]>(
+  isSupabaseConfigured ? [] : INITIAL_FEED_POSTS
   const [stories, setStories] = useState<StoryItem[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [voiceRooms, setVoiceRooms] = useState<VoiceRoom[]>(INITIAL_VOICE_ROOMS);
