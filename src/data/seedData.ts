@@ -299,41 +299,13 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
   },
 ];
 
-function buildEightSeats(
-  hostId: string,
-  hostName: string,
-  hostAvatar: string,
-  guests: { seat: number; id: string; name: string; avatar: string; muted?: boolean }[]
-) {
-  return Array.from({ length: 8 }, (_, idx) => {
-    const seatNumber = idx + 1;
-    if (seatNumber === 1) {
-      return {
-        seatNumber: 1,
-        occupantId: hostId,
-        occupantName: hostName,
-        occupantAvatarUrl: hostAvatar,
-        isMuted: false,
-        isHost: true,
-      };
-    }
-    const g = guests.find((item) => item.seat === seatNumber);
-    if (g) {
-      return {
-        seatNumber,
-        occupantId: g.id,
-        occupantName: g.name,
-        occupantAvatarUrl: g.avatar,
-        isMuted: Boolean(g.muted),
-        isHost: false,
-      };
-    }
-    return {
-      seatNumber,
-      isMuted: true,
-      isHost: false,
-    };
-  });
+function buildEmptyEightSeats() {
+  return Array.from({ length: 8 }, (_, idx) => ({
+    seatNumber: idx + 1,
+    isMuted: true,
+    isCameraOn: false,
+    isHost: false,
+  }));
 }
 
 export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
@@ -344,15 +316,11 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     countryFlag: '🇦🇿',
     countryName: 'Azərbaycan',
     category: 'Söhbət',
-    ownerId: 'creator_leyla',
-    ownerName: 'Leyla',
-    ownerAvatarUrl: ASSETS.avatarLeyla,
-    participantCount: 18,
-    seats: buildEightSeats('creator_leyla', 'Leyla', ASSETS.avatarLeyla, [
-      { seat: 2, id: 'creator_murad', name: 'Murad', avatar: ASSETS.avatarMurad, muted: false },
-      { seat: 3, id: 'creator_narmin', name: 'Nərmin', avatar: ASSETS.avatarNarmin, muted: true },
-      { seat: 5, id: 'guest_kamran', name: 'Kamran', avatar: ASSETS.vipAvatar, muted: false },
-    ]),
+    ownerId: 'system_room_1',
+    ownerName: 'PulTok Otaq',
+    ownerAvatarUrl: ASSETS.vipAvatar,
+    participantCount: 0,
+    seats: buildEmptyEightSeats(),
     messages: [
       {
         id: 'vm_1',
@@ -360,14 +328,6 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
         text: 'Bakı Gecə Söhbəti otağına xoş gəlmisiniz! Boş oturacağa toxunub danışa bilərsiniz.',
         type: 'system',
         createdAt: 'İndi',
-      },
-      {
-        id: 'vm_2',
-        senderName: 'Murad',
-        senderAvatarUrl: ASSETS.avatarMurad,
-        text: 'Axşamınız xeyir dostlar, necəsiniz?',
-        type: 'chat',
-        createdAt: '2 dəq',
       },
     ],
   },
@@ -378,14 +338,11 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     countryFlag: '🇦🇿',
     countryName: 'Azərbaycan',
     category: 'Musiqi',
-    ownerId: 'creator_murad',
-    ownerName: 'Murad DJ',
-    ownerAvatarUrl: ASSETS.avatarMurad,
-    participantCount: 27,
-    seats: buildEightSeats('creator_murad', 'Murad DJ', ASSETS.avatarMurad, [
-      { seat: 2, id: 'creator_narmin', name: 'Nərmin', avatar: ASSETS.avatarNarmin, muted: false },
-      { seat: 4, id: 'guest_ayla', name: 'Ayla', avatar: ASSETS.avatarLeyla, muted: true },
-    ]),
+    ownerId: 'system_room_2',
+    ownerName: 'PulTok Musiqi',
+    ownerAvatarUrl: ASSETS.vipAvatar,
+    participantCount: 0,
+    seats: buildEmptyEightSeats(),
     messages: [
       {
         id: 'vm_3',
@@ -403,21 +360,18 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     countryFlag: '🇹🇷',
     countryName: 'Türkiyə',
     category: 'Dostluq',
-    ownerId: 'creator_narmin',
-    ownerName: 'Nərmin',
-    ownerAvatarUrl: ASSETS.avatarNarmin,
-    participantCount: 34,
-    seats: buildEightSeats('creator_narmin', 'Nərmin', ASSETS.avatarNarmin, [
-      { seat: 3, id: 'guest_emre', name: 'Emre', avatar: ASSETS.avatarMurad, muted: false },
-    ]),
+    ownerId: 'system_room_3',
+    ownerName: 'PulTok Dostluq',
+    ownerAvatarUrl: ASSETS.vipAvatar,
+    participantCount: 0,
+    seats: buildEmptyEightSeats(),
     messages: [
       {
         id: 'vm_4',
-        senderName: 'Emre',
-        senderAvatarUrl: ASSETS.avatarMurad,
-        text: 'Bakü’ye sevgiler! Harika bir yayın oluyor.',
-        type: 'chat',
-        createdAt: '1 dəq',
+        senderName: 'Sistem',
+        text: 'İstanbul · Bakı Qardaşlıq Otağına xoş gəlmisiniz!',
+        type: 'system',
+        createdAt: 'İndi',
       },
     ],
   },
@@ -428,13 +382,11 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     countryFlag: '🇦🇿',
     countryName: 'Azərbaycan',
     category: 'VIP',
-    ownerId: 'creator_tural',
-    ownerName: 'Tural',
+    ownerId: 'system_room_4',
+    ownerName: 'PulTok VIP',
     ownerAvatarUrl: ASSETS.vipAvatar,
-    participantCount: 15,
-    seats: buildEightSeats('creator_tural', 'Tural', ASSETS.vipAvatar, [
-      { seat: 2, id: 'creator_leyla', name: 'Leyla', avatar: ASSETS.avatarLeyla, muted: false },
-    ]),
+    participantCount: 0,
+    seats: buildEmptyEightSeats(),
     messages: [
       {
         id: 'vm_5',

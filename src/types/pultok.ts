@@ -89,6 +89,7 @@ export interface VoiceSeat {
   occupantName?: string;
   occupantAvatarUrl?: string;
   isMuted: boolean;
+  isCameraOn?: boolean;
   isHost?: boolean;
 }
 

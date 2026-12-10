@@ -9,11 +9,11 @@ import {
   Mic,
   MicOff,
   Plus,
-  Radio,
   Send,
   Users,
 } from 'lucide-react';
-import { isZegoCloudConfigured } from '../lib/zegocloud';
+import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
+import { cleanZegoUserId } from '../lib/zegocloud';
 import type {
   GiftDefinition,
   UserProfile,
@@ -21,7 +21,6 @@ import type {
 } from '../types/pultok';
 import { GiftDrawerSheet } from './GiftDrawerSheet';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
-import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 interface VoiceRoomScreenProps {
   room: VoiceRoom;
@@ -31,6 +30,7 @@ interface VoiceRoomScreenProps {
   onSitInSeat: (roomId: string, seatNumber: number) => void;
   onLeaveSeat: (roomId: string) => void;
   onToggleSeatMute: (roomId: string) => void;
+  onToggleSeatCamera?: (roomId: string, isCameraOn: boolean) => void;
   onSendMessage: (roomId: string, text: string) => void;
   onSendGift: (roomId: string, gift: GiftDefinition) => boolean;
   onOpenWallet: () => void;
@@ -44,6 +44,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onSitInSeat,
   onLeaveSeat,
   onToggleSeatMute,
+  onToggleSeatCamera,
   onSendMessage,
   onSendGift,
   onOpenWallet,
@@ -51,104 +52,31 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
-  const [isSimulatedCam, setIsSimulatedCam] = useState(false);
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [zegoFailed, setZegoFailed] = useState(false);
-  const [isZegoDockExpanded, setIsZegoDockExpanded] = useState(true);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const camStreamRef = useRef<MediaStream | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const mySeat = room.seats.find((s) => s.occupantId === currentUser.id) || null;
   const isSeated = Boolean(mySeat);
   const isMicActive = Boolean(mySeat && !mySeat.isMuted);
-  const useZegoVoice = isZegoCloudConfigured() && !zegoFailed;
 
-  // Safely manage real browser microphone stream when user sits and unmutes
+  // Invisible background ZEGOCLOUD audio/video bridge
+  const {
+    localCameraStream,
+    isSimulatedCam,
+    remoteStreamsByUserId,
+    remoteAudioStreams,
+  } = useZegoVoiceRoom({
+    roomId: room.id,
+    userId: currentUser.id,
+    userName: currentUser.fullName,
+    isSeated,
+    isMicActive,
+    isCameraOn,
+  });
+
   useEffect(() => {
-    let cancelled = false;
-
-    const stopStream = () => {
-      if (micStreamRef.current) {
-        micStreamRef.current.getTracks().forEach((t) => t.stop());
-        micStreamRef.current = null;
-      }
-    };
-
-    if (!isMicActive) {
-      stopStream();
-      return;
+    if (!isSeated && isCameraOn) {
+      setIsCameraOn(false);
     }
-
-    if (navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((stream) => {
-          if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          micStreamRef.current = stream;
-        })
-        .catch(() => {
-          // Graceful fallback if mic permission is declined in sandbox
-        });
-    }
-
-    return () => {
-      cancelled = true;
-      stopStream();
-    };
-  }, [isMicActive]);
-
-  // Safely manage circular seat camera stream when seated & camera enabled
-  useEffect(() => {
-    let cancelled = false;
-
-    const stopCam = () => {
-      if (camStreamRef.current) {
-        camStreamRef.current.getTracks().forEach((t) => t.stop());
-        camStreamRef.current = null;
-      }
-      setCameraStream(null);
-    };
-
-    if (!isSeated || !isCameraOn) {
-      stopCam();
-      setIsSimulatedCam(false);
-      if (!isSeated && isCameraOn) {
-        setIsCameraOn(false);
-      }
-      return;
-    }
-
-    if (navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ video: { facingMode: 'user' } })
-        .then((stream) => {
-          if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          camStreamRef.current = stream;
-          setCameraStream(stream);
-          setIsSimulatedCam(false);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setCameraStream(null);
-            setIsSimulatedCam(true);
-          }
-        });
-    } else {
-      setCameraStream(null);
-      setIsSimulatedCam(true);
-    }
-
-    return () => {
-      cancelled = true;
-      stopCam();
-    };
   }, [isSeated, isCameraOn]);
 
   useEffect(() => {
@@ -161,10 +89,13 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       if (firstEmpty) {
         onSitInSeat(room.id, firstEmpty.seatNumber);
         setIsCameraOn(true);
+        onToggleSeatCamera?.(room.id, true);
       }
       return;
     }
-    setIsCameraOn((prev) => !prev);
+    const nextCameraOn = !isCameraOn;
+    setIsCameraOn(nextCameraOn);
+    onToggleSeatCamera?.(room.id, nextCameraOn);
   };
 
   const handleSeatClick = (seatNumber: number, occupantId?: string) => {
@@ -173,6 +104,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       return;
     }
     if (occupantId === currentUser.id) {
+      setIsCameraOn(false);
+      onToggleSeatCamera?.(room.id, false);
       onLeaveSeat(room.id);
     }
   };
@@ -186,6 +119,13 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#100B24] text-white flex flex-col overflow-hidden">
+      {/* Hidden background audio players for all remote room speakers */}
+      <div className="hidden" aria-hidden="true">
+        {remoteAudioStreams.map((entry) => (
+          <RemoteAudioPlayer key={entry.key} stream={entry.stream} />
+        ))}
+      </div>
+
       {/* Ambient Background Cover (Guaranteed never black) */}
       <div className="absolute inset-0 pointer-events-none">
         <img
@@ -243,6 +183,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             const isSelf = seat.occupantId === currentUser.id;
             const isSpeaking = isOccupied && !seat.isMuted;
 
+            const remoteStream =
+              !isSelf && seat.occupantId
+                ? remoteStreamsByUserId[cleanZegoUserId(seat.occupantId)]
+                : undefined;
+            const hasRemoteVideo = Boolean(
+              remoteStream &&
+                remoteStream
+                  .getVideoTracks()
+                  .some((t) => t.enabled && t.readyState !== 'ended')
+            );
+
             return (
               <div key={seat.seatNumber} className="flex flex-col items-center gap-1.5">
                 <button
@@ -273,15 +224,28 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                           : 'bg-white/25'
                       }`}
                     >
-                      {isSelf && isCameraOn && cameraStream ? (
+                      {isSelf && isCameraOn && localCameraStream ? (
                         <SeatCircularVideo
-                          stream={cameraStream}
+                          stream={localCameraStream}
                           label={seat.occupantName || 'Sən'}
+                          mirrored={true}
                         />
                       ) : isSelf && isCameraOn && isSimulatedCam ? (
                         <SimulatedCameraFeed
                           avatarUrl={currentUser.avatarUrl}
                           name={currentUser.fullName}
+                          variant="circular"
+                        />
+                      ) : !isSelf && remoteStream && hasRemoteVideo ? (
+                        <SeatCircularVideo
+                          stream={remoteStream}
+                          label={seat.occupantName || 'İştirakçı'}
+                          mirrored={false}
+                        />
+                      ) : !isSelf && seat.isCameraOn ? (
+                        <SimulatedCameraFeed
+                          avatarUrl={seat.occupantAvatarUrl || ''}
+                          name={seat.occupantName || 'İştirakçı'}
                           variant="circular"
                         />
                       ) : (
@@ -363,44 +327,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </p>
           )}
         </div>
-
-        {/* Real Multi-Device ZEGOCLOUD Audio/Video Bridge */}
-        {useZegoVoice && (
-          <div className="max-w-lg mx-auto mt-3 rounded-2xl border border-white/15 bg-black/45 overflow-hidden">
-            <div className="px-3 py-1.5 flex items-center justify-between border-b border-white/10">
-              <span className="text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1.5">
-                <Radio className="w-3 h-3 animate-pulse" />
-                <span>ZEGOCLOUD Canlı Səs / Video</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsZegoDockExpanded((prev) => !prev)}
-                className="text-[11px] font-semibold text-amber-300 cursor-pointer"
-              >
-                {isZegoDockExpanded ? 'Kiçilt' : 'Göstər'}
-              </button>
-            </div>
-            <div
-              className={
-                isZegoDockExpanded
-                  ? 'h-40 sm:h-44 w-full'
-                  : 'h-0 w-full opacity-0 pointer-events-none overflow-hidden'
-              }
-            >
-              <ZegoPrebuiltStage
-                mode="voice"
-                roomId={room.id}
-                userId={currentUser.id}
-                userName={currentUser.fullName}
-                userAvatarUrl={currentUser.avatarUrl}
-                initialMicOn={isMicActive}
-                initialCameraOn={false}
-                showBottomControls={true}
-                onFallback={() => setZegoFailed(true)}
-              />
-            </div>
-          </div>
-        )}
       </section>
 
       {/* Open Live Chat Area */}
@@ -521,16 +447,18 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   );
 };
 
-const SeatCircularVideo: React.FC<{ stream: MediaStream; label: string }> = ({
-  stream,
-  label,
-}) => {
+const SeatCircularVideo: React.FC<{
+  stream: MediaStream;
+  label: string;
+  mirrored?: boolean;
+}> = ({ stream, label, mirrored = false }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.srcObject = stream;
-    }
+    const el = videoRef.current;
+    if (!el) return;
+    el.srcObject = stream;
+    void el.play().catch(() => {});
   }, [stream]);
 
   return (
@@ -540,7 +468,22 @@ const SeatCircularVideo: React.FC<{ stream: MediaStream; label: string }> = ({
       playsInline
       muted
       aria-label={label}
-      className="w-full h-full rounded-full object-cover scale-x-[-1] border-2 border-[#130C26]"
+      className={`w-full h-full rounded-full object-cover border-2 border-[#130C26] ${
+        mirrored ? 'scale-x-[-1]' : ''
+      }`}
     />
   );
+};
+
+const RemoteAudioPlayer: React.FC<{ stream: MediaStream }> = ({ stream }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.srcObject = stream;
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  return <audio ref={audioRef} autoPlay playsInline />;
 };

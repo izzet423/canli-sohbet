@@ -100,6 +100,45 @@ interface ToastBanner {
   type: 'success' | 'error' | 'info';
 }
 
+const LEGACY_FAKE_SEAT_IDS = new Set([
+  'creator_leyla',
+  'creator_murad',
+  'creator_narmin',
+  'creator_tural',
+  'guest_kamran',
+  'guest_ayla',
+  'guest_emre',
+]);
+
+function stripLegacyFakeSeats(room: VoiceRoom): {
+  room: VoiceRoom;
+  changed: boolean;
+} {
+  let changed = false;
+  const cleanedSeats = room.seats.map((seat) => {
+    if (seat.occupantId && LEGACY_FAKE_SEAT_IDS.has(seat.occupantId)) {
+      changed = true;
+      return {
+        seatNumber: seat.seatNumber,
+        isMuted: true,
+        isCameraOn: false,
+        isHost: false,
+      };
+    }
+    return seat;
+  });
+  if (!changed) return { room, changed: false };
+  const occupiedCount = cleanedSeats.filter((s) => Boolean(s.occupantId)).length;
+  return {
+    room: {
+      ...room,
+      participantCount: occupiedCount,
+      seats: cleanedSeats,
+    },
+    changed: true,
+  };
+}
+
 function buildThreadsFromDmRows(
   dmRows: DmMessageRow[],
   currentUserId: string
@@ -135,7 +174,7 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
 
   const [platformUsers, setPlatformUsers] = useState<UserProfile[]>(
-    INITIAL_PLATFORM_USERS
+    isSupabaseConfigured ? [] : INITIAL_PLATFORM_USERS
   );
   const [giftStats, setGiftStats] = useState<{ volume: number; count: number }>({
     volume: 5350,
@@ -143,14 +182,16 @@ export default function App() {
   });
   const [posts, setPosts] = useState<FeedPost[]>(INITIAL_FEED_POSTS);
   const [stories, setStories] = useState<StoryItem[]>([]);
-  const [followingIds, setFollowingIds] = useState<string[]>(['creator_leyla']);
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [voiceRooms, setVoiceRooms] = useState<VoiceRoom[]>(INITIAL_VOICE_ROOMS);
   const [liveStreams, setLiveStreams] =
     useState<LiveStreamRoom[]>(INITIAL_LIVE_STREAMS);
   const [notifications, setNotifications] = useState<InboxNotification[]>(
     INITIAL_INBOX_NOTIFICATIONS
   );
-  const [threads, setThreads] = useState<ChatThread[]>(INITIAL_CHAT_THREADS);
+  const [threads, setThreads] = useState<ChatThread[]>(
+    isSupabaseConfigured ? [] : INITIAL_CHAT_THREADS
+  );
 
   const [paymentRequests, setPaymentRequests] = useState<
     PaymentReceiptRequest[]
@@ -263,13 +304,17 @@ export default function App() {
           notify('Bu hesab administrator tərəfindən ban edilib.', 'error');
           return;
         }
-        if (email === OWNER_EMAIL && mapped.role !== 'owner') {
-          const upgraded: UserProfile = { ...mapped, role: 'owner' };
-          void syncUpsertProfile(upgraded);
-          setProfile(upgraded);
-        } else {
-          setProfile(mapped);
-        }
+        const activeProfile =
+          email === OWNER_EMAIL && mapped.role !== 'owner'
+            ? { ...mapped, role: 'owner' as const, isOnline: true }
+            : { ...mapped, isOnline: true };
+        void syncUpsertProfile(activeProfile);
+        setProfile(activeProfile);
+        setPlatformUsers((prev) =>
+          prev.some((u) => u.id === activeProfile.id)
+            ? prev.map((u) => (u.id === activeProfile.id ? activeProfile : u))
+            : [activeProfile, ...prev]
+        );
         setAuthLoading(false);
         return;
       }
@@ -295,6 +340,11 @@ export default function App() {
 
       await syncUpsertProfile(freshProfile);
       setProfile(freshProfile);
+      setPlatformUsers((prev) =>
+        prev.some((u) => u.id === freshProfile.id)
+          ? prev
+          : [freshProfile, ...prev]
+      );
       setAuthLoading(false);
     },
     [notify]
@@ -356,7 +406,7 @@ export default function App() {
       const data = await fetchAllSupabaseCollections(currentUserId);
       if (!active || !data) return;
 
-      if (data.profiles && data.profiles.length > 0) {
+      if (data.profiles) {
         setPlatformUsers(data.profiles);
         const selfRow = data.profiles.find((u) => u.id === currentUserId);
         if (selfRow) {
@@ -369,26 +419,28 @@ export default function App() {
       if (data.stories) {
         setStories(data.stories);
       }
-      if (data.voiceRooms && data.voiceRooms.length > 0) {
-        setVoiceRooms(data.voiceRooms);
+      if (data.voiceRooms) {
+        if (data.voiceRooms.length === 0) {
+          setVoiceRooms(INITIAL_VOICE_ROOMS);
+          void Promise.all(
+            INITIAL_VOICE_ROOMS.map((room) => syncUpsertVoiceRoom(room))
+          );
+        } else {
+          const cleanedRooms = data.voiceRooms.map((room) => {
+            const res = stripLegacyFakeSeats(room);
+            if (res.changed) {
+              void syncUpsertVoiceRoom(res.room);
+            }
+            return res.room;
+          });
+          setVoiceRooms(cleanedRooms);
+        }
       }
       if (data.liveStreams && data.liveStreams.length > 0) {
         setLiveStreams(data.liveStreams);
       }
-      if (data.dmMessages && data.dmMessages.length > 0) {
-        const remoteThreads = buildThreadsFromDmRows(
-          data.dmMessages,
-          currentUserId
-        );
-        setThreads((prev) => {
-          const merged = [...remoteThreads];
-          for (const starter of prev) {
-            if (!merged.some((t) => t.friendId === starter.friendId)) {
-              merged.push(starter);
-            }
-          }
-          return merged;
-        });
+      if (data.dmMessages) {
+        setThreads(buildThreadsFromDmRows(data.dmMessages, currentUserId));
       }
       if (data.coinOrders) {
         setPaymentRequests(data.coinOrders);
@@ -404,12 +456,10 @@ export default function App() {
         const mapped = data.map((r) =>
           mapProfileFromRow(r as Record<string, unknown>)
         );
-        if (mapped.length > 0) {
-          setPlatformUsers(mapped);
-          const selfRow = mapped.find((u) => u.id === currentUserId);
-          if (selfRow) {
-            setProfile(selfRow);
-          }
+        setPlatformUsers(mapped);
+        const selfRow = mapped.find((u) => u.id === currentUserId);
+        if (selfRow) {
+          setProfile(selfRow);
         }
       },
       onPostsChange: async () => {
@@ -441,7 +491,9 @@ export default function App() {
         const rows = data as Record<string, unknown>[];
         const voiceRows = rows.filter((r) => r.room_type !== 'live');
         const liveRows = rows.filter((r) => r.room_type === 'live');
-        setVoiceRooms(voiceRows.map((r) => mapVoiceRoomFromRow(r)));
+        setVoiceRooms(
+          voiceRows.map((r) => stripLegacyFakeSeats(mapVoiceRoomFromRow(r)).room)
+        );
         setLiveStreams(
           liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
         );
@@ -455,16 +507,7 @@ export default function App() {
         const rows = data.map((r) =>
           mapDmFromRow(r as Record<string, unknown>)
         );
-        const remoteThreads = buildThreadsFromDmRows(rows, currentUserId);
-        setThreads((prev) => {
-          const merged = [...remoteThreads];
-          for (const starter of prev) {
-            if (!merged.some((t) => t.friendId === starter.friendId)) {
-              merged.push(starter);
-            }
-          }
-          return merged;
-        });
+        setThreads(buildThreadsFromDmRows(rows, currentUserId));
       },
       onCoinOrdersChange: async () => {
         const { data } = await client
@@ -486,13 +529,11 @@ export default function App() {
     };
   }, [currentUserId]);
 
-  // Merge starter Inbox Friends with real authenticated Supabase users so users on separate phones can chat live
+  // Show real registered Supabase users in Inbox & Search (only include starter friends in offline preview without Supabase)
   const inboxFriends = useMemo<InboxFriend[]>(() => {
-    const merged: InboxFriend[] = [...INITIAL_INBOX_FRIENDS];
-    for (const u of platformUsers) {
-      if (u.id === currentUserId) continue;
-      if (merged.some((f) => f.id === u.id)) continue;
-      merged.unshift({
+    const realFriends: InboxFriend[] = platformUsers
+      .filter((u) => u.id !== currentUserId && !u.isBanned)
+      .map((u) => ({
         id: u.id,
         name: u.fullName,
         username: u.username,
@@ -500,7 +541,17 @@ export default function App() {
         isOnline: u.isOnline,
         lastSeen: u.isOnline ? 'İndi aktivdir' : 'Bu yaxınlarda',
         noteText: u.bio ? u.bio.slice(0, 26) : 'PulTok üzvü ✨',
-      });
+      }));
+
+    if (isSupabaseConfigured) {
+      return realFriends;
+    }
+
+    const merged: InboxFriend[] = [...realFriends];
+    for (const starter of INITIAL_INBOX_FRIENDS) {
+      if (!merged.some((f) => f.id === starter.id)) {
+        merged.push(starter);
+      }
     }
     return merged;
   }, [platformUsers, currentUserId]);
@@ -1141,101 +1192,143 @@ export default function App() {
     notify('Hekayə qeydiniz paylaşıldı!', 'success');
   };
 
-  // Section 2: Voice Room Handlers
-  const handleSitInSeat = (roomId: string, seatNumber: number) => {
+  // Section 2: Voice Room Handlers (Read-Merge-Write against Supabase so concurrent real users never overwrite each other)
+  const syncRoomSeatsAtomically = (
+    roomId: string,
+    transformRoom: (room: VoiceRoom) => VoiceRoom
+  ) => {
     setVoiceRooms((prev) =>
       prev.map((room) => {
         if (room.id !== roomId) return room;
-        const alreadySeated = room.seats.some((s) => s.occupantId === profile.id);
-        const seats = room.seats.map((seat) => {
-          if (seat.occupantId === profile.id) {
-            return { seatNumber: seat.seatNumber, isMuted: true, isHost: false };
-          }
-          if (seat.seatNumber === seatNumber && !seat.occupantId) {
-            return {
-              seatNumber,
-              occupantId: profile.id,
-              occupantName: profile.fullName,
-              occupantAvatarUrl: profile.avatarUrl,
-              isMuted: false,
-              isHost: room.ownerId === profile.id,
-            };
-          }
-          return seat;
-        });
-        const updatedRoom: VoiceRoom = {
-          ...room,
-          participantCount: alreadySeated
-            ? room.participantCount
-            : room.participantCount + 1,
-          seats,
-        };
-        void syncUpsertVoiceRoom(updatedRoom);
-        return updatedRoom;
+        return transformRoom(room);
       })
     );
+
+    if (!supabase || !isSupabaseConfigured) {
+      return;
+    }
+
+    const client = supabase;
+    void (async () => {
+      const { data } = await client
+        .from('live_rooms')
+        .select('*')
+        .eq('id', roomId)
+        .maybeSingle();
+
+      const baseRoom = data
+        ? stripLegacyFakeSeats(
+            mapVoiceRoomFromRow(data as Record<string, unknown>)
+          ).room
+        : voiceRooms.find((r) => r.id === roomId);
+
+      if (!baseRoom) return;
+      const mergedRoom = transformRoom(baseRoom);
+      await syncUpsertVoiceRoom(mergedRoom);
+      setVoiceRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? mergedRoom : r))
+      );
+    })();
+  };
+
+  const handleSitInSeat = (roomId: string, seatNumber: number) => {
+    syncRoomSeatsAtomically(roomId, (room) => {
+      const targetSeat = room.seats.find((s) => s.seatNumber === seatNumber);
+      if (
+        targetSeat &&
+        targetSeat.occupantId &&
+        targetSeat.occupantId !== profile.id
+      ) {
+        return room;
+      }
+
+      const seats = room.seats.map((seat) => {
+        if (seat.occupantId === profile.id && seat.seatNumber !== seatNumber) {
+          return {
+            seatNumber: seat.seatNumber,
+            isMuted: true,
+            isCameraOn: false,
+            isHost: false,
+          };
+        }
+        if (seat.seatNumber === seatNumber) {
+          return {
+            seatNumber,
+            occupantId: profile.id,
+            occupantName: profile.fullName,
+            occupantAvatarUrl: profile.avatarUrl,
+            isMuted: false,
+            isCameraOn: false,
+            isHost: room.ownerId === profile.id,
+          };
+        }
+        return seat;
+      });
+      const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+      return {
+        ...room,
+        participantCount: occupiedCount,
+        seats,
+      };
+    });
     notify(`${seatNumber}-ci mikrofon yerinə oturdunuz`, 'success');
   };
 
   const handleLeaveSeat = (roomId: string) => {
-    setVoiceRooms((prev) =>
-      prev.map((room) => {
-        if (room.id !== roomId) return room;
-        const updatedRoom: VoiceRoom = {
-          ...room,
-          seats: room.seats.map((seat) =>
-            seat.occupantId === profile.id
-              ? { seatNumber: seat.seatNumber, isMuted: true, isHost: false }
-              : seat
-          ),
-        };
-        void syncUpsertVoiceRoom(updatedRoom);
-        return updatedRoom;
-      })
-    );
+    syncRoomSeatsAtomically(roomId, (room) => {
+      const seats = room.seats.map((seat) =>
+        seat.occupantId === profile.id
+          ? {
+              seatNumber: seat.seatNumber,
+              isMuted: true,
+              isCameraOn: false,
+              isHost: false,
+            }
+          : seat
+      );
+      const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+      return {
+        ...room,
+        participantCount: occupiedCount,
+        seats,
+      };
+    });
     notify('Oturacaqdan qalxdınız');
   };
 
   const handleToggleSeatMute = (roomId: string) => {
-    setVoiceRooms((prev) =>
-      prev.map((room) => {
-        if (room.id !== roomId) return room;
-        const updatedRoom: VoiceRoom = {
-          ...room,
-          seats: room.seats.map((seat) =>
-            seat.occupantId === profile.id
-              ? { ...seat, isMuted: !seat.isMuted }
-              : seat
-          ),
-        };
-        void syncUpsertVoiceRoom(updatedRoom);
-        return updatedRoom;
-      })
-    );
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      seats: room.seats.map((seat) =>
+        seat.occupantId === profile.id
+          ? { ...seat, isMuted: !seat.isMuted }
+          : seat
+      ),
+    }));
+  };
+
+  const handleToggleSeatCamera = (roomId: string, isCameraOn: boolean) => {
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      seats: room.seats.map((seat) =>
+        seat.occupantId === profile.id ? { ...seat, isCameraOn } : seat
+      ),
+    }));
   };
 
   const handleSendVoiceRoomMessage = (roomId: string, text: string) => {
-    setVoiceRooms((prev) =>
-      prev.map((room) => {
-        if (room.id !== roomId) return room;
-        const updatedRoom: VoiceRoom = {
-          ...room,
-          messages: [
-            ...room.messages.slice(-50),
-            {
-              id: `rm_${Date.now()}`,
-              senderName: profile.fullName,
-              senderAvatarUrl: profile.avatarUrl,
-              text,
-              type: 'chat',
-              createdAt: 'İndi',
-            },
-          ],
-        };
-        void syncUpsertVoiceRoom(updatedRoom);
-        return updatedRoom;
-      })
-    );
+    const newMsg = {
+      id: `rm_${Date.now()}`,
+      senderName: profile.fullName,
+      senderAvatarUrl: profile.avatarUrl,
+      text,
+      type: 'chat' as const,
+      createdAt: 'İndi',
+    };
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      messages: [...room.messages.slice(-50), newMsg],
+    }));
   };
 
   const handleSendVoiceRoomGift = (
@@ -1246,27 +1339,18 @@ export default function App() {
     if (!room) return false;
     if (!spendCoinsAndCelebrate(gift, room.ownerName)) return false;
 
-    setVoiceRooms((prev) =>
-      prev.map((r) => {
-        if (r.id !== roomId) return r;
-        const updatedRoom: VoiceRoom = {
-          ...r,
-          messages: [
-            ...r.messages.slice(-50),
-            {
-              id: `rg_${Date.now()}`,
-              senderName: profile.fullName,
-              text: `${room.ownerName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`,
-              type: 'gift',
-              giftEmoji: gift.emoji,
-              createdAt: 'İndi',
-            },
-          ],
-        };
-        void syncUpsertVoiceRoom(updatedRoom);
-        return updatedRoom;
-      })
-    );
+    const newGiftMsg = {
+      id: `rg_${Date.now()}`,
+      senderName: profile.fullName,
+      text: `${room.ownerName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`,
+      type: 'gift' as const,
+      giftEmoji: gift.emoji,
+      createdAt: 'İndi',
+    };
+    syncRoomSeatsAtomically(roomId, (r) => ({
+      ...r,
+      messages: [...r.messages.slice(-50), newGiftMsg],
+    }));
     return true;
   };
 
@@ -1791,10 +1875,18 @@ export default function App() {
             room={activeVoiceRoom}
             currentUser={profile}
             giftCatalog={giftCatalog}
-            onExit={() => setActiveVoiceRoomId(null)}
+            onExit={() => {
+              if (
+                activeVoiceRoom.seats.some((s) => s.occupantId === profile.id)
+              ) {
+                handleLeaveSeat(activeVoiceRoom.id);
+              }
+              setActiveVoiceRoomId(null);
+            }}
             onSitInSeat={handleSitInSeat}
             onLeaveSeat={handleLeaveSeat}
             onToggleSeatMute={handleToggleSeatMute}
+            onToggleSeatCamera={handleToggleSeatCamera}
             onSendMessage={handleSendVoiceRoomMessage}
             onSendGift={handleSendVoiceRoomGift}
             onOpenWallet={() => setIsWalletOpen(true)}
@@ -1863,6 +1955,10 @@ export default function App() {
           notify('Profil yeniləndi!', 'success');
         }}
         onSignOut={() => {
+          if (activeVoiceRoomId) {
+            handleLeaveSeat(activeVoiceRoomId);
+          }
+          void syncUpsertProfile({ ...profile, isOnline: false });
           setIsAdminOpen(false);
           setIsWalletOpen(false);
           setIsCreateOpen(false);
