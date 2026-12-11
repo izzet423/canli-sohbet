@@ -50,6 +50,7 @@ import {
   requestBrowserNotificationPermission,
   showBackgroundSystemNotification,
 } from './lib/pushNotifications';
+import { isApkOrStandalone } from './lib/apkMode';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAllSupabaseCollections,
@@ -305,6 +306,8 @@ export default function App() {
     status: 'ringing' | 'accepted';
   } | null>(null);
 
+  const activeTabRef = useRef<MainTab>('home');
+  activeTabRef.current = activeTab;
   const activeChatFriendIdRef = useRef<string | null>(null);
   activeChatFriendIdRef.current = activeChatFriendId;
   const incomingCallRef = useRef(incomingCall);
@@ -312,6 +315,7 @@ export default function App() {
   const activeCallRef = useRef(activeCall);
   activeCallRef.current = activeCall;
   const inboxFriendsRef = useRef<InboxFriend[]>([]);
+  const isApkMode = useMemo(() => isApkOrStandalone(), []);
 
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
   const [toast, setToast] = useState<ToastBanner | null>(null);
@@ -970,7 +974,10 @@ export default function App() {
           const rows = data.map((r) =>
             mapDmFromRow(r as Record<string, unknown>)
           );
-          const openFriend = activeChatFriendIdRef.current;
+          const openFriend =
+            activeTabRef.current === 'inbox'
+              ? activeChatFriendIdRef.current
+              : null;
           setThreads(buildThreadsFromDmRows(rows, currentUserId, openFriend));
 
           if (
@@ -1453,6 +1460,8 @@ export default function App() {
         >
           <AuthGateScreen
             siteName={siteSettings?.siteName || 'PulTok'}
+            apkDownloadUrl={integrationsConfig?.apkDownloadUrl}
+            hideApkButton={isApkMode}
             onLocalAuthSuccess={handleLocalAuthSuccess}
           />
         </ErrorBoundary>
@@ -1470,19 +1479,12 @@ export default function App() {
     );
   }
 
-  // Extended isAdmin check: owner (izzetnovruzov898@gmail.com), 'admin'/'superadmin', or preview mode
-  const isPreviewEnv =
-    typeof window !== 'undefined' &&
-    (window.location.hostname.includes('ais-') ||
-      window.location.hostname === 'localhost' ||
-      window.location.hostname === '127.0.0.1');
-
+  // Secret Admin check: strictly owner (izzetnovruzov898@gmail.com) or profiles.role === 'admin' / 'superadmin' / 'owner'
   const isAdmin =
     profile.email?.toLowerCase() === OWNER_EMAIL ||
     profile.role === 'owner' ||
     profile.role === 'superadmin' ||
-    profile.role === 'admin' ||
-    isPreviewEnv;
+    profile.role === 'admin';
 
   // Admin Handlers (Owner is untouchable)
   const handleAdminGiveCoins = (userId: string, amount: number) => {
@@ -2562,7 +2564,7 @@ export default function App() {
       mediaUrl: payload.mediaUrl,
       audioDurationSec: payload.audioDurationSec,
       createdAt: nowTime,
-      isRead: true,
+      isRead: false,
     };
 
     setThreads((prev) => {
@@ -2633,7 +2635,7 @@ export default function App() {
       giftName: gift.name,
       giftCost: gift.cost,
       createdAt: nowTime,
-      isRead: true,
+      isRead: false,
     };
 
     setThreads((prev) => {
@@ -2791,6 +2793,8 @@ export default function App() {
               coins={profile.coins}
               unreadNotificationsCount={unreadNotificationsCount}
               announcementBanner={siteSettings?.announcementBanner}
+              apkDownloadUrl={integrationsConfig?.apkDownloadUrl}
+              hideAds={isApkMode}
               initialPostId={focusPostId}
               onToggleLike={handleToggleLike}
               onToggleBookmark={handleToggleBookmark}
@@ -2887,6 +2891,7 @@ export default function App() {
               posts={safePosts}
               siteSettings={siteSettings}
               canAccessAdmin={isAdmin}
+              hideAds={isApkMode}
               onOpenWallet={() => setIsWalletOpen(true)}
               onAddTestCoins={handleAddTestCoins}
               onOpenAuthModal={() => setIsAuthOpen(true)}
@@ -2926,6 +2931,25 @@ export default function App() {
             onToggleSeatCamera={handleToggleSeatCamera}
             onSendMessage={handleSendVoiceRoomMessage}
             onSendGift={handleSendVoiceRoomGift}
+            onRemoteGiftReceived={(giftPayload) => {
+              const matchedGift =
+                safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji) || {
+                  id: `remote_${giftPayload.id}`,
+                  order: 1,
+                  name: 'Hədiyyə',
+                  emoji: giftPayload.giftEmoji || '🎁',
+                  cost: 100,
+                  category: 'luxury' as const,
+                  categoryLabel: 'Lüks',
+                };
+              playGiftSound(matchedGift.category, true);
+              setGiftEvent({
+                id: `remote_${giftPayload.id}`,
+                senderName: giftPayload.senderName,
+                creatorName: activeVoiceRoom.ownerName,
+                gift: matchedGift,
+              });
+            }}
             onOpenWallet={() => setIsWalletOpen(true)}
           />
         </ErrorBoundary>

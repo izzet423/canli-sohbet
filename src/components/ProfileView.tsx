@@ -21,6 +21,7 @@ interface ProfileViewProps {
   posts: FeedPost[];
   siteSettings?: SiteSettings;
   canAccessAdmin?: boolean;
+  hideAds?: boolean;
   onOpenWallet: () => void;
   onAddTestCoins: () => void;
   onOpenAuthModal: () => void;
@@ -39,6 +40,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   posts,
   siteSettings,
   canAccessAdmin,
+  hideAds = false,
   onOpenWallet,
   onAddTestCoins,
   onOpenAuthModal,
@@ -205,9 +207,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <PWAInstallButton />
 
         {/* Site Announcement & Rules Strip */}
-        {(siteSettings?.announcementBanner?.trim() || siteSettings?.siteRules?.trim()) && (
+        {((!hideAds && siteSettings?.announcementBanner?.trim()) ||
+          siteSettings?.siteRules?.trim()) && (
           <section className="rounded-2xl border border-white/10 bg-[#121728] p-3.5 space-y-2.5">
-            {siteSettings?.announcementBanner?.trim() && (
+            {!hideAds && siteSettings?.announcementBanner?.trim() && (
               <div className="flex items-start gap-2 text-xs text-amber-200">
                 <Megaphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <p className="leading-relaxed">{siteSettings.announcementBanner}</p>

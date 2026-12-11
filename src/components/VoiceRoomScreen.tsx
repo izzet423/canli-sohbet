@@ -44,6 +44,12 @@ interface VoiceRoomScreenProps {
   onToggleSeatCamera?: (roomId: string, isCameraOn: boolean) => void;
   onSendMessage: (roomId: string, text: string) => void;
   onSendGift: (roomId: string, gift: GiftDefinition) => boolean;
+  onRemoteGiftReceived?: (payload: {
+    id: string;
+    senderName: string;
+    giftEmoji?: string;
+    text: string;
+  }) => void;
   onOpenWallet: () => void;
 }
 
@@ -59,6 +65,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onToggleSeatCamera,
   onSendMessage,
   onSendGift,
+  onRemoteGiftReceived,
   onOpenWallet,
 }) => {
   const [chatInput, setChatInput] = useState('');
@@ -97,9 +104,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   const onSyncRoomSeatsRef = useRef(onSyncRoomSeats);
   onSyncRoomSeatsRef.current = onSyncRoomSeats;
+  const onRemoteGiftReceivedRef = useRef(onRemoteGiftReceived);
+  onRemoteGiftReceivedRef.current = onRemoteGiftReceived;
+  const seenGiftIdsRef = useRef<Set<string>>(new Set());
+  const initialMessagesLoadedRef = useRef(false);
 
   // Load room_seats and room_messages from Supabase and subscribe to Realtime updates for this room_id
   useEffect(() => {
+    seenGiftIdsRef.current = new Set();
+    initialMessagesLoadedRef.current = false;
+
     if (!isSupabaseConfigured || !supabase) {
       setDbRoomMessages([]);
       return;
@@ -116,7 +130,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
     const syncMessages = async () => {
       const rows = await fetchRoomMessages(room.id);
-      if (!active || !Array.isArray(rows) || rows.length === 0) return;
+      if (!active || !Array.isArray(rows)) return;
+      if (!initialMessagesLoadedRef.current) {
+        rows.forEach((m) => {
+          if (m?.id) seenGiftIdsRef.current.add(m.id);
+        });
+        initialMessagesLoadedRef.current = true;
+      } else {
+        rows.forEach((m) => {
+          if (
+            m?.id &&
+            m.type === 'gift' &&
+            !seenGiftIdsRef.current.has(m.id)
+          ) {
+            seenGiftIdsRef.current.add(m.id);
+            if (m.senderName !== currentUser.fullName) {
+              onRemoteGiftReceivedRef.current?.({
+                id: m.id,
+                senderName: m.senderName,
+                giftEmoji: m.giftEmoji,
+                text: m.text,
+              });
+            }
+          }
+        });
+      }
+      if (rows.length === 0) return;
       setDbRoomMessages((prev) => {
         if (prev.length === 0) return rows;
         const existingIds = new Set(prev.map((m) => m.id));
@@ -146,12 +185,28 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         },
         (payload) => {
           if (!active || !payload.new) return;
-          const incoming = mapRoomMessageFromRow(
-            payload.new as Record<string, unknown>
-          );
+          const rawRow = payload.new as Record<string, unknown>;
+          const incoming = mapRoomMessageFromRow(rawRow);
           setDbRoomMessages((prev) =>
             prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
           );
+
+          const senderId = String(rawRow.sender_id || '');
+          if (
+            incoming.type === 'gift' &&
+            incoming.id &&
+            !seenGiftIdsRef.current.has(incoming.id)
+          ) {
+            seenGiftIdsRef.current.add(incoming.id);
+            if (senderId !== currentUser.id) {
+              onRemoteGiftReceivedRef.current?.({
+                id: incoming.id,
+                senderName: incoming.senderName,
+                giftEmoji: incoming.giftEmoji,
+                text: incoming.text,
+              });
+            }
+          }
         }
       )
       .on(
@@ -175,7 +230,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       window.clearInterval(syncInterval);
       void client.removeChannel(channel);
     };
-  }, [room.id]);
+  }, [room.id, currentUser.id, currentUser.fullName]);
 
   const combinedMessages = useMemo(() => {
     const merged: RoomChatMessage[] = [];

@@ -279,6 +279,9 @@ export function useZegoVoiceRoom({
 
     const startLocalMedia = async () => {
       const zg = zgRef.current;
+      const isMobileDevice =
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
       // Case A: Zego room is connected — capture & publish real multi-user stream
       if (zg && roomReady && !zegoFailed) {
@@ -286,18 +289,46 @@ export function useZegoVoiceRoom({
         let simulatedFallback = false;
 
         try {
+          const cameraConfig = isCameraOn
+            ? isMobileDevice
+              ? {
+                  audio: true,
+                  video: true,
+                  facingMode: 'user' as const,
+                  videoQuality: 2 as const,
+                }
+              : {
+                  audio: true,
+                  video: true,
+                }
+            : {
+                audio: true,
+                video: false,
+              };
+
           captured = await zg.createStream({
-            camera: {
-              audio: true,
-              video: isCameraOn,
-              facingMode: 'user',
-              videoQuality: 2,
-            },
+            camera: cameraConfig,
           });
         } catch (err) {
           console.warn('[ZegoVoiceRoom] createStream failed:', err);
-          // If camera failed or is blocked in preview, retry audio-only so voice still connects
-          if (isCameraOn) {
+          if (isCameraOn && navigator.mediaDevices?.getUserMedia) {
+            try {
+              captured = await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true,
+              });
+            } catch {
+              try {
+                captured = await navigator.mediaDevices.getUserMedia({
+                  video: true,
+                  audio: false,
+                });
+              } catch {
+                captured = null;
+              }
+            }
+          }
+          if (!captured && isCameraOn) {
             simulatedFallback = true;
             try {
               captured = await zg.createStream({
@@ -365,10 +396,19 @@ export function useZegoVoiceRoom({
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: isMicActiveRef.current,
-          video: isCameraOn ? { facingMode: 'user' } : false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: isMicActiveRef.current,
+            video: isCameraOn ? (isMobileDevice ? { facingMode: 'user' } : true) : false,
+          });
+        } catch {
+          if (!isCameraOn) throw new Error('Audio unavailable');
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: true,
+          });
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;

@@ -107,6 +107,9 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
 
       const canPublishMedia =
         mode === 'live' ? isHost : true;
+      const isMobileDevice =
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
       zp.joinRoom({
         container,
@@ -114,7 +117,7 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
         showPreJoinView: false,
         turnOnMicrophoneWhenJoining: canPublishMedia && initialMicRef.current,
         turnOnCameraWhenJoining: canPublishMedia && initialCamRef.current,
-        useFrontFacingCamera: true,
+        useFrontFacingCamera: isMobileDevice,
         showMyCameraToggleButton: showBottomControls && canPublishMedia,
         showMyMicrophoneToggleButton: showBottomControls && canPublishMedia,
         showAudioVideoSettingsButton: false,

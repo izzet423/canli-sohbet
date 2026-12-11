@@ -1,0 +1,74 @@
+export function isApkOrStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const w = window as unknown as Record<string, unknown>;
+    if (w.__PULTOK_IN_APP__ === true) return true;
+
+    const params = new URLSearchParams(window.location.search || '');
+    const modeParam = (
+      params.get('apk') ||
+      params.get('twa') ||
+      params.get('webview') ||
+      params.get('mode') ||
+      ''
+    ).toLowerCase();
+    if (
+      modeParam === '1' ||
+      modeParam === 'true' ||
+      modeParam === 'apk' ||
+      modeParam === 'webview' ||
+      modeParam === 'twa'
+    ) {
+      return true;
+    }
+
+    const ref = (document.referrer || '').toLowerCase();
+    if (ref.startsWith('android-app://')) return true;
+
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    const isStandalone =
+      (typeof window.matchMedia === 'function' &&
+        (window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: fullscreen)').matches ||
+          window.matchMedia('(display-mode: minimal-ui)').matches)) ||
+      nav?.standalone === true;
+    if (isStandalone) return true;
+
+    const ua = nav?.userAgent || '';
+    const isWebViewUa =
+      /;\s*wv\)/i.test(ua) ||
+      (/Android/i.test(ua) &&
+        /Version\/[\d.]+/i.test(ua) &&
+        /Chrome\/[\d.]+/i.test(ua)) ||
+      (/iPhone|iPad|iPod/i.test(ua) &&
+        /AppleWebKit/i.test(ua) &&
+        !/Safari/i.test(ua));
+    if (isWebViewUa) return true;
+
+    if (
+      w.ReactNativeWebView ||
+      w.Capacitor ||
+      w.cordova ||
+      w.Android ||
+      w.AndroidInterface ||
+      w.flutter_inappwebview ||
+      w.gonative ||
+      w.median
+    ) {
+      return true;
+    }
+
+    return window.sessionStorage.getItem('pultok_apk_webview_v1') === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function getApkDownloadUrl(configuredUrl?: string | null): string {
+  const fromConfig = String(configuredUrl || '').trim();
+  if (fromConfig) return fromConfig;
+  const fromEnv = String(
+    (import.meta.env.VITE_APK_DOWNLOAD_URL as string | undefined) || ''
+  ).trim();
+  return fromEnv;
+}

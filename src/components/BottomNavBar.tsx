@@ -230,7 +230,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               />
               {unreadMessagesCount > 0 && (
                 <span className="absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow">
-                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                  {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
                 </span>
               )}
             </div>

@@ -336,13 +336,13 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
       key={event.id}
       role="status"
       aria-live="polite"
-      className="fixed inset-0 z-[100] pointer-events-none flex items-center justify-center p-4 animate-gift-lifecycle"
+      className="fixed inset-0 z-[140] w-screen h-[100dvh] pointer-events-none flex items-center justify-center p-4 animate-gift-lifecycle"
     >
       <div className="absolute inset-0 bg-radial from-black/55 via-black/25 to-transparent" />
 
       <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
 
-      <div className="relative flex flex-col items-center justify-center text-center max-w-xl w-full">
+      <div className="relative mx-auto flex flex-col items-center justify-center text-center max-w-xl w-full">
         <div className="relative flex items-center justify-center w-48 h-48 sm:w-56 sm:h-56">
           <div
             className={`absolute inset-2 rounded-full blur-3xl opacity-90 ${palette.glowClass}`}
@@ -376,7 +376,7 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
         </div>
 
         <div
-          className={`relative z-10 pointer-events-auto -mt-2 w-full max-w-lg rounded-2xl border bg-[#0B0F19]/92 backdrop-blur-xl px-5 py-4 sm:px-7 sm:py-5 animate-gift-banner ${palette.borderClass}`}
+          className={`relative z-10 mx-auto pointer-events-auto -mt-2 w-full max-w-lg rounded-2xl border bg-[#0B0F19]/92 backdrop-blur-xl px-5 py-4 sm:px-7 sm:py-5 animate-gift-banner ${palette.borderClass}`}
         >
           <button
             type="button"

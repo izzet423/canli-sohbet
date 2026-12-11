@@ -77,14 +77,27 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 
     // Only run manual local getUserMedia when ZegoUIKitPrebuilt is not driving the call
     if (!useZegoRealCall) {
+      const isMobileDevice =
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       const constraints: MediaStreamConstraints =
         callMode === 'audio'
           ? { audio: true, video: false }
-          : { video: { facingMode: 'user' }, audio: true };
+          : { video: isMobileDevice ? { facingMode: 'user' } : true, audio: true };
 
       if (navigator.mediaDevices?.getUserMedia) {
-        navigator.mediaDevices
-          .getUserMedia(constraints)
+        const acquireMedia = async () => {
+          try {
+            return await navigator.mediaDevices.getUserMedia(constraints);
+          } catch {
+            if (callMode === 'video') {
+              return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+            }
+            throw new Error('Audio permission denied');
+          }
+        };
+
+        acquireMedia()
           .then((media) => {
             if (cancelled) {
               media.getTracks().forEach((t) => t.stop());
@@ -93,6 +106,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
             streamRef.current = media;
             if (callMode === 'video' && localVideoRef.current) {
               localVideoRef.current.srcObject = media;
+              void localVideoRef.current.play().catch(() => {});
             }
             setHasCameraStream(
               callMode === 'video' && media.getVideoTracks().length > 0
@@ -120,6 +134,16 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
       }
     };
   }, [isOpen, friend, callMode, useZegoRealCall]);
+
+  useEffect(() => {
+    if (!isOpen || useZegoRealCall || !camOn || !hasCameraStream) return;
+    const el = localVideoRef.current;
+    const stream = streamRef.current;
+    if (el && stream) {
+      el.srcObject = stream;
+      void el.play().catch(() => {});
+    }
+  }, [isOpen, useZegoRealCall, camOn, hasCameraStream]);
 
   useEffect(() => {
     const stream = streamRef.current;

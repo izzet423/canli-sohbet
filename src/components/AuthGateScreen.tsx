@@ -10,9 +10,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface AuthGateScreenProps {
   siteName?: string;
+  apkDownloadUrl?: string;
+  hideApkButton?: boolean;
   onLocalAuthSuccess: (payload: {
     mode: 'login' | 'register';
     fullName: string;
@@ -23,6 +26,8 @@ interface AuthGateScreenProps {
 
 export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   siteName = 'PulTok',
+  apkDownloadUrl,
+  hideApkButton = false,
   onLocalAuthSuccess,
 }) => {
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -153,6 +158,12 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       />
 
       <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-[#111728]/95 backdrop-blur-xl p-5 sm:p-7 shadow-2xl space-y-5">
+        {!hideApkButton && (
+          <div className="flex items-center justify-end">
+            <ApkDownloadButton apkDownloadUrl={apkDownloadUrl} />
+          </div>
+        )}
+
         {/* Logo & Brand */}
         <div className="flex flex-col items-center text-center space-y-2">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 via-rose-500 to-violet-600 flex items-center justify-center text-white font-display font-extrabold text-2xl shadow-lg shadow-amber-500/25">

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FeedPost } from '../types/pultok';
+import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface HomeFeedViewProps {
   posts: FeedPost[];
@@ -25,6 +26,8 @@ interface HomeFeedViewProps {
   coins: number;
   unreadNotificationsCount?: number;
   announcementBanner?: string;
+  apkDownloadUrl?: string;
+  hideAds?: boolean;
   initialPostId?: string | null;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (postId: string) => void;
@@ -48,6 +51,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   coins,
   unreadNotificationsCount = 0,
   announcementBanner,
+  apkDownloadUrl,
+  hideAds = false,
   initialPostId = null,
   onToggleLike,
   onToggleBookmark,
@@ -119,15 +124,15 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   return (
     <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col items-center">
-      {/* Top Floating Feed Switcher + Wallet Pill */}
-      <div className="absolute top-0 left-0 right-0 z-20 pt-[max(12px,env(safe-area-inset-top))] px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none">
-        <div className="w-20 md:hidden pointer-events-auto flex items-center">
+      {/* Top Floating Feed Switcher + APK + Wallet Pill */}
+      <div className="absolute top-0 left-0 right-0 z-20 pt-[max(12px,env(safe-area-inset-top))] px-3 sm:px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           {onOpenNotifications && (
             <button
               type="button"
               onClick={onOpenNotifications}
               aria-label="Bildirişlər"
-              className="relative min-w-[38px] min-h-[38px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+              className="md:hidden relative min-w-[36px] min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
             >
               <Bell className="w-4 h-4 text-amber-300" />
               {unreadNotificationsCount > 0 && (
@@ -137,13 +142,16 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               )}
             </button>
           )}
+          {!hideAds && (
+            <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} />
+          )}
         </div>
 
-        <div className="flex items-center gap-5 pointer-events-auto mx-auto md:mx-0">
+        <div className="flex items-center gap-4 sm:gap-5 pointer-events-auto mx-auto md:mx-0">
           <button
             type="button"
             onClick={() => setFeedFilter('following')}
-            className={`relative py-1.5 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative py-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
               feedFilter === 'following' ? 'text-white' : 'text-white/60 hover:text-white/85'
             }`}
           >
@@ -156,7 +164,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           <button
             type="button"
             onClick={() => setFeedFilter('for_you')}
-            className={`relative py-1.5 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative py-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
               feedFilter === 'for_you' ? 'text-white' : 'text-white/60 hover:text-white/85'
             }`}
           >
@@ -177,8 +185,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         </button>
       </div>
 
-      {/* Slim Admin Announcement Strip */}
-      {announcementBanner?.trim() && !bannerDismissed && (
+      {/* Slim Admin Announcement Strip (Hidden inside APK/standalone mode) */}
+      {!hideAds && announcementBanner?.trim() && !bannerDismissed && (
         <div className="absolute top-[calc(58px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg">
           <Megaphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="truncate flex-1">{announcementBanner}</span>

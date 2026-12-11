@@ -87,9 +87,23 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     }
 
     let cancelled = false;
+    const isMobileDevice =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
     if (navigator.mediaDevices?.getUserMedia) {
-      navigator.mediaDevices
-        .getUserMedia({ video: { facingMode: 'user' }, audio: micOn })
+      const acquireStream = async () => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: isMobileDevice ? { facingMode: 'user' } : true,
+            audio: micOn,
+          });
+        } catch {
+          return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      };
+
+      acquireStream()
         .then((media) => {
           if (cancelled) {
             media.getTracks().forEach((t) => t.stop());
@@ -98,6 +112,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           mediaStreamRef.current = media;
           if (videoRef.current) {
             videoRef.current.srcObject = media;
+            void videoRef.current.play().catch(() => {});
           }
           setCameraReady(true);
           setIsSimulatedCam(false);
@@ -121,6 +136,16 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       }
     };
   }, [useZegoLive, canToggleBroadcastCam, cameraOn, micOn]);
+
+  useEffect(() => {
+    if (useZegoLive || !canToggleBroadcastCam || !cameraOn || !cameraReady) return;
+    const el = videoRef.current;
+    const stream = mediaStreamRef.current;
+    if (el && stream) {
+      el.srcObject = stream;
+      void el.play().catch(() => {});
+    }
+  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraReady]);
 
   const safeStreamMessages = Array.isArray(stream?.messages)
     ? stream.messages
