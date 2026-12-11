@@ -14,20 +14,29 @@ export function usePWAInstall() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(standalone);
+    try {
+      const standalone =
+        (typeof window.matchMedia === 'function' &&
+          Boolean(window.matchMedia('(display-mode: standalone)')?.matches)) ||
+        (window.navigator as unknown as { standalone?: boolean })?.standalone === true;
+      setIsInstalled(standalone);
 
-    const ua = window.navigator.userAgent || '';
-    const iosDevice =
-      /iPad|iPhone|iPod/.test(ua) &&
-      !(window as unknown as { MSStream?: unknown }).MSStream;
-    setIsIOS(iosDevice);
+      const ua = window.navigator?.userAgent || '';
+      const iosDevice =
+        /iPad|iPhone|iPod/.test(ua) &&
+        !(window as unknown as { MSStream?: unknown }).MSStream;
+      setIsIOS(iosDevice);
+    } catch {
+      // Ignore unsupported matchMedia / navigator
+    }
 
     const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      try {
+        e.preventDefault();
+        setDeferredPrompt(e as BeforeInstallPromptEvent);
+      } catch {
+        // Ignore
+      }
     };
 
     const handleAppInstalled = () => {

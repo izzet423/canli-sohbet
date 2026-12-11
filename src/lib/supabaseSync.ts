@@ -534,8 +534,10 @@ export function mergeRoomSeatsIntoRooms(
   rooms: VoiceRoom[],
   allSeats: RoomSeatRow[]
 ): VoiceRoom[] {
-  return rooms.map((base) => {
-    const roomSeatsRows = allSeats.filter((s) => s.room_id === base.id);
+  const safeRooms = Array.isArray(rooms) ? rooms : [];
+  const safeSeats = Array.isArray(allSeats) ? allSeats : [];
+  return safeRooms.map((base) => {
+    const roomSeatsRows = safeSeats.filter((s) => s && s.room_id === base.id);
     const seats: VoiceSeat[] = Array.from({ length: 8 }, (_, idx) => {
       const found = roomSeatsRows.find((s) => s.seat_index === idx);
       if (found) {
@@ -558,6 +560,7 @@ export function mergeRoomSeatsIntoRooms(
     });
     return {
       ...base,
+      messages: Array.isArray(base.messages) ? base.messages : [],
       participantCount: roomSeatsRows.length,
       seats,
     };
@@ -789,111 +792,120 @@ export async function syncToggleFollowRow(
 export async function fetchAllSupabaseCollections(currentUserId: string) {
   if (!supabase) return null;
 
-  const [
-    profilesRes,
-    postsRes,
-    storiesRes,
-    liveRoomsRes,
-    seatsRes,
-    dmRes,
-    ordersRes,
-    callsRes,
-    notifsRes,
-    followsRes,
-  ] = await Promise.all([
-    supabase.from('profiles').select('*').limit(100),
-    supabase
-      .from('posts')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(30),
-    supabase
-      .from('stories')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(20),
-    supabase
-      .from('live_rooms')
-      .select('*')
-      .order('updated_at', { ascending: false })
-      .limit(30),
-    supabase.from('room_seats').select('*').limit(200),
-    supabase
-      .from('direct_messages')
-      .select('*')
-      .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
-      .order('created_at', { ascending: true })
-      .limit(150),
-    supabase
-      .from('coin_orders')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(30),
-    supabase
-      .from('calls')
-      .select('*')
-      .eq('receiver_id', currentUserId)
-      .eq('status', 'ringing')
-      .order('created_at', { ascending: false })
-      .limit(1),
-    supabase
-      .from('notifications')
-      .select('*')
-      .eq('user_id', currentUserId)
-      .order('created_at', { ascending: false })
-      .limit(40),
-    supabase
-      .from('follows')
-      .select('following_id')
-      .eq('follower_id', currentUserId)
-      .limit(200),
-  ]);
+  try {
+    const [
+      profilesRes,
+      postsRes,
+      storiesRes,
+      liveRoomsRes,
+      seatsRes,
+      dmRes,
+      ordersRes,
+      callsRes,
+      notifsRes,
+      followsRes,
+    ] = await Promise.all([
+      supabase.from('profiles').select('*').limit(100),
+      supabase
+        .from('posts')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('stories')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('live_rooms')
+        .select('*')
+        .order('updated_at', { ascending: false })
+        .limit(30),
+      supabase.from('room_seats').select('*').limit(200),
+      supabase
+        .from('direct_messages')
+        .select('*')
+        .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+        .order('created_at', { ascending: true })
+        .limit(150),
+      supabase
+        .from('coin_orders')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('calls')
+        .select('*')
+        .eq('receiver_id', currentUserId)
+        .eq('status', 'ringing')
+        .order('created_at', { ascending: false })
+        .limit(1),
+      supabase
+        .from('notifications')
+        .select('*')
+        .eq('user_id', currentUserId)
+        .order('created_at', { ascending: false })
+        .limit(40),
+      supabase
+        .from('follows')
+        .select('following_id')
+        .eq('follower_id', currentUserId)
+        .limit(200),
+    ]);
 
-  const rawRooms = (liveRoomsRes.data || []) as Record<string, unknown>[];
-  const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
-  const liveRows = rawRooms.filter((r) => r.room_type === 'live');
-  const allSeats = (seatsRes.data || []) as RoomSeatRow[];
+    const rawRooms = Array.isArray(liveRoomsRes.data)
+      ? (liveRoomsRes.data as Record<string, unknown>[])
+      : [];
+    const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
+    const liveRows = rawRooms.filter((r) => r.room_type === 'live');
+    const allSeats = Array.isArray(seatsRes.data)
+      ? (seatsRes.data as RoomSeatRow[])
+      : [];
 
-  const voiceRoomsMapped = mergeRoomSeatsIntoRooms(
-    voiceRows.map((r) => mapVoiceRoomFromRow(r)),
-    allSeats
-  );
+    const voiceRoomsMapped = mergeRoomSeatsIntoRooms(
+      voiceRows.map((r) => mapVoiceRoomFromRow(r)),
+      allSeats
+    );
 
-  const pendingCallRow =
-    callsRes.data && callsRes.data.length > 0
-      ? (callsRes.data[0] as CallRow)
-      : null;
+    const pendingCallRow =
+      Array.isArray(callsRes.data) && callsRes.data.length > 0
+        ? (callsRes.data[0] as CallRow)
+        : null;
 
-  return {
-    profiles: profilesRes.data
-      ? profilesRes.data.map((r) => mapProfileFromRow(r as Record<string, unknown>))
-      : null,
-    posts: postsRes.data
-      ? postsRes.data.map((r) =>
-          mapPostFromRow(r as Record<string, unknown>, currentUserId)
-        )
-      : null,
-    stories: storiesRes.data
-      ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
-      : null,
-    voiceRooms: voiceRoomsMapped,
-    liveStreams: liveRoomsRes.data
-      ? liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
-      : null,
-    dmMessages: dmRes.data
-      ? dmRes.data.map((r) => mapDmFromRow(r as Record<string, unknown>))
-      : null,
-    coinOrders: ordersRes.data
-      ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
-      : null,
-    pendingIncomingCall: pendingCallRow,
-    notifications: notifsRes.data
-      ? notifsRes.data.map((r) => mapNotificationFromRow(r as Record<string, unknown>))
-      : null,
-    followingIds: followsRes.data
-      ? followsRes.data.map((r) => String((r as { following_id: string }).following_id))
-      : null,
-  };
+    return {
+      profiles: Array.isArray(profilesRes.data)
+        ? profilesRes.data.map((r) => mapProfileFromRow(r as Record<string, unknown>))
+        : null,
+      posts: Array.isArray(postsRes.data)
+        ? postsRes.data.map((r) =>
+            mapPostFromRow(r as Record<string, unknown>, currentUserId)
+          )
+        : null,
+      stories: Array.isArray(storiesRes.data)
+        ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
+        : null,
+      voiceRooms: voiceRoomsMapped,
+      liveStreams: Array.isArray(liveRoomsRes.data)
+        ? liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
+        : null,
+      dmMessages: Array.isArray(dmRes.data)
+        ? dmRes.data.map((r) => mapDmFromRow(r as Record<string, unknown>))
+        : null,
+      coinOrders: Array.isArray(ordersRes.data)
+        ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
+        : null,
+      pendingIncomingCall: pendingCallRow,
+      notifications: Array.isArray(notifsRes.data)
+        ? notifsRes.data.map((r) => mapNotificationFromRow(r as Record<string, unknown>))
+        : null,
+      followingIds: Array.isArray(followsRes.data)
+        ? followsRes.data.map((r) => String((r as { following_id: string }).following_id))
+        : null,
+    };
+  } catch (err) {
+    console.warn('[Supabase] fetchAllSupabaseCollections error:', err);
+    return null;
+  }
 }
 
 export interface RealtimePayloadInfo {
@@ -925,57 +937,62 @@ export function subscribePulTokRealtime(handlers: {
     oldRow: payload.old && Object.keys(payload.old).length > 0 ? payload.old : null,
   });
 
-  const channel = supabase
-    .channel('pultok-global-realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'profiles' },
-      handlers.onProfilesChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'posts' },
-      handlers.onPostsChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'stories' },
-      handlers.onStoriesChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'live_rooms' },
-      handlers.onLiveRoomsChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'room_seats' },
-      handlers.onRoomSeatsChange
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'direct_messages' },
-      (payload) => handlers.onDirectMessagesChange(extractPayload(payload))
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'calls' },
-      (payload) => handlers.onCallsChange(extractPayload(payload))
-    )
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'coin_orders' },
-      handlers.onCoinOrdersChange
-    );
+  try {
+    const channel = supabase
+      .channel('pultok-global-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles' },
+        handlers.onProfilesChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'posts' },
+        handlers.onPostsChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'stories' },
+        handlers.onStoriesChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'live_rooms' },
+        handlers.onLiveRoomsChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_seats' },
+        handlers.onRoomSeatsChange
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'direct_messages' },
+        (payload) => handlers.onDirectMessagesChange(extractPayload(payload))
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'calls' },
+        (payload) => handlers.onCallsChange(extractPayload(payload))
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'coin_orders' },
+        handlers.onCoinOrdersChange
+      );
 
-  if (handlers.onNotificationsChange) {
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'notifications' },
-      (payload) => handlers.onNotificationsChange?.(extractPayload(payload))
-    );
+    if (handlers.onNotificationsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'notifications' },
+        (payload) => handlers.onNotificationsChange?.(extractPayload(payload))
+      );
+    }
+
+    return channel.subscribe();
+  } catch (err) {
+    console.warn('[Supabase] subscribePulTokRealtime error:', err);
+    return null;
   }
-
-  return channel.subscribe();
 }
 

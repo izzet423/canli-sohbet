@@ -122,9 +122,13 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     };
   }, [useZegoLive, canToggleBroadcastCam, cameraOn, micOn]);
 
+  const safeStreamMessages = Array.isArray(stream?.messages)
+    ? stream.messages
+    : [];
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [stream.messages.length]);
+  }, [safeStreamMessages.length]);
 
   const spawnHeart = () => {
     const id = `fh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -291,7 +295,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               'linear-gradient(to bottom, transparent 0%, black 24%, black 100%)',
           }}
         >
-          {stream.messages.map((m) => (
+          {safeStreamMessages.map((m) => (
             <div
               key={m.id}
               className={`inline-block rounded-2xl px-3 py-1.5 text-xs backdrop-blur-sm max-w-full ${

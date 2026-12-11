@@ -25,7 +25,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   onOpenAdminPanel,
 }) => {
   const isHome = activeTab === 'home';
-  const resolvedSiteName = siteName.trim() || 'PulTok';
+  const resolvedSiteName = (siteName || 'PulTok').trim() || 'PulTok';
   const siteInitial = resolvedSiteName.charAt(0).toUpperCase();
 
   return (

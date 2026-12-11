@@ -68,8 +68,14 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   onSubmitWithdrawal,
   onNotify,
 }) => {
+  const safePaymentRequests = Array.isArray(paymentRequests) ? paymentRequests : [];
+  const safeWithdrawalRequests = Array.isArray(withdrawalRequests)
+    ? withdrawalRequests
+    : [];
   const activePackages =
-    coinPackages && coinPackages.length > 0 ? coinPackages : COIN_PACKAGES;
+    Array.isArray(coinPackages) && coinPackages.length > 0
+      ? coinPackages
+      : COIN_PACKAGES;
   const [activeTab, setActiveTab] = useState<'buy' | 'withdraw'>(initialTab);
   const [buyMethod, setBuyMethod] = useState<'card_to_card' | 'm10'>('card_to_card');
   const [selectedPackageId, setSelectedPackageId] = useState<string>(
@@ -101,8 +107,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
   const selectedPackage =
     activePackages.find((p) => p.id === selectedPackageId) || activePackages[0];
-  const myPaymentRequests = paymentRequests.filter((r) => r.userId === profile.id);
-  const myWithdrawals = withdrawalRequests.filter((w) => w.userId === profile.id);
+  const myPaymentRequests = safePaymentRequests.filter(
+    (r) => r.userId === profile.id
+  );
+  const myWithdrawals = safeWithdrawalRequests.filter(
+    (w) => w.userId === profile.id
+  );
 
   const adminCardNumber =
     paymentSettings.cardNumber?.trim() || DEFAULT_ADMIN_CARD_NUMBER;

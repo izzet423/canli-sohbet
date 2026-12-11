@@ -147,20 +147,33 @@
         } catch (e) {}
       })();
     </script>
-    <script
-      src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js"
-      defer
-    ></script>
+    <script defer>
+      try {
+        window.OneSignalDeferred = window.OneSignalDeferred || [];
+        var osScript = document.createElement('script');
+        osScript.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';
+        osScript.async = true;
+        osScript.defer = true;
+        osScript.onerror = function () {};
+        if (document.head) {
+          document.head.appendChild(osScript);
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(() => {});
-        });
-      }
+      try {
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          window.addEventListener('load', function () {
+            try {
+              navigator.serviceWorker.register('/sw.js').catch(function () {});
+            } catch (e) {}
+          });
+        }
+      } catch (e) {}
     </script>
   </body>
 </html>

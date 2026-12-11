@@ -28,16 +28,17 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
   onOpenInbox,
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
+  const safeNotifications = Array.isArray(notifications) ? notifications : [];
 
   const unreadCount = useMemo(
-    () => notifications.filter((n) => n.unread).length,
-    [notifications]
+    () => safeNotifications.filter((n) => n.unread).length,
+    [safeNotifications]
   );
 
   const visibleNotifications = useMemo(() => {
-    if (filter === 'all') return notifications;
-    return notifications.filter((n) => n.type === filter);
-  }, [notifications, filter]);
+    if (filter === 'all') return safeNotifications;
+    return safeNotifications.filter((n) => n.type === filter);
+  }, [safeNotifications, filter]);
 
   const handleItemClick = (notif: InboxNotification) => {
     if (notif.unread) {

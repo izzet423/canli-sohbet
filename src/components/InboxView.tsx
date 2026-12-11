@@ -77,11 +77,18 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [storyDraft, setStoryDraft] = useState('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
+  const safeFriends = Array.isArray(friends) ? friends : [];
+  const safeThreads = Array.isArray(threads) ? threads : [];
+  const safeStories = Array.isArray(stories) ? stories : [];
+
   const activeFriend =
-    friends.find((f) => f.id === activeFriendId) || null;
+    safeFriends.find((f) => f.id === activeFriendId) || null;
   const activeThread =
-    (activeFriendId && threads.find((t) => t.friendId === activeFriendId)) ||
+    (activeFriendId && safeThreads.find((t) => t.friendId === activeFriendId)) ||
     (activeFriend ? { friendId: activeFriend.id, unreadCount: 0, messages: [] } : null);
+  const activeMessages = Array.isArray(activeThread?.messages)
+    ? activeThread.messages
+    : [];
 
   useEffect(() => {
     if (!isRecordingVoice) {
@@ -230,7 +237,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
         {/* Chat Bubbles Area */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
-          {activeThread.messages.map((msg) => {
+          {activeMessages.map((msg) => {
             const isMine = msg.senderId === currentUser.id;
             const isPlaying = playingAudioId === msg.id;
 
@@ -443,7 +450,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const myExisting = stories.find((s) => s.userId === currentUser.id);
+                  const myExisting = safeStories.find((s) => s.userId === currentUser.id);
                   setStoryDraft(myExisting?.noteText || '');
                   setIsStoryEditorOpen((prev) => !prev);
                 }}
@@ -451,7 +458,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               >
                 <div className="relative">
                   <div className="mb-1 px-2 py-0.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-[10px] text-amber-200 truncate max-w-[74px] text-center shadow">
-                    {stories.find((s) => s.userId === currentUser.id)?.noteText ||
+                    {safeStories.find((s) => s.userId === currentUser.id)?.noteText ||
                       'Qeyd yaz'}
                   </div>
                   <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-violet-500">
@@ -472,8 +479,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </button>
             )}
 
-            {stories
-              .filter((s) => s.userId !== currentUser.id && !friends.some((f) => f.id === s.userId))
+            {safeStories
+              .filter((s) => s.userId !== currentUser.id && !safeFriends.some((f) => f.id === s.userId))
               .map((story) => (
                 <button
                   key={story.id}
@@ -503,8 +510,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 </button>
               ))}
 
-            {friends.map((friend) => {
-              const liveStory = stories.find((s) => s.userId === friend.id);
+            {safeFriends.map((friend) => {
+              const liveStory = safeStories.find((s) => s.userId === friend.id);
               return (
                 <button
                   key={friend.id}
@@ -580,9 +587,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <h2 className="text-xs font-bold text-slate-400">Söhbətlər</h2>
 
           <div className="space-y-1.5">
-            {friends.map((friend) => {
-              const thread = threads.find((t) => t.friendId === friend.id);
-              const lastMsg = thread?.messages[thread.messages.length - 1];
+            {safeFriends.map((friend) => {
+              const thread = safeThreads.find((t) => t.friendId === friend.id);
+              const threadMsgs = Array.isArray(thread?.messages) ? thread.messages : [];
+              const lastMsg = threadMsgs[threadMsgs.length - 1];
               const unread = thread?.unreadCount || 0;
 
               return (

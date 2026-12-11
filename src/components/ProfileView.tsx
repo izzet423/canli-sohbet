@@ -54,9 +54,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       profile.role === 'admin' ||
       profile.email?.toLowerCase() === 'izzetnovruzov898@gmail.com');
 
-  const myPosts = posts.filter((p) => p.authorId === profile.id);
-  const bookmarkedPosts = posts.filter((p) => p.isBookmarked);
-  const likedPosts = posts.filter((p) => p.isLiked);
+  const safePosts = Array.isArray(posts) ? posts : [];
+  const myPosts = safePosts.filter((p) => p.authorId === profile.id);
+  const bookmarkedPosts = safePosts.filter((p) => p.isBookmarked);
+  const likedPosts = safePosts.filter((p) => p.isLiked);
 
   const visiblePosts =
     contentTab === 'mine'

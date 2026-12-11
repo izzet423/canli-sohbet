@@ -68,7 +68,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [dbRoomMessages, setDbRoomMessages] = useState<RoomChatMessage[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const mySeat = room.seats.find((s) => s.occupantId === currentUser.id) || null;
+  const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
+  const mySeat = safeSeats.find((s) => s.occupantId === currentUser.id) || null;
   const isSeated = Boolean(mySeat);
   const isMicActive = Boolean(mySeat && !mySeat.isMuted);
 
@@ -166,16 +167,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     const merged: RoomChatMessage[] = [];
     const seenIds = new Set<string>();
     const addUnique = (list: RoomChatMessage[]) => {
+      if (!Array.isArray(list)) return;
       for (const m of list) {
-        if (!m.id || seenIds.has(m.id)) continue;
+        if (!m?.id || seenIds.has(m.id)) continue;
         seenIds.add(m.id);
         merged.push(m);
       }
     };
     addUnique(dbRoomMessages);
-    addUnique(room.messages);
+    addUnique(Array.isArray(room?.messages) ? room.messages : []);
     return merged;
-  }, [room.messages, dbRoomMessages]);
+  }, [room?.messages, dbRoomMessages]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -183,7 +185,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   const handleToggleSeatCamera = () => {
     if (!isSeated) {
-      const firstEmpty = room.seats.find((s) => !s.occupantId);
+      const firstEmpty = safeSeats.find((s) => !s.occupantId);
       if (firstEmpty) {
         onSitInSeat(room.id, firstEmpty.seatNumber);
         setIsCameraOn(true);
@@ -263,7 +265,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     >
       {/* Background audio players for all remote room speakers (never display:none for mobile compatibility) */}
       <div className="sr-only pointer-events-none" aria-hidden="true">
-        {remoteAudioStreams.map((entry) => (
+        {(Array.isArray(remoteAudioStreams) ? remoteAudioStreams : []).map((entry) => (
           <RemoteAudioPlayer
             key={entry.key}
             stream={entry.stream}
@@ -343,7 +345,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       {/* 8 Circular Microphone Seats Grid */}
       <section className="relative z-10 px-3.5 py-4 shrink-0">
         <div className="max-w-lg mx-auto grid grid-cols-4 gap-x-2.5 gap-y-4">
-          {room.seats.map((seat) => {
+          {safeSeats.map((seat) => {
             const isOccupied = Boolean(seat.occupantId);
             const isSelf = seat.occupantId === currentUser.id;
             const isSpeaking = isOccupied && !seat.isMuted;
@@ -554,7 +556,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             <button
               type="button"
               onClick={() => {
-                const firstEmpty = room.seats.find((s) => !s.occupantId);
+                const firstEmpty = safeSeats.find((s) => !s.occupantId);
                 if (firstEmpty) {
                   onSitInSeat(room.id, firstEmpty.seatNumber);
                 }

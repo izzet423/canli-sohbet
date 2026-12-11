@@ -69,10 +69,13 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
 
+  const safePosts = Array.isArray(posts) ? posts : [];
+  const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
+
   const visiblePosts =
     feedFilter === 'following'
-      ? posts.filter((p) => followingIds.includes(p.authorId))
-      : posts;
+      ? safePosts.filter((p) => safeFollowingIds.includes(p.authorId))
+      : safePosts;
 
   useEffect(() => {
     if (!initialPostId || !containerRef.current) return;
@@ -85,7 +88,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   }, [initialPostId]);
 
   const activeCommentPost =
-    posts.find((p) => p.id === activeCommentPostId) || null;
+    safePosts.find((p) => p.id === activeCommentPostId) || null;
 
   const handleMediaTap = (post: FeedPost) => {
     const now = Date.now();
@@ -226,9 +229,10 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           className="w-full h-[100dvh] overflow-y-scroll snap-y snap-mandatory no-scrollbar"
         >
           {visiblePosts.map((post) => {
-            const isFollowing = followingIds.includes(post.authorId);
+            const isFollowing = safeFollowingIds.includes(post.authorId);
             const isPaused = Boolean(pausedPostIds[post.id]);
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
+            const postComments = Array.isArray(post.comments) ? post.comments : [];
 
             return (
               <article
@@ -362,7 +366,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         <MessageCircle className="w-7 h-7 text-white" />
                       </span>
                       <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
-                        {formatCompactCount(post.comments.length)}
+                        {formatCompactCount(postComments.length)}
                       </span>
                     </button>
 
@@ -463,7 +467,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               <div className="text-center">
                 <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mb-2 md:hidden" />
                 <h3 className="text-sm font-bold text-white tabular-nums">
-                  {activeCommentPost.comments.length} Şərh
+                  {(Array.isArray(activeCommentPost.comments)
+                    ? activeCommentPost.comments
+                    : []
+                  ).length}{' '}
+                  Şərh
                 </h3>
               </div>
               <button
@@ -477,13 +485,19 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {activeCommentPost.comments.length === 0 ? (
+              {(Array.isArray(activeCommentPost.comments)
+                ? activeCommentPost.comments
+                : []
+              ).length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center text-slate-400">
                   <MessageCircle className="w-8 h-8 mb-2 opacity-50" />
                   <p className="text-xs">Hələ şərh yoxdur. İlk şərhi sən yaz!</p>
                 </div>
               ) : (
-                activeCommentPost.comments.map((c) => (
+                (Array.isArray(activeCommentPost.comments)
+                  ? activeCommentPost.comments
+                  : []
+                ).map((c) => (
                   <div key={c.id} className="flex items-start gap-3">
                     <img
                       src={c.authorAvatarUrl}

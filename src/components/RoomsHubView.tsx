@@ -24,6 +24,8 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   onOpenWallet,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'voice' | 'live'>('voice');
+  const safeVoiceRooms = Array.isArray(voiceRooms) ? voiceRooms : [];
+  const safeLiveStreams = Array.isArray(liveStreams) ? liveStreams : [];
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-slate-100 pb-24 md:pb-8">
@@ -94,7 +96,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
       {/* Tab Body */}
       <div className="max-w-5xl mx-auto p-4">
         {activeSubTab === 'voice' ? (
-          voiceRooms.length === 0 ? (
+          safeVoiceRooms.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[#131A2A] p-8 text-center space-y-3 max-w-md mx-auto mt-6">
               <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/35 text-amber-300 flex items-center justify-center mx-auto">
                 <Mic className="w-6 h-6" />
@@ -116,8 +118,9 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {voiceRooms.map((room) => {
-                const occupiedSeats = room.seats.filter((s) => Boolean(s.occupantId));
+              {safeVoiceRooms.map((room) => {
+                const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
+                const occupiedSeats = safeSeats.filter((s) => Boolean(s?.occupantId));
                 return (
                   <button
                     key={room.id}
@@ -192,7 +195,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
               })}
             </div>
           )
-        ) : liveStreams.length === 0 ? (
+        ) : safeLiveStreams.length === 0 ? (
           <div className="rounded-2xl border border-white/10 bg-[#131A2A] p-8 text-center space-y-3 max-w-md mx-auto mt-6">
             <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-300 flex items-center justify-center mx-auto">
               <Video className="w-6 h-6" />
@@ -214,7 +217,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {liveStreams.map((stream) => (
+            {safeLiveStreams.map((stream) => (
               <button
                 key={stream.id}
                 type="button"

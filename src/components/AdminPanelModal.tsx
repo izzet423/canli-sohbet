@@ -137,21 +137,21 @@ type AdminTab = 'users' | 'orders' | 'content' | 'pricing' | 'settings';
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
   currentUser,
-  users,
-  voiceRooms,
-  liveStreams,
-  posts,
-  giftCatalog,
-  coinPackages,
+  users: rawUsers,
+  voiceRooms: rawVoiceRooms,
+  liveStreams: rawLiveStreams,
+  posts: rawPosts,
+  giftCatalog: rawGiftCatalog,
+  coinPackages: rawCoinPackages,
   siteSettings,
   paymentSettings,
-  paymentRequests,
-  withdrawalRequests,
-  giftLogs,
-  postReports,
-  supportMessages,
-  youtubeTasks,
-  affiliateProducts,
+  paymentRequests: rawPaymentRequests,
+  withdrawalRequests: rawWithdrawalRequests,
+  giftLogs: rawGiftLogs,
+  postReports: rawPostReports,
+  supportMessages: rawSupportMessages,
+  youtubeTasks: rawYoutubeTasks,
+  affiliateProducts: rawAffiliateProducts,
   integrationsConfig,
   totalGiftCoinsVolume,
   totalGiftsSentCount,
@@ -185,6 +185,28 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onUpdateCoinPackage,
   onUpdateSiteSettings,
 }) => {
+  const users = Array.isArray(rawUsers) ? rawUsers : [];
+  const voiceRooms = Array.isArray(rawVoiceRooms) ? rawVoiceRooms : [];
+  const liveStreams = Array.isArray(rawLiveStreams) ? rawLiveStreams : [];
+  const posts = Array.isArray(rawPosts) ? rawPosts : [];
+  const giftCatalog = Array.isArray(rawGiftCatalog) ? rawGiftCatalog : [];
+  const coinPackages = Array.isArray(rawCoinPackages) ? rawCoinPackages : [];
+  const paymentRequests = Array.isArray(rawPaymentRequests)
+    ? rawPaymentRequests
+    : [];
+  const withdrawalRequests = Array.isArray(rawWithdrawalRequests)
+    ? rawWithdrawalRequests
+    : [];
+  const giftLogs = Array.isArray(rawGiftLogs) ? rawGiftLogs : [];
+  const postReports = Array.isArray(rawPostReports) ? rawPostReports : [];
+  const supportMessages = Array.isArray(rawSupportMessages)
+    ? rawSupportMessages
+    : [];
+  const youtubeTasks = Array.isArray(rawYoutubeTasks) ? rawYoutubeTasks : [];
+  const affiliateProducts = Array.isArray(rawAffiliateProducts)
+    ? rawAffiliateProducts
+    : [];
+
   const [tab, setTab] = useState<AdminTab>('users');
   const [coinGrantAmount, setCoinGrantAmount] = useState<number>(500);
 
