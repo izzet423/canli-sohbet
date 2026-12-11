@@ -24,6 +24,8 @@ interface DmVideoCallModalProps {
   currentUserId?: string;
   currentUserAvatarUrl?: string;
   currentUserName?: string;
+  roomId?: string;
+  callStatus?: 'ringing' | 'accepted';
   onClose: () => void;
 }
 
@@ -34,6 +36,8 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   currentUserId = 'self',
   currentUserAvatarUrl = ASSETS.vipAvatar,
   currentUserName = 'Sən',
+  roomId,
+  callStatus = 'accepted',
   onClose,
 }) => {
   const [micOn, setMicOn] = useState(true);
@@ -137,7 +141,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 
   const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
   const secs = String(callSeconds % 60).padStart(2, '0');
-  const sharedRoomId = buildOneOnOneCallRoomId(currentUserId, friend.id);
+  const sharedRoomId = roomId || buildOneOnOneCallRoomId(currentUserId, friend.id);
 
   if (useZegoRealCall) {
     return (
@@ -162,7 +166,12 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
               <p className="text-[11px] text-emerald-300 flex items-center gap-1 font-mono-num">
                 <Radio className="w-3 h-3 animate-pulse" />
                 <span>
-                  {callMode === 'audio' ? 'Səsli Zəng' : 'Video Zəng'} · {mins}:{secs}
+                  {callStatus === 'ringing'
+                    ? 'Zəng edilir...'
+                    : callMode === 'audio'
+                    ? 'Səsli Zəng'
+                    : 'Video Zəng'}{' '}
+                  · {mins}:{secs}
                 </span>
               </p>
             </div>

@@ -90,6 +90,10 @@ export function getZegoServerUrls(appId: number): string[] {
   ];
 }
 
+export function getZegoPrimaryServerUrl(appId: number): string {
+  return `wss://webliveroom${appId}-api.zegocloud.com/ws`;
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {
@@ -99,7 +103,8 @@ function uint8ToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * Generates a ZEGOCLOUD Token04 (AES-256-GCM) in the browser via Web Crypto API.
+ * Generates a ZEGOCLOUD Token04 (AES-CBC + PKCS7 padding, 16-byte IV) in the browser via Web Crypto API.
+ * Matches ZEGOCLOUD's official Token04 layout & ZegoUIKitPrebuilt.generateKitTokenForTest.
  */
 export async function generateZegoToken04Browser(
   appId: number,
@@ -120,39 +125,44 @@ export async function generateZegoToken04Browser(
   }
 
   const createTime = Math.floor(Date.now() / 1000);
-  const nonce = Math.floor(Math.random() * 2147483647) - 1073741823;
+  const nonce = Math.floor(Math.random() * 2147483647);
   const expire = createTime + effectiveTimeInSeconds;
 
-  const tokenInfo = {
+  const tokenInfo: Record<string, unknown> = {
     app_id: appId,
     user_id: userId,
     nonce,
     ctime: createTime,
     expire,
-    payload,
   };
+  if (payload) {
+    tokenInfo.payload = payload;
+  }
 
   const encoder = new TextEncoder();
   const plainBytes = encoder.encode(JSON.stringify(tokenInfo));
   const secretBytes = encoder.encode(cleanSecret);
 
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
+  // 16-byte ASCII IV matching Zego Token04 spec
+  const ivSeed = Math.random().toString().substring(2, 18).padEnd(16, '0').slice(0, 16);
+  const iv = encoder.encode(ivSeed);
+
   const cryptoKey = await window.crypto.subtle.importKey(
     'raw',
     secretBytes,
-    { name: 'AES-GCM' },
+    { name: 'AES-CBC' },
     false,
     ['encrypt']
   );
 
   const encryptedBuffer = await window.crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
+    { name: 'AES-CBC', iv },
     cryptoKey,
     plainBytes
   );
   const cipherBytes = new Uint8Array(encryptedBuffer);
 
-  // Binary layout: [expire (8B)] [ivLen (2B)] [iv (12B)] [cipherLen (2B)] [cipherBytes]
+  // Binary layout: [expire (8B big-endian)] [ivLen (2B = 16)] [iv (16B)] [cipherLen (2B)] [cipherBytes]
   const totalLength = 8 + 2 + iv.length + 2 + cipherBytes.length;
   const packed = new Uint8Array(totalLength);
   const view = new DataView(packed.buffer);

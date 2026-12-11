@@ -363,6 +363,49 @@ export async function syncUpsertVoiceRoom(room: VoiceRoom) {
     .upsert(mapVoiceRoomToRow(room), { onConflict: 'id' });
 }
 
+export async function syncAppendVoiceRoomMessage(
+  roomId: string,
+  newMsg: RoomChatMessage,
+  fallbackRoom?: VoiceRoom
+) {
+  if (!supabase) return;
+  const { data: existingRow } = await supabase
+    .from('live_rooms')
+    .select('id, messages')
+    .eq('id', roomId)
+    .maybeSingle();
+
+  if (!existingRow && fallbackRoom) {
+    const mergedMessages = [
+      ...fallbackRoom.messages.filter((m) => m.id !== newMsg.id).slice(-59),
+      newMsg,
+    ];
+    await supabase
+      .from('live_rooms')
+      .upsert(mapVoiceRoomToRow({ ...fallbackRoom, messages: mergedMessages }), {
+        onConflict: 'id',
+      });
+    return;
+  }
+
+  const currentMessages = Array.isArray(existingRow?.messages)
+    ? (existingRow.messages as RoomChatMessage[])
+    : fallbackRoom?.messages || [];
+
+  const nextMessages = [
+    ...currentMessages.filter((m) => m.id !== newMsg.id).slice(-59),
+    newMsg,
+  ];
+
+  await supabase
+    .from('live_rooms')
+    .update({
+      messages: nextMessages,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', roomId);
+}
+
 export async function syncDeleteVoiceRoom(roomId: string) {
   if (!supabase) return;
   await supabase.from('live_rooms').delete().eq('id', roomId);
@@ -385,6 +428,8 @@ export async function syncInsertDmMessage(
   recipientId: string
 ) {
   if (!supabase) return;
+  const safeMediaUrl =
+    msg.mediaUrl && !msg.mediaUrl.startsWith('data:') ? msg.mediaUrl : null;
   await supabase.from('direct_messages').upsert(
     {
       id: msg.id,
@@ -392,7 +437,7 @@ export async function syncInsertDmMessage(
       recipient_id: recipientId,
       text: msg.text,
       media_type: msg.mediaType,
-      media_url: msg.mediaUrl || null,
+      media_url: safeMediaUrl,
       audio_duration_sec: msg.audioDurationSec || null,
       gift_emoji: msg.giftEmoji || null,
       gift_name: msg.giftName || null,
@@ -404,11 +449,49 @@ export async function syncInsertDmMessage(
   );
 }
 
+export async function syncMarkDmMessagesRead(
+  senderId: string,
+  recipientId: string
+) {
+  if (!supabase) return;
+  await supabase
+    .from('direct_messages')
+    .update({ is_read: true })
+    .eq('sender_id', senderId)
+    .eq('recipient_id', recipientId)
+    .eq('is_read', false);
+}
+
 export async function syncUpsertCoinOrder(order: PaymentReceiptRequest) {
   if (!supabase) return;
   await supabase
     .from('coin_orders')
     .upsert(mapCoinOrderToRow(order), { onConflict: 'id' });
+}
+
+export interface CallRow {
+  id: string;
+  caller_id: string;
+  caller_name: string;
+  caller_avatar: string;
+  receiver_id: string;
+  call_type: 'audio' | 'video';
+  room_id: string;
+  status: 'ringing' | 'accepted' | 'rejected' | 'ended';
+  created_at?: string;
+}
+
+export async function syncCreateCall(call: Omit<CallRow, 'created_at'>) {
+  if (!supabase) return;
+  await supabase.from('calls').upsert(call, { onConflict: 'id' });
+}
+
+export async function syncUpdateCallStatus(
+  callId: string,
+  status: 'ringing' | 'accepted' | 'rejected' | 'ended'
+) {
+  if (!supabase) return;
+  await supabase.from('calls').update({ status }).eq('id', callId);
 }
 
 export interface RoomSeatRow {
@@ -446,6 +529,40 @@ export async function fetchRoomSeats(roomId: string): Promise<RoomSeatRow[]> {
   return (data || []) as RoomSeatRow[];
 }
 
+export function mergeRoomSeatsIntoRooms(
+  rooms: VoiceRoom[],
+  allSeats: RoomSeatRow[]
+): VoiceRoom[] {
+  return rooms.map((base) => {
+    const roomSeatsRows = allSeats.filter((s) => s.room_id === base.id);
+    const seats: VoiceSeat[] = Array.from({ length: 8 }, (_, idx) => {
+      const found = roomSeatsRows.find((s) => s.seat_index === idx);
+      if (found) {
+        return {
+          seatNumber: idx + 1,
+          occupantId: found.user_id,
+          occupantName: found.user_name,
+          occupantAvatarUrl: found.user_avatar,
+          isMuted: Boolean(found.is_muted),
+          isCameraOn: Boolean(found.is_camera_on),
+          isHost: base.ownerId === found.user_id,
+        };
+      }
+      return {
+        seatNumber: idx + 1,
+        isMuted: true,
+        isCameraOn: false,
+        isHost: false,
+      };
+    });
+    return {
+      ...base,
+      participantCount: roomSeatsRows.length,
+      seats,
+    };
+  });
+}
+
 export async function fetchAllSupabaseCollections(currentUserId: string) {
   if (!supabase) return null;
 
@@ -457,29 +574,43 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     seatsRes,
     dmRes,
     ordersRes,
+    callsRes,
   ] = await Promise.all([
-    supabase.from('profiles').select('*'),
+    supabase.from('profiles').select('*').limit(100),
     supabase
       .from('posts')
       .select('*')
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .limit(20),
     supabase
       .from('stories')
       .select('*')
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .limit(20),
     supabase
       .from('live_rooms')
       .select('*')
-      .order('updated_at', { ascending: false }),
-    supabase.from('room_seats').select('*'),
+      .order('updated_at', { ascending: false })
+      .limit(30),
+    supabase.from('room_seats').select('*').limit(200),
     supabase
       .from('direct_messages')
       .select('*')
-      .order('created_at', { ascending: true }),
+      .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+      .order('created_at', { ascending: true })
+      .limit(150),
     supabase
       .from('coin_orders')
       .select('*')
-      .order('created_at', { ascending: false }),
+      .order('created_at', { ascending: false })
+      .limit(30),
+    supabase
+      .from('calls')
+      .select('*')
+      .eq('receiver_id', currentUserId)
+      .eq('status', 'ringing')
+      .order('created_at', { ascending: false })
+      .limit(1),
   ]);
 
   const rawRooms = (liveRoomsRes.data || []) as Record<string, unknown>[];
@@ -487,38 +618,15 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
   const liveRows = rawRooms.filter((r) => r.room_type === 'live');
   const allSeats = (seatsRes.data || []) as RoomSeatRow[];
 
-  const voiceRoomsMapped = voiceRows.map((r) => {
-    const base = mapVoiceRoomFromRow(r);
-    const roomSeatsRows = allSeats.filter((s) => s.room_id === base.id);
-    if (roomSeatsRows.length > 0) {
-      const seats = Array.from({ length: 8 }, (_, idx) => {
-        const found = roomSeatsRows.find((s) => s.seat_index === idx);
-        if (found) {
-          return {
-            seatNumber: idx + 1,
-            occupantId: found.user_id,
-            occupantName: found.user_name,
-            occupantAvatarUrl: found.user_avatar,
-            isMuted: Boolean(found.is_muted),
-            isCameraOn: Boolean(found.is_camera_on),
-            isHost: base.ownerId === found.user_id,
-          };
-        }
-        return {
-          seatNumber: idx + 1,
-          isMuted: true,
-          isCameraOn: false,
-          isHost: false,
-        };
-      });
-      return {
-        ...base,
-        participantCount: roomSeatsRows.length,
-        seats,
-      };
-    }
-    return base;
-  });
+  const voiceRoomsMapped = mergeRoomSeatsIntoRooms(
+    voiceRows.map((r) => mapVoiceRoomFromRow(r)),
+    allSeats
+  );
+
+  const pendingCallRow =
+    callsRes.data && callsRes.data.length > 0
+      ? (callsRes.data[0] as CallRow)
+      : null;
 
   return {
     profiles: profilesRes.data
@@ -542,7 +650,14 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     coinOrders: ordersRes.data
       ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
       : null,
+    pendingIncomingCall: pendingCallRow,
   };
+}
+
+export interface RealtimePayloadInfo {
+  eventType: string;
+  newRow: Record<string, unknown> | null;
+  oldRow: Record<string, unknown> | null;
 }
 
 export function subscribePulTokRealtime(handlers: {
@@ -551,10 +666,21 @@ export function subscribePulTokRealtime(handlers: {
   onStoriesChange: () => void;
   onLiveRoomsChange: () => void;
   onRoomSeatsChange: () => void;
-  onDirectMessagesChange: () => void;
+  onDirectMessagesChange: (payload: RealtimePayloadInfo) => void;
+  onCallsChange: (payload: RealtimePayloadInfo) => void;
   onCoinOrdersChange: () => void;
 }): RealtimeChannel | null {
   if (!supabase) return null;
+
+  const extractPayload = (payload: {
+    eventType?: string;
+    new?: Record<string, unknown>;
+    old?: Record<string, unknown>;
+  }): RealtimePayloadInfo => ({
+    eventType: String(payload.eventType || ''),
+    newRow: payload.new && Object.keys(payload.new).length > 0 ? payload.new : null,
+    oldRow: payload.old && Object.keys(payload.old).length > 0 ? payload.old : null,
+  });
 
   return supabase
     .channel('pultok-global-realtime')
@@ -586,7 +712,12 @@ export function subscribePulTokRealtime(handlers: {
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'direct_messages' },
-      handlers.onDirectMessagesChange
+      (payload) => handlers.onDirectMessagesChange(extractPayload(payload))
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'calls' },
+      (payload) => handlers.onCallsChange(extractPayload(payload))
     )
     .on(
       'postgres_changes',

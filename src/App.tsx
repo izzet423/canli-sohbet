@@ -15,6 +15,9 @@ import { RoomsHubView } from './components/RoomsHubView';
 import { SimpleAuthModal } from './components/SimpleAuthModal';
 import { VoiceRoomScreen } from './components/VoiceRoomScreen';
 import { WalletModal } from './components/WalletModal';
+import { IncomingCallModal } from './components/IncomingCallModal';
+import { DmVideoCallModal } from './components/DmVideoCallModal';
+import { buildOneOnOneCallRoomId } from './lib/zegocloud';
 import {
   ASSETS,
   COIN_PACKAGES,
@@ -43,7 +46,6 @@ import { playGiftSound } from './lib/giftAudio';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAllSupabaseCollections,
-  fetchRoomSeats,
   mapCoinOrderFromRow,
   mapDmFromRow,
   mapLiveStreamFromRow,
@@ -51,14 +53,18 @@ import {
   mapProfileFromRow,
   mapStoryFromRow,
   mapVoiceRoomFromRow,
+  mergeRoomSeatsIntoRooms,
   subscribePulTokRealtime,
-  syncClearUserSeats,
+  syncAppendVoiceRoomMessage,
+  syncCreateCall,
   syncDeleteLiveStream,
   syncDeletePost,
   syncDeleteProfile,
   syncDeleteRoomSeat,
   syncDeleteVoiceRoom,
   syncInsertDmMessage,
+  syncMarkDmMessagesRead,
+  syncUpdateCallStatus,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
   syncUpsertPost,
@@ -67,6 +73,7 @@ import {
   syncUpsertStory,
   syncUpsertVoiceRoom,
   type DmMessageRow,
+  type RoomSeatRow,
 } from './lib/supabaseSync';
 import type {
   AffiliateProductItem,
@@ -145,7 +152,8 @@ function stripLegacyFakeSeats(room: VoiceRoom): {
 
 function buildThreadsFromDmRows(
   dmRows: DmMessageRow[],
-  currentUserId: string
+  currentUserId: string,
+  openFriendId: string | null = null
 ): ChatThread[] {
   const byPeer = new Map<string, DirectChatMessage[]>();
 
@@ -162,9 +170,11 @@ function buildThreadsFromDmRows(
 
   return Array.from(byPeer.entries()).map(([friendId, messages]) => ({
     friendId,
-    unreadCount: messages.filter(
-      (m) => m.senderId !== currentUserId && !m.isRead
-    ).length,
+    unreadCount:
+      friendId === openFriendId
+        ? 0
+        : messages.filter((m) => m.senderId !== currentUserId && !m.isRead)
+            .length,
     messages,
   }));
 }
@@ -245,6 +255,33 @@ export default function App() {
   const [isWalletOpen, setIsWalletOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
+
+  const [incomingCall, setIncomingCall] = useState<{
+    id: string;
+    callerId: string;
+    callerName: string;
+    callerAvatar: string;
+    receiverId: string;
+    callType: 'audio' | 'video';
+    roomId: string;
+  } | null>(null);
+
+  const [activeCall, setActiveCall] = useState<{
+    id: string;
+    friend: InboxFriend;
+    callType: 'audio' | 'video';
+    roomId: string;
+    isCaller: boolean;
+    status: 'ringing' | 'accepted';
+  } | null>(null);
+
+  const activeChatFriendIdRef = useRef<string | null>(null);
+  activeChatFriendIdRef.current = activeChatFriendId;
+  const incomingCallRef = useRef(incomingCall);
+  incomingCallRef.current = incomingCall;
+  const activeCallRef = useRef(activeCall);
+  activeCallRef.current = activeCall;
+  const inboxFriendsRef = useRef<InboxFriend[]>([]);
 
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
   const [toast, setToast] = useState<ToastBanner | null>(null);
@@ -479,10 +516,31 @@ export default function App() {
         setLiveStreams(data.liveStreams);
       }
       if (data.dmMessages) {
-        setThreads(buildThreadsFromDmRows(data.dmMessages, currentUserId));
+        setThreads(
+          buildThreadsFromDmRows(
+            data.dmMessages,
+            currentUserId,
+            activeChatFriendIdRef.current
+          )
+        );
       }
       if (data.coinOrders) {
         setPaymentRequests(data.coinOrders);
+      }
+      if (data.pendingIncomingCall) {
+        const c = data.pendingIncomingCall;
+        const createdMs = c.created_at ? new Date(c.created_at).getTime() : Date.now();
+        if (Date.now() - createdMs < 90_000) {
+          setIncomingCall({
+            id: c.id,
+            callerId: c.caller_id,
+            callerName: c.caller_name,
+            callerAvatar: c.caller_avatar || ASSETS.vipAvatar,
+            receiverId: c.receiver_id,
+            callType: c.call_type === 'audio' ? 'audio' : 'video',
+            roomId: c.room_id,
+          });
+        }
       }
     };
 
@@ -490,7 +548,7 @@ export default function App() {
 
     const channel = subscribePulTokRealtime({
       onProfilesChange: async () => {
-        const { data } = await client.from('profiles').select('*');
+        const { data } = await client.from('profiles').select('*').limit(100);
         if (!active || !data) return;
         const mapped = data.map((r) =>
           mapProfileFromRow(r as Record<string, unknown>)
@@ -505,7 +563,8 @@ export default function App() {
         const { data } = await client
           .from('posts')
           .select('*')
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(20);
         if (!active || !data) return;
         setPosts(
           data.map((r) =>
@@ -517,76 +576,130 @@ export default function App() {
         const { data } = await client
           .from('stories')
           .select('*')
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(20);
         if (!active || !data) return;
         setStories(data.map((r) => mapStoryFromRow(r as Record<string, unknown>)));
       },
       onLiveRoomsChange: async () => {
-        const { data } = await client
-          .from('live_rooms')
-          .select('*')
-          .order('updated_at', { ascending: false });
-        if (!active || !data) return;
-        const rows = data as Record<string, unknown>[];
+        const [roomsRes, seatsRes] = await Promise.all([
+          client
+            .from('live_rooms')
+            .select('*')
+            .order('updated_at', { ascending: false })
+            .limit(30),
+          client.from('room_seats').select('*').limit(200),
+        ]);
+        if (!active || !roomsRes.data) return;
+        const rows = roomsRes.data as Record<string, unknown>[];
         const voiceRows = rows.filter((r) => r.room_type !== 'live');
         const liveRows = rows.filter((r) => r.room_type === 'live');
+        const allSeats = (seatsRes.data || []) as RoomSeatRow[];
         setVoiceRooms(
-          voiceRows.map((r) => stripLegacyFakeSeats(mapVoiceRoomFromRow(r)).room)
+          mergeRoomSeatsIntoRooms(
+            voiceRows.map((r) => stripLegacyFakeSeats(mapVoiceRoomFromRow(r)).room),
+            allSeats
+          )
         );
         setLiveStreams(
           liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
         );
       },
       onRoomSeatsChange: async () => {
-        const rooms = await Promise.all(
-          voiceRooms.map(async (room) => {
-            const seatsRows = await fetchRoomSeats(room.id);
-            const seats = Array.from({ length: 8 }, (_, idx) => {
-              const found = seatsRows.find((s) => s.seat_index === idx);
-              if (found) {
-                return {
-                  seatNumber: idx + 1,
-                  occupantId: found.user_id,
-                  occupantName: found.user_name,
-                  occupantAvatarUrl: found.user_avatar,
-                  isMuted: Boolean(found.is_muted),
-                  isCameraOn: Boolean(found.is_camera_on),
-                  isHost: room.ownerId === found.user_id,
-                };
-              }
-              return {
-                seatNumber: idx + 1,
-                isMuted: true,
-                isCameraOn: false,
-                isHost: false,
-              };
-            });
-            const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
-            return {
-              ...room,
-              participantCount: occupiedCount,
-              seats,
-            };
-          })
-        );
-        setVoiceRooms(rooms);
+        const { data } = await client.from('room_seats').select('*').limit(200);
+        if (!active || !data) return;
+        const allSeats = data as RoomSeatRow[];
+        setVoiceRooms((prevRooms) => mergeRoomSeatsIntoRooms(prevRooms, allSeats));
       },
-      onDirectMessagesChange: async () => {
+      onDirectMessagesChange: async (payload) => {
         const { data } = await client
           .from('direct_messages')
           .select('*')
-          .order('created_at', { ascending: true });
+          .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+          .order('created_at', { ascending: true })
+          .limit(150);
         if (!active || !data) return;
         const rows = data.map((r) =>
           mapDmFromRow(r as Record<string, unknown>)
         );
-        setThreads(buildThreadsFromDmRows(rows, currentUserId));
+        const openFriend = activeChatFriendIdRef.current;
+        setThreads(buildThreadsFromDmRows(rows, currentUserId, openFriend));
+
+        if (
+          payload.eventType === 'INSERT' &&
+          payload.newRow &&
+          String(payload.newRow.recipient_id || '') === currentUserId
+        ) {
+          const senderId = String(payload.newRow.sender_id || '');
+          if (openFriend === senderId) {
+            void syncMarkDmMessagesRead(senderId, currentUserId);
+          } else {
+            const sender = inboxFriendsRef.current.find((f) => f.id === senderId);
+            notify(
+              `${sender?.name || 'Yeni mesaj'}: ${String(
+                payload.newRow.text || 'Mesaj göndərdi'
+              )}`,
+              'info'
+            );
+          }
+        }
+      },
+      onCallsChange: (payload) => {
+        if (!active || !payload.newRow) return;
+        const row = payload.newRow;
+        const callId = String(row.id || '');
+        const callerId = String(row.caller_id || '');
+        const receiverId = String(row.receiver_id || '');
+        const status = String(row.status || '') as
+          | 'ringing'
+          | 'accepted'
+          | 'rejected'
+          | 'ended';
+        const callType = String(row.call_type || 'video') === 'audio' ? 'audio' : 'video';
+        const roomId = String(row.room_id || '');
+
+        if (receiverId === currentUserId) {
+          if (status === 'ringing') {
+            setIncomingCall({
+              id: callId,
+              callerId,
+              callerName: String(row.caller_name || 'Zəng edən'),
+              callerAvatar: String(row.caller_avatar || ASSETS.vipAvatar),
+              receiverId,
+              callType,
+              roomId,
+            });
+          } else if (status === 'ended' || status === 'rejected' || status === 'accepted') {
+            if (incomingCallRef.current?.id === callId) {
+              setIncomingCall(null);
+            }
+            if (status === 'ended' && activeCallRef.current?.id === callId) {
+              setActiveCall(null);
+              notify('Zəng bitdi', 'info');
+            }
+          }
+        }
+
+        if (callerId === currentUserId && activeCallRef.current?.id === callId) {
+          if (status === 'accepted') {
+            setActiveCall((prev) =>
+              prev && prev.id === callId ? { ...prev, status: 'accepted' } : prev
+            );
+          } else if (status === 'rejected') {
+            setActiveCall(null);
+            notify('Qarşı tərəf zəngi rədd etdi', 'info');
+          } else if (status === 'ended') {
+            setActiveCall(null);
+            notify('Zəng bitdi', 'info');
+          }
+        }
       },
       onCoinOrdersChange: async () => {
         const { data } = await client
           .from('coin_orders')
           .select('*')
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
         if (!active || !data) return;
         setPaymentRequests(
           data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
@@ -600,7 +713,7 @@ export default function App() {
         void client.removeChannel(channel);
       }
     };
-  }, [currentUserId]);
+  }, [currentUserId, notify]);
 
   // Show real registered Supabase users in Inbox & Search (only include starter friends in offline preview without Supabase)
   const inboxFriends = useMemo<InboxFriend[]>(() => {
@@ -628,6 +741,7 @@ export default function App() {
     }
     return merged;
   }, [platformUsers, currentUserId]);
+  inboxFriendsRef.current = inboxFriends;
 
   const unreadMessagesCount = useMemo(
     () => threads.reduce((acc, t) => acc + (t.unreadCount || 0), 0),
@@ -1439,8 +1553,9 @@ export default function App() {
   };
 
   const handleSendVoiceRoomMessage = (roomId: string, text: string) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
     const newMsg = {
-      id: `rm_${Date.now()}`,
+      id: `rm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       senderName: profile.fullName,
       senderAvatarUrl: profile.avatarUrl,
       text,
@@ -1449,8 +1564,9 @@ export default function App() {
     };
     syncRoomSeatsAtomically(roomId, (room) => ({
       ...room,
-      messages: [...room.messages.slice(-50), newMsg],
+      messages: [...room.messages.slice(-59), newMsg],
     }));
+    void syncAppendVoiceRoomMessage(roomId, newMsg, currentRoom);
   };
 
   const handleSendVoiceRoomGift = (
@@ -1462,7 +1578,7 @@ export default function App() {
     if (!spendCoinsAndCelebrate(gift, room.ownerName)) return false;
 
     const newGiftMsg = {
-      id: `rg_${Date.now()}`,
+      id: `rg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       senderName: profile.fullName,
       text: `${room.ownerName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`,
       type: 'gift' as const,
@@ -1471,8 +1587,9 @@ export default function App() {
     };
     syncRoomSeatsAtomically(roomId, (r) => ({
       ...r,
-      messages: [...r.messages.slice(-50), newGiftMsg],
+      messages: [...r.messages.slice(-59), newGiftMsg],
     }));
+    void syncAppendVoiceRoomMessage(roomId, newGiftMsg, room);
     return true;
   };
 
@@ -1615,6 +1732,16 @@ export default function App() {
 
     setVoiceRooms((prev) => [newRoom, ...prev]);
     void syncUpsertVoiceRoom(newRoom);
+    void syncUpsertRoomSeat({
+      id: `${roomId}:0`,
+      room_id: roomId,
+      seat_index: 0,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: false,
+      is_camera_on: false,
+    });
     setActiveTab('rooms');
     setActiveVoiceRoomId(roomId);
     notify('Səsli otaq açıldı!', 'success');
@@ -1659,6 +1786,8 @@ export default function App() {
     setActiveChatFriendId(friendId);
     if (!friendId) return;
 
+    void syncMarkDmMessagesRead(friendId, profile.id);
+
     setThreads((prev) => {
       const exists = prev.some((t) => t.friendId === friendId);
       if (!exists) {
@@ -1681,6 +1810,73 @@ export default function App() {
           : t
       );
     });
+  };
+
+  const handleStartCall = (friendId: string, callType: 'audio' | 'video') => {
+    const friendObj = inboxFriends.find((f) => f.id === friendId);
+    if (!friendObj) return;
+
+    const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const baseRoom = buildOneOnOneCallRoomId(profile.id, friendId).slice(0, 50);
+    const roomId = `${baseRoom}${Date.now().toString(36)}`;
+
+    void syncCreateCall({
+      id: callId,
+      caller_id: profile.id,
+      caller_name: profile.fullName,
+      caller_avatar: profile.avatarUrl || ASSETS.vipAvatar,
+      receiver_id: friendId,
+      call_type: callType,
+      room_id: roomId,
+      status: 'ringing',
+    });
+
+    setActiveCall({
+      id: callId,
+      friend: friendObj,
+      callType,
+      roomId,
+      isCaller: true,
+      status: 'ringing',
+    });
+  };
+
+  const handleAcceptIncomingCall = () => {
+    if (!incomingCall) return;
+    const call = incomingCall;
+    void syncUpdateCallStatus(call.id, 'accepted');
+
+    const matchedFriend = inboxFriends.find((f) => f.id === call.callerId) || {
+      id: call.callerId,
+      name: call.callerName || 'İstifadəçi',
+      username: call.callerId.slice(0, 8),
+      avatarUrl: call.callerAvatar || ASSETS.vipAvatar,
+      isOnline: true,
+      noteText: '',
+      lastSeen: 'İndi aktivdir',
+    };
+
+    setIncomingCall(null);
+    setActiveCall({
+      id: call.id,
+      friend: matchedFriend,
+      callType: call.callType,
+      roomId: call.roomId,
+      isCaller: false,
+      status: 'accepted',
+    });
+  };
+
+  const handleRejectIncomingCall = () => {
+    if (!incomingCall) return;
+    void syncUpdateCallStatus(incomingCall.id, 'rejected');
+    setIncomingCall(null);
+  };
+
+  const handleEndActiveCall = () => {
+    if (!activeCall) return;
+    void syncUpdateCallStatus(activeCall.id, 'ended');
+    setActiveCall(null);
   };
 
   const handleSendDirectMessage = (
@@ -1963,6 +2159,7 @@ export default function App() {
               onSendChatGift={handleSendChatGift}
               onUpdateMyStory={handleUpdateMyStory}
               onOpenWallet={() => setIsWalletOpen(true)}
+              onStartCall={handleStartCall}
             />
           </ErrorBoundary>
         )}
@@ -2153,6 +2350,39 @@ export default function App() {
         event={giftEvent}
         soundEnabled={true}
         onComplete={() => setGiftEvent(null)}
+      />
+
+      {/* WhatsApp-style Incoming Voice/Video Call Screen */}
+      <IncomingCallModal
+        incomingCall={incomingCall}
+        friend={
+          incomingCall
+            ? inboxFriends.find((f) => f.id === incomingCall.callerId) || {
+                id: incomingCall.callerId,
+                name: incomingCall.callerName,
+                username: incomingCall.callerId.slice(0, 8),
+                avatarUrl: incomingCall.callerAvatar,
+                isOnline: true,
+                noteText: '',
+                lastSeen: 'İndi aktivdir',
+              }
+            : null
+        }
+        onAccept={handleAcceptIncomingCall}
+        onReject={handleRejectIncomingCall}
+      />
+
+      {/* Active 1-on-1 ZEGOCLOUD Voice/Video Call Modal */}
+      <DmVideoCallModal
+        isOpen={activeCall !== null}
+        friend={activeCall?.friend || null}
+        callMode={activeCall?.callType || 'video'}
+        currentUserId={profile.id}
+        currentUserAvatarUrl={profile.avatarUrl}
+        currentUserName={profile.fullName}
+        roomId={activeCall?.roomId}
+        callStatus={activeCall?.status}
+        onClose={handleEndActiveCall}
       />
 
       {/* Lightweight Toast Notification */}

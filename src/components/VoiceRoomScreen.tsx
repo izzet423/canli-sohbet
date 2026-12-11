@@ -11,6 +11,7 @@ import {
   Plus,
   Send,
   Users,
+  Volume2,
 } from 'lucide-react';
 import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
 import { cleanZegoUserId } from '../lib/zegocloud';
@@ -52,6 +53,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const mySeat = room.seats.find((s) => s.occupantId === currentUser.id) || null;
@@ -64,6 +66,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     isSimulatedCam,
     remoteStreamsByUserId,
     remoteAudioStreams,
+    zegoStatus,
   } = useZegoVoiceRoom({
     roomId: room.id,
     userId: currentUser.id,
@@ -117,12 +120,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     setChatInput('');
   };
 
+  const unlockRemoteAudio = () => {
+    setAudioBlocked(false);
+    const els = document.querySelectorAll<HTMLAudioElement>('[data-pultok-remote-audio="1"]');
+    els.forEach((el) => {
+      el.muted = false;
+      el.volume = 1;
+      void el.play().catch(() => {});
+    });
+  };
+
   return (
-    <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#100B24] text-white flex flex-col overflow-hidden">
-      {/* Hidden background audio players for all remote room speakers */}
-      <div className="hidden" aria-hidden="true">
+    <div
+      onClick={() => {
+        if (audioBlocked) unlockRemoteAudio();
+      }}
+      className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#100B24] text-white flex flex-col overflow-hidden"
+    >
+      {/* Background audio players for all remote room speakers (never display:none for mobile compatibility) */}
+      <div className="sr-only pointer-events-none" aria-hidden="true">
         {remoteAudioStreams.map((entry) => (
-          <RemoteAudioPlayer key={entry.key} stream={entry.stream} />
+          <RemoteAudioPlayer
+            key={entry.key}
+            stream={entry.stream}
+            onBlocked={() => setAudioBlocked(true)}
+            onPlayed={() => setAudioBlocked(false)}
+          />
         ))}
       </div>
 
@@ -161,18 +184,36 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               </span>
               <span>·</span>
               <span>{room.category}</span>
+              {zegoStatus === 'connected' && (
+                <>
+                  <span>·</span>
+                  <span className="text-emerald-300 font-semibold">Canlı Səs</span>
+                </>
+              )}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenWallet}
-          className="min-h-[38px] px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 tabular-nums"
-        >
-          <Coins className="w-3.5 h-3.5 text-amber-400" />
-          <span>{currentUser.coins}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {audioBlocked && (
+            <button
+              type="button"
+              onClick={unlockRemoteAudio}
+              className="min-h-[36px] px-2.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 animate-pulse cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Səsi aç</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenWallet}
+            className="min-h-[38px] px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 tabular-nums"
+          >
+            <Coins className="w-3.5 h-3.5 text-amber-400" />
+            <span>{currentUser.coins}</span>
+          </button>
+        </div>
       </header>
 
       {/* 8 Circular Microphone Seats Grid */}
@@ -475,15 +516,38 @@ const SeatCircularVideo: React.FC<{
   );
 };
 
-const RemoteAudioPlayer: React.FC<{ stream: MediaStream }> = ({ stream }) => {
+const RemoteAudioPlayer: React.FC<{
+  stream: MediaStream;
+  onBlocked: () => void;
+  onPlayed: () => void;
+}> = ({ stream, onBlocked, onPlayed }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     el.srcObject = stream;
-    void el.play().catch(() => {});
-  }, [stream]);
+    el.muted = false;
+    el.volume = 1;
+    el.play()
+      .then(() => {
+        onPlayed();
+      })
+      .catch(() => {
+        onBlocked();
+      });
 
-  return <audio ref={audioRef} autoPlay playsInline />;
+    return () => {
+      el.srcObject = null;
+    };
+  }, [stream, onBlocked, onPlayed]);
+
+  return (
+    <audio
+      ref={audioRef}
+      data-pultok-remote-audio="1"
+      autoPlay
+      playsInline
+    />
+  );
 };

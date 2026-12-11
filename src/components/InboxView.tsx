@@ -17,7 +17,6 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { DmVideoCallModal } from './DmVideoCallModal';
 import type {
   ChatThread,
   DirectChatMessage,
@@ -51,6 +50,7 @@ interface InboxViewProps {
   stories?: StoryItem[];
   onUpdateMyStory?: (noteText: string) => void;
   giftCatalog?: GiftDefinition[];
+  onStartCall?: (friendId: string, callMode: 'audio' | 'video') => void;
 }
 
 export const InboxView: React.FC<InboxViewProps> = ({
@@ -67,13 +67,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
   stories = [],
   onUpdateMyStory,
   giftCatalog,
+  onStartCall,
 }) => {
   const [messageText, setMessageText] = useState('');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
-  const [activeCallMode, setActiveCallMode] = useState<'audio' | 'video' | null>(null);
   const [showAllNotifs, setShowAllNotifs] = useState(false);
   const [isStoryEditorOpen, setIsStoryEditorOpen] = useState(false);
   const [storyDraft, setStoryDraft] = useState('');
@@ -82,7 +82,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const activeFriend =
     friends.find((f) => f.id === activeFriendId) || null;
   const activeThread =
-    threads.find((t) => t.friendId === activeFriendId) || null;
+    (activeFriendId && threads.find((t) => t.friendId === activeFriendId)) ||
+    (activeFriend ? { friendId: activeFriend.id, unreadCount: 0, messages: [] } : null);
 
   useEffect(() => {
     if (!isRecordingVoice) {
@@ -189,7 +190,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveCallMode('audio')}
+              onClick={() => onStartCall?.(activeFriend.id, 'audio')}
               aria-label="Səsli zəng"
               className="min-w-[40px] min-h-[40px] rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-300 flex items-center justify-center cursor-pointer shrink-0"
             >
@@ -198,7 +199,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setActiveCallMode('video')}
+              onClick={() => onStartCall?.(activeFriend.id, 'video')}
               aria-label="Video zəng"
               className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white flex items-center justify-center cursor-pointer shrink-0"
             >
@@ -393,15 +394,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
           }}
         />
 
-        <DmVideoCallModal
-          isOpen={activeCallMode !== null}
-          friend={activeFriend}
-          callMode={activeCallMode || 'video'}
-          currentUserId={currentUser.id}
-          currentUserAvatarUrl={currentUser.avatarUrl}
-          currentUserName={currentUser.fullName}
-          onClose={() => setActiveCallMode(null)}
-        />
       </div>
     );
   }

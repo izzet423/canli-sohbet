@@ -5,7 +5,7 @@ import {
   cleanZegoUserId,
   cleanZegoUserName,
   generateZegoToken04Browser,
-  getZegoServerUrls,
+  getZegoPrimaryServerUrl,
   resolveZegoCredentials,
 } from '../lib/zegocloud';
 
@@ -29,6 +29,7 @@ interface UseZegoVoiceRoomResult {
   isSimulatedCam: boolean;
   remoteStreamsByUserId: Record<string, MediaStream>;
   remoteAudioStreams: { key: string; stream: MediaStream }[];
+  zegoStatus: 'connecting' | 'connected' | 'fallback';
 }
 
 export function useZegoVoiceRoom({
@@ -51,6 +52,7 @@ export function useZegoVoiceRoom({
   const localStreamRef = useRef<MediaStream | null>(null);
   const activePublishIdRef = useRef<string | null>(null);
   const pubSeqRef = useRef(0);
+  const sessionSaltRef = useRef(Math.random().toString(36).slice(2, 6));
   const isMicActiveRef = useRef(isMicActive);
   isMicActiveRef.current = isMicActive;
 
@@ -58,7 +60,7 @@ export function useZegoVoiceRoom({
   const cleanUser = cleanZegoUserId(userId);
   const cleanName = cleanZegoUserName(userName);
 
-  // 1. Invisible background connection to ZegoCloud Room
+  // 1. Background connection to ZegoCloud Room using VITE_ZEGO_APP_ID & VITE_ZEGO_SERVER_SECRET
   useEffect(() => {
     const creds = resolveZegoCredentials();
     if (!creds.enabled) {
@@ -68,14 +70,17 @@ export function useZegoVoiceRoom({
     }
 
     let cancelled = false;
+    setZegoFailed(false);
+    setRoomReady(false);
+
     const zg = new ZegoExpressEngine(
       creds.appId,
-      getZegoServerUrls(creds.appId)
+      getZegoPrimaryServerUrl(creds.appId)
     );
     zgRef.current = zg;
 
     try {
-      zg.setLogConfig({ logLevel: 'disable' });
+      zg.setLogConfig({ logLevel: 'error' });
     } catch {
       // Ignore if unsupported
     }
@@ -114,8 +119,8 @@ export function useZegoVoiceRoom({
                 },
               ];
             });
-          } catch {
-            // Skip unreadable remote stream cleanly
+          } catch (err) {
+            console.warn('[ZegoVoiceRoom] startPlayingStream error:', err);
           }
         }
       } else if (updateType === 'DELETE') {
@@ -133,7 +138,22 @@ export function useZegoVoiceRoom({
       }
     };
 
+    const handleRoomStateUpdate = (
+      _roomID: string,
+      state: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED',
+      errorCode: number
+    ) => {
+      if (cancelled) return;
+      if (state === 'CONNECTED' && errorCode === 0) {
+        setZegoFailed(false);
+        setRoomReady(true);
+      } else if (state === 'DISCONNECTED' && errorCode !== 0) {
+        console.warn('[ZegoVoiceRoom] disconnected errorCode:', errorCode);
+      }
+    };
+
     zg.on('roomStreamUpdate', handleStreamUpdate);
+    zg.on('roomStateUpdate', handleRoomStateUpdate);
 
     (async () => {
       try {
@@ -156,10 +176,12 @@ export function useZegoVoiceRoom({
           setZegoFailed(false);
           setRoomReady(true);
         } else {
+          console.warn('[ZegoVoiceRoom] loginRoom returned false');
           setZegoFailed(true);
           setRoomReady(false);
         }
-      } catch {
+      } catch (err) {
+        console.warn('[ZegoVoiceRoom] loginRoom failed:', err);
         if (!cancelled) {
           setZegoFailed(true);
           setRoomReady(false);
@@ -202,6 +224,7 @@ export function useZegoVoiceRoom({
 
       try {
         zg.off('roomStreamUpdate', handleStreamUpdate);
+        zg.off('roomStateUpdate', handleRoomStateUpdate);
         zg.logoutRoom(cleanRoom);
         zg.destroyEngine();
       } catch {
@@ -267,7 +290,8 @@ export function useZegoVoiceRoom({
               videoQuality: 2,
             },
           });
-        } catch {
+        } catch (err) {
+          console.warn('[ZegoVoiceRoom] createStream failed:', err);
           // If camera failed or is blocked in preview, retry audio-only so voice still connects
           if (isCameraOn) {
             simulatedFallback = true;
@@ -299,13 +323,15 @@ export function useZegoVoiceRoom({
           localStreamRef.current = captured;
 
           pubSeqRef.current += 1;
-          const streamID = `p_${cleanUser.slice(0, 18)}_${pubSeqRef.current}`;
+          const streamID = `p_${cleanUser.slice(0, 14)}_${sessionSaltRef.current}_${pubSeqRef.current}`;
           try {
-            zg.startPublishingStream(streamID, captured);
-            activePublishIdRef.current = streamID;
+            const started = zg.startPublishingStream(streamID, captured);
+            if (started) {
+              activePublishIdRef.current = streamID;
+            }
             zg.muteMicrophone(!isMicActiveRef.current);
-          } catch {
-            // Keep local stream preview even if publish throws
+          } catch (err) {
+            console.warn('[ZegoVoiceRoom] startPublishingStream error:', err);
           }
 
           if (isCameraOn && !simulatedFallback && captured.getVideoTracks().length > 0) {
@@ -394,10 +420,17 @@ export function useZegoVoiceRoom({
     stream: entry.stream,
   }));
 
+  const zegoStatus: 'connecting' | 'connected' | 'fallback' = zegoFailed
+    ? 'fallback'
+    : roomReady
+    ? 'connected'
+    : 'connecting';
+
   return {
     localCameraStream,
     isSimulatedCam,
     remoteStreamsByUserId,
     remoteAudioStreams,
+    zegoStatus,
   };
 }
