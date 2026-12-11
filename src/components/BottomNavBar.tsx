@@ -1,10 +1,12 @@
 import React from 'react';
-import { Home, MessageCircle, Plus, Radio, ShieldCheck, User } from 'lucide-react';
+import { Bell, Home, MessageCircle, Plus, Radio, ShieldCheck, User } from 'lucide-react';
 import type { MainTab } from '../types/pultok';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface BottomNavBarProps {
   activeTab: MainTab;
   unreadMessagesCount: number;
+  unreadNotificationsCount?: number;
   siteName?: string;
   canAccessAdmin?: boolean;
   onSelectTab: (tab: MainTab) => void;
@@ -15,6 +17,7 @@ interface BottomNavBarProps {
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   activeTab,
   unreadMessagesCount,
+  unreadNotificationsCount = 0,
   siteName = 'PulTok',
   canAccessAdmin = false,
   onSelectTab,
@@ -92,6 +95,26 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
 
             <button
               type="button"
+              onClick={() => onSelectTab('notifications')}
+              className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center justify-between gap-3 text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'notifications'
+                  ? 'bg-white/12 text-amber-300'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <Bell className="w-5 h-5 shrink-0" />
+                <span className="whitespace-nowrap">Bildirişlər</span>
+              </span>
+              {unreadNotificationsCount > 0 && (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => onSelectTab('profile')}
               className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition-colors cursor-pointer ${
                 activeTab === 'profile'
@@ -125,9 +148,12 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
           )}
         </div>
 
-        <p className="text-[11px] text-slate-500 px-2 truncate">
-          {resolvedSiteName} · Mobil Sosial Platforma
-        </p>
+        <div className="space-y-2.5">
+          <PWAInstallButton compact={true} />
+          <p className="text-[11px] text-slate-500 px-2 truncate">
+            {resolvedSiteName} · Mobil Sosial Platforma
+          </p>
+        </div>
       </aside>
 
       {/* Mobile Fixed Bottom Navigation Bar (5 sections, <= 15% height) */}

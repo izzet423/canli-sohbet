@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Bookmark,
   Check,
   Coins,
@@ -8,7 +9,6 @@ import {
   Megaphone,
   MessageCircle,
   Music2,
-  Pause,
   Play,
   Plus,
   Send,
@@ -23,6 +23,7 @@ interface HomeFeedViewProps {
   posts: FeedPost[];
   followingIds: string[];
   coins: number;
+  unreadNotificationsCount?: number;
   announcementBanner?: string;
   initialPostId?: string | null;
   onToggleLike: (postId: string) => void;
@@ -31,6 +32,7 @@ interface HomeFeedViewProps {
   onSharePost: (postId: string) => void;
   onToggleFollow: (authorId: string, authorName: string) => void;
   onOpenWallet: () => void;
+  onOpenNotifications?: () => void;
   onOpenCreatorChat: (authorId: string) => void;
 }
 
@@ -44,6 +46,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   posts,
   followingIds,
   coins,
+  unreadNotificationsCount = 0,
   announcementBanner,
   initialPostId = null,
   onToggleLike,
@@ -52,6 +55,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onSharePost,
   onToggleFollow,
   onOpenWallet,
+  onOpenNotifications,
   onOpenCreatorChat,
 }) => {
   const [feedFilter, setFeedFilter] = useState<'for_you' | 'following'>('for_you');
@@ -114,7 +118,23 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col items-center">
       {/* Top Floating Feed Switcher + Wallet Pill */}
       <div className="absolute top-0 left-0 right-0 z-20 pt-[max(12px,env(safe-area-inset-top))] px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none">
-        <div className="w-20 md:hidden" />
+        <div className="w-20 md:hidden pointer-events-auto flex items-center">
+          {onOpenNotifications && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              aria-label="Bildirişlər"
+              className="relative min-w-[38px] min-h-[38px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Bell className="w-4 h-4 text-amber-300" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-5 pointer-events-auto mx-auto md:mx-0">
           <button
@@ -173,19 +193,32 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       {/* Vertical Snap Scrolling Feed */}
       {visiblePosts.length === 0 ? (
         <div className="flex-1 w-full flex flex-col items-center justify-center p-6 text-center text-slate-200">
-          <p className="font-display text-lg font-bold text-white">
-            Hələ izlədiyiniz yaradıcı yoxdur
-          </p>
-          <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
-            "Sənin Üçün" bölməsində yaradıcıların profilindəki + işarəsinə toxunaraq onları izləyin.
-          </p>
-          <button
-            type="button"
-            onClick={() => setFeedFilter('for_you')}
-            className="mt-4 min-h-[44px] px-5 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-          >
-            Sənin Üçün Bölməsinə Qayıt
-          </button>
+          {feedFilter === 'following' ? (
+            <>
+              <p className="font-display text-lg font-bold text-white">
+                Hələ izlədiyiniz yaradıcı yoxdur
+              </p>
+              <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
+                "Sənin Üçün" bölməsində yaradıcıların profilindəki + işarəsinə toxunaraq onları izləyin.
+              </p>
+              <button
+                type="button"
+                onClick={() => setFeedFilter('for_you')}
+                className="mt-4 min-h-[44px] px-5 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                Sənin Üçün Bölməsinə Qayıt
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="font-display text-lg font-bold text-white">
+                Hələ paylaşım yoxdur
+              </p>
+              <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
+                Aşağıdakı "+" düyməsinə toxunaraq ilk foto və ya videonu paylaşın!
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <div

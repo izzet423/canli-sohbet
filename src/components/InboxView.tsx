@@ -4,7 +4,6 @@ import {
   Bell,
   CheckCheck,
   Gift,
-  Heart,
   Image as ImageIcon,
   Mic,
   Pause,
@@ -13,16 +12,16 @@ import {
   Plus,
   Send,
   Square,
-  UserPlus,
   Video,
   X,
 } from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type {
   ChatThread,
   DirectChatMessage,
   GiftDefinition,
   InboxFriend,
-  InboxNotification,
   StoryItem,
   UserProfile,
 } from '../types/pultok';
@@ -31,11 +30,11 @@ import { GiftDrawerSheet } from './GiftDrawerSheet';
 interface InboxViewProps {
   currentUser: UserProfile;
   friends: InboxFriend[];
-  notifications: InboxNotification[];
+  unreadNotificationsCount?: number;
   threads: ChatThread[];
   activeFriendId: string | null;
   onSelectFriend: (friendId: string | null) => void;
-  onMarkNotificationsRead: () => void;
+  onOpenNotifications?: () => void;
   onSendMessage: (
     friendId: string,
     payload: {
@@ -56,11 +55,11 @@ interface InboxViewProps {
 export const InboxView: React.FC<InboxViewProps> = ({
   currentUser,
   friends,
-  notifications,
+  unreadNotificationsCount = 0,
   threads,
   activeFriendId,
   onSelectFriend,
-  onMarkNotificationsRead,
+  onOpenNotifications,
   onSendMessage,
   onSendChatGift,
   onOpenWallet,
@@ -74,7 +73,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
-  const [showAllNotifs, setShowAllNotifs] = useState(false);
   const [isStoryEditorOpen, setIsStoryEditorOpen] = useState(false);
   const [storyDraft, setStoryDraft] = useState('');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -127,9 +125,25 @@ export const InboxView: React.FC<InboxViewProps> = ({
     });
   };
 
-  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !activeFriend) return;
+
+    if (isSupabaseConfigured) {
+      try {
+        const publicUrl = await uploadMediaToSupabaseStorage(file, 'chat');
+        onSendMessage(activeFriend.id, {
+          text: 'Şəkil göndərdi',
+          mediaType: 'image',
+          mediaUrl: publicUrl,
+        });
+      } catch {
+        // Ignore failed upload silently or keep chat intact
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -141,10 +155,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       }
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
-
-  const unreadNotifCount = notifications.filter((n) => n.unread).length;
 
   // Thread Chat View
   if (activeFriend && activeThread) {
@@ -398,21 +409,27 @@ export const InboxView: React.FC<InboxViewProps> = ({
     );
   }
 
-  // TikTok Inbox List View
+  // TikTok Direct Messages List View (No embedded fake notifications)
   return (
     <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-white pb-24 md:pb-8">
       <header className="sticky top-0 z-20 bg-[#0B0F19]/92 backdrop-blur-lg border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
-        <div className="max-w-3xl mx-auto flex items-center justify-between">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <h1 className="font-display text-xl font-extrabold text-white">
             Mesajlar
           </h1>
-          {unreadNotifCount > 0 && (
+          {onOpenNotifications && (
             <button
               type="button"
-              onClick={onMarkNotificationsRead}
-              className="min-h-[36px] px-3 rounded-xl bg-white/8 text-xs font-semibold text-amber-300 hover:bg-white/12 cursor-pointer"
+              onClick={onOpenNotifications}
+              className="relative min-h-[38px] px-3.5 rounded-xl bg-white/8 hover:bg-white/12 border border-white/10 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              Hamısını oxunmuş et
+              <Bell className="w-4 h-4 text-amber-300" />
+              <span>Bildirişlər</span>
+              {unreadNotificationsCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -558,74 +575,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           )}
         </section>
 
-        {/* 2. Notification Boxes (TikTok Inbox Activity Rows) */}
-        <section className="px-4 space-y-2" aria-label="Bildirişlər">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold text-slate-400">Bildiriş Qutuları</h2>
-            {notifications.length > 2 && (
-              <button
-                type="button"
-                onClick={() => setShowAllNotifs((prev) => !prev)}
-                className="text-xs font-semibold text-amber-300 cursor-pointer"
-              >
-                {showAllNotifs ? 'Gizlət' : 'Hamısı'}
-              </button>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-white/10 bg-[#121728] divide-y divide-white/8 overflow-hidden">
-            {(showAllNotifs ? notifications : notifications.slice(0, 3)).map((notif) => (
-              <button
-                key={notif.id}
-                type="button"
-                onClick={onMarkNotificationsRead}
-                className="w-full px-3.5 py-3 flex items-center gap-3 text-left hover:bg-white/5 transition-colors cursor-pointer"
-              >
-                <div
-                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                    notif.type === 'like'
-                      ? 'bg-rose-500/20 text-rose-400'
-                      : notif.type === 'follow'
-                      ? 'bg-sky-500/20 text-sky-400'
-                      : notif.type === 'gift'
-                      ? 'bg-amber-400/20 text-amber-300'
-                      : 'bg-violet-500/20 text-violet-300'
-                  }`}
-                >
-                  {notif.type === 'like' ? (
-                    <Heart className="w-5 h-5" />
-                  ) : notif.type === 'follow' ? (
-                    <UserPlus className="w-5 h-5" />
-                  ) : notif.type === 'gift' ? (
-                    <Gift className="w-5 h-5" />
-                  ) : (
-                    <Bell className="w-5 h-5" />
-                  )}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs sm:text-sm font-bold text-white truncate">
-                      {notif.title}
-                    </p>
-                    <span className="text-[11px] text-slate-400 shrink-0">
-                      {notif.timeLabel}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {notif.body}
-                  </p>
-                </div>
-
-                {notif.unread && (
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
-                )}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* 3. Direct Chat Threads List with Unread Badge */}
+        {/* 2. Direct Chat Threads List with Unread Badge */}
         <section className="px-4 space-y-2" aria-label="Söhbətlər">
           <h2 className="text-xs font-bold text-slate-400">Söhbətlər</h2>
 

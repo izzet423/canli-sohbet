@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Film,
   ImagePlus,
+  Loader2,
   Mic,
   Music2,
   Radio,
@@ -11,6 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 
 export type CreateModalStep = 'menu' | 'post' | 'voice' | 'live';
 
@@ -66,6 +69,9 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   const [postAudio, setPostAudio] = useState('Orijinal Səs · PulTok');
   const [postMediaType, setPostMediaType] = useState<'image' | 'video'>('image');
   const [postMediaUrl, setPostMediaUrl] = useState(ASSETS.feedNightDrive);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Voice Room form
   const [roomTitle, setRoomTitle] = useState('Bakı Axşam Söhbəti');
@@ -78,6 +84,8 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setStep(initialStep);
+      setUploadError(null);
+      setIsUploading(false);
     }
   }, [isOpen, initialStep]);
 
@@ -87,21 +95,49 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const isVideo = file.type.startsWith('video/');
-    const url = URL.createObjectURL(file);
+    const previewUrl = URL.createObjectURL(file);
+    setSelectedFile(file);
+    setUploadError(null);
     setPostMediaType(isVideo ? 'video' : 'image');
-    setPostMediaUrl(url);
+    setPostMediaUrl(previewUrl);
   };
 
-  const handlePostSubmit = (e: React.FormEvent) => {
+  const handlePostSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!postCaption.trim()) return;
+    if (!postCaption.trim() || isUploading) return;
+
+    let finalMediaUrl = postMediaUrl;
+    if (selectedFile) {
+      if (!isSupabaseConfigured) {
+        setUploadError('Media yükləmək üçün Supabase bağlantısı aktiv olmalıdır.');
+        return;
+      }
+      setIsUploading(true);
+      setUploadError(null);
+      try {
+        finalMediaUrl = await uploadMediaToSupabaseStorage(selectedFile, 'posts');
+      } catch (err) {
+        setIsUploading(false);
+        setUploadError(
+          err instanceof Error
+            ? err.message
+            : 'Fayl Supabase Storage-ə yüklənmədi.'
+        );
+        return;
+      }
+      setIsUploading(false);
+    }
+
     onCreatePost({
       caption: postCaption.trim(),
       mediaType: postMediaType,
-      mediaUrl: postMediaUrl,
+      mediaUrl: finalMediaUrl,
       audioTitle: postAudio.trim() || 'Orijinal Səs · PulTok',
     });
     setPostCaption('');
+    setSelectedFile(null);
+    setPostMediaType('image');
+    setPostMediaUrl(ASSETS.feedNightDrive);
     onClose();
   };
 
@@ -263,11 +299,13 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                       key={item.label}
                       type="button"
                       onClick={() => {
+                        setSelectedFile(null);
+                        setUploadError(null);
                         setPostMediaType('image');
                         setPostMediaUrl(item.url);
                       }}
                       className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border cursor-pointer truncate ${
-                        postMediaUrl === item.url
+                        postMediaUrl === item.url && !selectedFile
                           ? 'border-amber-400 bg-amber-400/15 text-amber-200'
                           : 'border-white/10 bg-[#0A0F1D] text-slate-300'
                       }`}
@@ -278,6 +316,12 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {uploadError && (
+              <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                {uploadError}
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
@@ -310,10 +354,20 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
 
             <button
               type="submit"
-              className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+              disabled={isUploading}
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 disabled:opacity-60 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
             >
-              <ImagePlus className="w-4 h-4" />
-              <span>Paylaş</span>
+              {isUploading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Yüklənir...</span>
+                </>
+              ) : (
+                <>
+                  <ImagePlus className="w-4 h-4" />
+                  <span>Paylaş</span>
+                </>
+              )}
             </button>
           </form>
         )}

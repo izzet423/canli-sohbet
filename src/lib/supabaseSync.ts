@@ -4,6 +4,7 @@ import type {
   DirectChatMessage,
   FeedComment,
   FeedPost,
+  InboxNotification,
   LiveStreamRoom,
   PaymentReceiptRequest,
   RoomChatMessage,
@@ -563,6 +564,228 @@ export function mergeRoomSeatsIntoRooms(
   });
 }
 
+// Storage Media Upload (Supabase 'media' bucket) -> returns short public URL
+export async function uploadMediaToSupabaseStorage(
+  file: File,
+  folder: 'posts' | 'stories' | 'chat' = 'posts'
+): Promise<string> {
+  if (!supabase) {
+    throw new Error('Supabase bağlantısı aktiv deyil.');
+  }
+  const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
+  const fallbackExt = file.type.startsWith('video/')
+    ? 'mp4'
+    : file.type.startsWith('audio/')
+    ? 'webm'
+    : 'jpg';
+  const ext = rawExt || fallbackExt;
+  const filePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('media')
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+      contentType: file.type || undefined,
+    });
+
+  if (uploadError) {
+    throw new Error(`Media yüklənə bilmədi: ${uploadError.message}`);
+  }
+
+  const { data } = supabase.storage.from('media').getPublicUrl(filePath);
+  if (!data?.publicUrl) {
+    throw new Error('Media linki alına bilmədi.');
+  }
+  return data.publicUrl;
+}
+
+// Live Room Chat Messages (room_messages table)
+export interface RoomMessageInsert {
+  id: string;
+  room_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_avatar?: string;
+  msg_type?: 'chat' | 'system' | 'gift';
+  gift_emoji?: string;
+  text: string;
+}
+
+export function mapRoomMessageFromRow(
+  row: Record<string, unknown>
+): RoomChatMessage {
+  const createdRaw = row.created_at ? String(row.created_at) : '';
+  const timeLabel = createdRaw
+    ? new Date(createdRaw).toLocaleTimeString('az-AZ', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'İndi';
+
+  const msgType =
+    row.msg_type === 'gift' || row.msg_type === 'system'
+      ? row.msg_type
+      : 'chat';
+
+  return {
+    id: String(row.id || ''),
+    senderName: String(row.sender_name || 'İstifadəçi'),
+    senderAvatarUrl: row.sender_avatar ? String(row.sender_avatar) : undefined,
+    text: String(row.text || ''),
+    type: msgType,
+    giftEmoji: row.gift_emoji ? String(row.gift_emoji) : undefined,
+    createdAt: timeLabel,
+  };
+}
+
+export async function fetchRoomMessages(
+  roomId: string
+): Promise<RoomChatMessage[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('room_messages')
+    .select('id, room_id, sender_id, sender_name, sender_avatar, msg_type, gift_emoji, text, created_at')
+    .eq('room_id', roomId)
+    .order('created_at', { ascending: true })
+    .limit(80);
+  if (error || !data) return [];
+  return data.map((r) => mapRoomMessageFromRow(r as Record<string, unknown>));
+}
+
+export async function syncInsertRoomMessage(msg: RoomMessageInsert) {
+  if (!supabase) return;
+  await supabase.from('room_messages').upsert(
+    {
+      id: msg.id,
+      room_id: msg.room_id,
+      sender_id: msg.sender_id,
+      sender_name: msg.sender_name,
+      sender_avatar: msg.sender_avatar || '',
+      msg_type: msg.msg_type || 'chat',
+      gift_emoji: msg.gift_emoji || null,
+      text: msg.text,
+    },
+    { onConflict: 'id' }
+  );
+}
+
+// Notifications (TikTok Activity table)
+function formatTimeAgo(isoDate?: string): string {
+  if (!isoDate) return 'İndi';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000));
+  if (diffSec < 60) return 'İndi';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} dəq`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} saat`;
+  const days = Math.floor(hrs / 24);
+  return `${days} gün`;
+}
+
+export function mapNotificationFromRow(
+  row: Record<string, unknown>
+): InboxNotification {
+  const rawType = String(row.type || 'system');
+  const type: InboxNotification['type'] =
+    rawType === 'like' ||
+    rawType === 'comment' ||
+    rawType === 'follow' ||
+    rawType === 'gift'
+      ? rawType
+      : 'system';
+
+  return {
+    id: String(row.id || ''),
+    userId: row.user_id ? String(row.user_id) : undefined,
+    actorId: row.actor_id ? String(row.actor_id) : undefined,
+    actorName: row.actor_name ? String(row.actor_name) : undefined,
+    actorAvatarUrl: row.actor_avatar ? String(row.actor_avatar) : undefined,
+    type,
+    title: String(row.title || 'Bildiriş'),
+    body: String(row.body || ''),
+    postId: row.post_id ? String(row.post_id) : undefined,
+    timeLabel: formatTimeAgo(row.created_at ? String(row.created_at) : undefined),
+    unread: row.is_read === false,
+  };
+}
+
+export async function fetchUserNotifications(
+  userId: string
+): Promise<InboxNotification[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id, user_id, actor_id, actor_name, actor_avatar, type, title, body, post_id, is_read, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(40);
+  if (error || !data) return [];
+  return data.map((r) => mapNotificationFromRow(r as Record<string, unknown>));
+}
+
+export async function syncInsertNotification(payload: {
+  id?: string;
+  userId: string;
+  actorId: string;
+  actorName: string;
+  actorAvatarUrl?: string;
+  type: InboxNotification['type'];
+  title: string;
+  body: string;
+  postId?: string;
+}) {
+  if (!supabase || !payload.userId || payload.userId === payload.actorId) return;
+  const id =
+    payload.id || `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  await supabase.from('notifications').upsert(
+    {
+      id,
+      user_id: payload.userId,
+      actor_id: payload.actorId,
+      actor_name: payload.actorName,
+      actor_avatar: payload.actorAvatarUrl || '',
+      type: payload.type,
+      title: payload.title,
+      body: payload.body,
+      post_id: payload.postId || null,
+      is_read: false,
+    },
+    { onConflict: 'id' }
+  );
+}
+
+export async function syncMarkAllNotificationsRead(userId: string) {
+  if (!supabase) return;
+  await supabase
+    .from('notifications')
+    .update({ is_read: true })
+    .eq('user_id', userId)
+    .eq('is_read', false);
+}
+
+// Follows Sync
+export async function syncToggleFollowRow(
+  followerId: string,
+  followingId: string,
+  shouldFollow: boolean
+) {
+  if (!supabase || !followerId || !followingId || followerId === followingId) return;
+  const id = `${followerId}:${followingId}`;
+  if (shouldFollow) {
+    await supabase.from('follows').upsert(
+      {
+        id,
+        follower_id: followerId,
+        following_id: followingId,
+      },
+      { onConflict: 'id' }
+    );
+  } else {
+    await supabase.from('follows').delete().eq('id', id);
+  }
+}
+
 export async function fetchAllSupabaseCollections(currentUserId: string) {
   if (!supabase) return null;
 
@@ -575,13 +798,15 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     dmRes,
     ordersRes,
     callsRes,
+    notifsRes,
+    followsRes,
   ] = await Promise.all([
     supabase.from('profiles').select('*').limit(100),
     supabase
       .from('posts')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(20),
+      .limit(30),
     supabase
       .from('stories')
       .select('*')
@@ -611,6 +836,17 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       .eq('status', 'ringing')
       .order('created_at', { ascending: false })
       .limit(1),
+    supabase
+      .from('notifications')
+      .select('*')
+      .eq('user_id', currentUserId)
+      .order('created_at', { ascending: false })
+      .limit(40),
+    supabase
+      .from('follows')
+      .select('following_id')
+      .eq('follower_id', currentUserId)
+      .limit(200),
   ]);
 
   const rawRooms = (liveRoomsRes.data || []) as Record<string, unknown>[];
@@ -651,6 +887,12 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
       : null,
     pendingIncomingCall: pendingCallRow,
+    notifications: notifsRes.data
+      ? notifsRes.data.map((r) => mapNotificationFromRow(r as Record<string, unknown>))
+      : null,
+    followingIds: followsRes.data
+      ? followsRes.data.map((r) => String((r as { following_id: string }).following_id))
+      : null,
   };
 }
 
@@ -668,6 +910,7 @@ export function subscribePulTokRealtime(handlers: {
   onRoomSeatsChange: () => void;
   onDirectMessagesChange: (payload: RealtimePayloadInfo) => void;
   onCallsChange: (payload: RealtimePayloadInfo) => void;
+  onNotificationsChange?: (payload: RealtimePayloadInfo) => void;
   onCoinOrdersChange: () => void;
 }): RealtimeChannel | null {
   if (!supabase) return null;
@@ -682,7 +925,7 @@ export function subscribePulTokRealtime(handlers: {
     oldRow: payload.old && Object.keys(payload.old).length > 0 ? payload.old : null,
   });
 
-  return supabase
+  const channel = supabase
     .channel('pultok-global-realtime')
     .on(
       'postgres_changes',
@@ -723,7 +966,16 @@ export function subscribePulTokRealtime(handlers: {
       'postgres_changes',
       { event: '*', schema: 'public', table: 'coin_orders' },
       handlers.onCoinOrdersChange
-    )
-    .subscribe();
+    );
+
+  if (handlers.onNotificationsChange) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'notifications' },
+      (payload) => handlers.onNotificationsChange?.(extractPayload(payload))
+    );
+  }
+
+  return channel.subscribe();
 }
 

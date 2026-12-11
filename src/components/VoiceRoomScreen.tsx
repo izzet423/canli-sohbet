@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -14,9 +14,16 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  fetchRoomMessages,
+  mapRoomMessageFromRow,
+  syncInsertRoomMessage,
+} from '../lib/supabaseSync';
 import { cleanZegoUserId } from '../lib/zegocloud';
 import type {
   GiftDefinition,
+  RoomChatMessage,
   UserProfile,
   VoiceRoom,
 } from '../types/pultok';
@@ -54,6 +61,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [dbRoomMessages, setDbRoomMessages] = useState<RoomChatMessage[]>([]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const mySeat = room.seats.find((s) => s.occupantId === currentUser.id) || null;
@@ -82,9 +90,67 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     }
   }, [isSeated, isCameraOn]);
 
+  // Load room_messages from Supabase (asc) and subscribe to Realtime INSERTs
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setDbRoomMessages([]);
+      return;
+    }
+    const client = supabase;
+    let active = true;
+
+    void fetchRoomMessages(room.id).then((rows) => {
+      if (active) {
+        setDbRoomMessages(rows);
+      }
+    });
+
+    const channel = client
+      .channel(`room_chat_${room.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'room_messages',
+          filter: `room_id=eq.${room.id}`,
+        },
+        (payload) => {
+          if (!active || !payload.new) return;
+          const incoming = mapRoomMessageFromRow(
+            payload.new as Record<string, unknown>
+          );
+          setDbRoomMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
+    };
+  }, [room.id]);
+
+  const combinedMessages = useMemo(() => {
+    const merged: RoomChatMessage[] = [];
+    const seenIds = new Set<string>();
+    const addUnique = (list: RoomChatMessage[]) => {
+      for (const m of list) {
+        if (!m.id || seenIds.has(m.id)) continue;
+        seenIds.add(m.id);
+        merged.push(m);
+      }
+    };
+    addUnique(room.messages);
+    addUnique(dbRoomMessages);
+    return merged;
+  }, [room.messages, dbRoomMessages]);
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [room.messages.length]);
+  }, [combinedMessages.length]);
 
   const handleToggleSeatCamera = () => {
     if (!isSeated) {
@@ -115,8 +181,37 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
-    onSendMessage(room.id, chatInput.trim());
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+    const msgId = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    if (isSupabaseConfigured) {
+      const localMsg: RoomChatMessage = {
+        id: msgId,
+        senderName: currentUser.fullName,
+        senderAvatarUrl: currentUser.avatarUrl,
+        text: trimmed,
+        type: 'chat',
+        createdAt: new Date().toLocaleTimeString('az-AZ', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      };
+      setDbRoomMessages((prev) =>
+        prev.some((m) => m.id === msgId) ? prev : [...prev, localMsg]
+      );
+      void syncInsertRoomMessage({
+        id: msgId,
+        room_id: room.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        sender_avatar: currentUser.avatarUrl,
+        msg_type: 'chat',
+        text: trimmed,
+      });
+    }
+
+    onSendMessage(room.id, trimmed);
     setChatInput('');
   };
 
@@ -373,7 +468,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       {/* Open Live Chat Area */}
       <section className="relative z-10 flex-1 min-h-0 px-3.5 pb-2 flex flex-col max-w-lg w-full mx-auto">
         <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1 no-scrollbar">
-          {room.messages.map((msg) => (
+          {combinedMessages.map((msg) => (
             <div
               key={msg.id}
               className={`rounded-2xl px-3 py-2 text-xs max-w-[92%] ${

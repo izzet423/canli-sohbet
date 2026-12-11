@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FeedPost, SiteSettings, UserProfile } from '../types/pultok';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -198,6 +199,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             )}
           </div>
         </section>
+
+        {/* PWA Install & Background Notifications Card */}
+        <PWAInstallButton />
 
         {/* Site Announcement & Rules Strip */}
         {(siteSettings?.announcementBanner?.trim() || siteSettings?.siteRules?.trim()) && (

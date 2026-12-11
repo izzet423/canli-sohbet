@@ -80,20 +80,25 @@ function buildNotificationOptions(payload) {
   const actionType = data.type || data.actionType || 'general';
   const isIncomingCall = actionType === 'incoming_call';
   const isLiveRoom = actionType === 'live_room';
+  const isDirectMessage = actionType === 'direct_message';
 
   const defaultTitle = isIncomingCall
     ? data.callType === 'video'
-      ? `📞 Gələn Görüntülü Zəng: ${data.callerName || 'PulTok İstifadəçisi'} sizə zəng edir!`
-      : `📞 Gələn Səsli Zəng: ${data.callerName || 'PulTok İstifadəçisi'} sizə zəng edir!`
+      ? `📞 Gələn Video Zəng: ${data.callerName || 'PulTok İstifadəçisi'}`
+      : `📞 Gələn Səsli Zəng: ${data.callerName || 'PulTok İstifadəçisi'}`
+    : isDirectMessage
+    ? `💬 ${data.senderName || 'Yeni Mesaj'}`
     : isLiveRoom
-    ? `🔴 Canlı Yayım Başladı: ${data.hostName || 'PulTok Yaradıcısı'} yeni canlı otaq açdı! Qoşulmaq üçün toxunun.`
+    ? `🔴 Canlı Yayım Başladı: ${data.hostName || 'PulTok Yaradıcısı'}`
     : 'PulTok Bildirişi';
 
   const title = data.title || defaultTitle;
   const body =
     data.body ||
     (isIncomingCall
-      ? 'Cavab vermək və ya rədd etmək üçün seçin.'
+      ? 'Cavab vermək və ya rədd etmək üçün toxunun.'
+      : isDirectMessage
+      ? 'Sizə yeni mesaj göndərildi.'
       : isLiveRoom
       ? 'Canlı otağa dərhal qoşulmaq üçün toxunun.'
       : 'PulTok platformasında yeni bildirişiniz var.');
@@ -104,13 +109,17 @@ function buildNotificationOptions(payload) {
     const qs = new URLSearchParams({
       pultokAction: 'answer_call',
       callId: String(data.callId || ''),
-      callType: String(data.callType || 'voice'),
+      callType: String(data.callType || 'video'),
+      roomId: String(data.roomId || ''),
       callerId: String(data.callerId || ''),
       callerName: String(data.callerName || ''),
-      callerUsername: String(data.callerUsername || ''),
-      callerEmail: String(data.callerEmail || ''),
       callerAvatarUrl: String(data.callerAvatarUrl || ''),
-      ratePerMinute: String(data.ratePerMinute || 10),
+    });
+    targetUrl = `${originUrl}/?${qs.toString()}`;
+  } else if (isDirectMessage && data.friendId) {
+    const qs = new URLSearchParams({
+      pultokAction: 'open_chat',
+      friendId: String(data.friendId || ''),
     });
     targetUrl = `${originUrl}/?${qs.toString()}`;
   } else if (isLiveRoom && data.roomId) {
@@ -125,8 +134,8 @@ function buildNotificationOptions(payload) {
 
   const actions = isIncomingCall
     ? [
-        { action: 'answer', title: 'Cavab ver / Answer' },
-        { action: 'decline', title: 'Rədd et / Decline' },
+        { action: 'answer', title: 'Qəbul et' },
+        { action: 'decline', title: 'Rədd et' },
       ]
     : isLiveRoom
     ? [{ action: 'join_room', title: 'Otağa Qoşul' }]
@@ -138,7 +147,7 @@ function buildNotificationOptions(payload) {
       body,
       icon: data.icon || '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      vibrate: [500, 200, 500, 200, 500],
+      vibrate: isIncomingCall ? [500, 200, 500, 200, 500] : [200, 100, 200],
       requireInteraction: isIncomingCall,
       renotify: true,
       silent: false,
@@ -146,6 +155,8 @@ function buildNotificationOptions(payload) {
         data.tag ||
         (isIncomingCall
           ? `pultok-call-${data.callId || Date.now()}`
+          : isDirectMessage
+          ? `pultok-dm-${data.friendId || Date.now()}`
           : isLiveRoom
           ? `pultok-room-${data.roomId || Date.now()}`
           : `pultok-notif-${Date.now()}`),

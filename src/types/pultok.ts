@@ -1,4 +1,4 @@
-export type MainTab = 'home' | 'rooms' | 'inbox' | 'profile';
+export type MainTab = 'home' | 'rooms' | 'inbox' | 'notifications' | 'profile';
 
 export type GiftCategory = 'daily' | 'luxury' | 'legendary';
 
@@ -144,9 +144,14 @@ export interface InboxFriend {
 
 export interface InboxNotification {
   id: string;
-  type: 'like' | 'follow' | 'gift' | 'system';
+  userId?: string;
+  actorId?: string;
+  actorName?: string;
+  actorAvatarUrl?: string;
+  type: 'like' | 'comment' | 'follow' | 'gift' | 'system';
   title: string;
   body: string;
+  postId?: string;
   timeLabel: string;
   unread: boolean;
 }
