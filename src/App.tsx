@@ -44,6 +44,7 @@ import {
   OWNER_EMAIL,
 } from './data/seedData';
 import { playGiftSound } from './lib/giftAudio';
+import { initOneSignalAndLogin, logoutOneSignal } from './lib/oneSignal';
 import {
   playSoftNotificationChime,
   requestBrowserNotificationPermission,
@@ -202,17 +203,20 @@ export default function App() {
     isSupabaseConfigured ? [] : INITIAL_PLATFORM_USERS
   );
   const [giftStats, setGiftStats] = useState<{ volume: number; count: number }>({
-    volume: 5350,
-    count: 24,
+    volume: isSupabaseConfigured ? 0 : 5350,
+    count: isSupabaseConfigured ? 0 : 24,
   });
   const [posts, setPosts] = useState<FeedPost[]>(
     isSupabaseConfigured ? [] : INITIAL_FEED_POSTS
   );
   const [stories, setStories] = useState<StoryItem[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
-  const [voiceRooms, setVoiceRooms] = useState<VoiceRoom[]>(INITIAL_VOICE_ROOMS);
-  const [liveStreams, setLiveStreams] =
-    useState<LiveStreamRoom[]>(INITIAL_LIVE_STREAMS);
+  const [voiceRooms, setVoiceRooms] = useState<VoiceRoom[]>(
+    isSupabaseConfigured ? [] : INITIAL_VOICE_ROOMS
+  );
+  const [liveStreams, setLiveStreams] = useState<LiveStreamRoom[]>(
+    isSupabaseConfigured ? [] : INITIAL_LIVE_STREAMS
+  );
   const [notifications, setNotifications] = useState<InboxNotification[]>(
     isSupabaseConfigured ? [] : INITIAL_INBOX_NOTIFICATIONS
   );
@@ -235,17 +239,21 @@ export default function App() {
   );
   const [paymentSettings, setPaymentSettings] =
     useState<PaymentSettingsConfig>(INITIAL_PAYMENT_SETTINGS);
-  const [giftLogs, setGiftLogs] = useState<GiftLogEntry[]>(INITIAL_GIFT_LOGS);
-  const [postReports, setPostReports] =
-    useState<PostReportItem[]>(INITIAL_POST_REPORTS);
-  const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
-    INITIAL_SUPPORT_MESSAGES
+  const [giftLogs, setGiftLogs] = useState<GiftLogEntry[]>(
+    isSupabaseConfigured ? [] : INITIAL_GIFT_LOGS
   );
-  const [youtubeTasks, setYoutubeTasks] =
-    useState<YouTubeTaskItem[]>(INITIAL_YOUTUBE_TASKS);
+  const [postReports, setPostReports] = useState<PostReportItem[]>(
+    isSupabaseConfigured ? [] : INITIAL_POST_REPORTS
+  );
+  const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
+    isSupabaseConfigured ? [] : INITIAL_SUPPORT_MESSAGES
+  );
+  const [youtubeTasks, setYoutubeTasks] = useState<YouTubeTaskItem[]>(
+    isSupabaseConfigured ? [] : INITIAL_YOUTUBE_TASKS
+  );
   const [affiliateProducts, setAffiliateProducts] = useState<
     AffiliateProductItem[]
-  >(INITIAL_AFFILIATE_PRODUCTS);
+  >(isSupabaseConfigured ? [] : INITIAL_AFFILIATE_PRODUCTS);
   const [integrationsConfig, setIntegrationsConfig] =
     useState<PlatformIntegrationsConfig>(INITIAL_INTEGRATIONS_CONFIG);
 
@@ -385,6 +393,7 @@ export default function App() {
       if (existingRow) {
         const mapped = mapProfileFromRow(existingRow as Record<string, unknown>);
         if (mapped.isBanned) {
+          logoutOneSignal();
           await supabase.auth.signOut();
           setProfile(null);
           setAuthLoading(false);
@@ -487,6 +496,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUserId) return;
     void requestBrowserNotificationPermission();
+    initOneSignalAndLogin(currentUserId);
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search || '');
@@ -626,23 +636,16 @@ export default function App() {
         setStories(data.stories);
       }
       if (data.voiceRooms) {
-        if (data.voiceRooms.length === 0) {
-          setVoiceRooms(INITIAL_VOICE_ROOMS);
-          void Promise.all(
-            INITIAL_VOICE_ROOMS.map((room) => syncUpsertVoiceRoom(room))
-          );
-        } else {
-          const cleanedRooms = data.voiceRooms.map((room) => {
-            const res = stripLegacyFakeSeats(room);
-            if (res.changed) {
-              void syncUpsertVoiceRoom(res.room);
-            }
-            return res.room;
-          });
-          setVoiceRooms(cleanedRooms);
-        }
+        const cleanedRooms = data.voiceRooms.map((room) => {
+          const res = stripLegacyFakeSeats(room);
+          if (res.changed) {
+            void syncUpsertVoiceRoom(res.room);
+          }
+          return res.room;
+        });
+        setVoiceRooms(cleanedRooms);
       }
-      if (data.liveStreams && data.liveStreams.length > 0) {
+      if (data.liveStreams) {
         setLiveStreams(data.liveStreams);
       }
       if (data.dmMessages) {
@@ -1207,6 +1210,7 @@ export default function App() {
     setPlatformUsers((prev) => prev.filter((u) => u.id !== userId));
     void syncDeleteProfile(userId);
     if (profile.id === userId) {
+      logoutOneSignal();
       void supabase?.auth.signOut();
       setProfile(null);
     }
@@ -1628,6 +1632,19 @@ export default function App() {
       })
     );
   };
+
+  const handleSyncSingleRoomSeats = useCallback(
+    (roomId: string, seatRows: RoomSeatRow[]) => {
+      setVoiceRooms((prevRooms) =>
+        prevRooms.map((room) =>
+          room.id === roomId
+            ? mergeRoomSeatsIntoRooms([room], seatRows)[0]
+            : room
+        )
+      );
+    },
+    []
+  );
 
   const handleSitInSeat = (roomId: string, seatNumber: number) => {
     const seatIndex = seatNumber - 1; // 0 to 7
@@ -2190,7 +2207,9 @@ export default function App() {
     void syncInsertDmMessage(newMsg, friendId);
 
     // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer
-    const isStarterBot = INITIAL_INBOX_FRIENDS.some((f) => f.id === friendId);
+    const isStarterBot =
+      !isSupabaseConfigured &&
+      INITIAL_INBOX_FRIENDS.some((f) => f.id === friendId);
     if (isStarterBot) {
       window.setTimeout(() => {
         const replyMsg: DirectChatMessage = {
@@ -2505,6 +2524,7 @@ export default function App() {
               }
               setActiveVoiceRoomId(null);
             }}
+            onSyncRoomSeats={handleSyncSingleRoomSeats}
             onSitInSeat={handleSitInSeat}
             onLeaveSeat={handleLeaveSeat}
             onToggleSeatMute={handleToggleSeatMute}
@@ -2549,6 +2569,7 @@ export default function App() {
         onCreatePost={handleCreatePost}
         onCreateVoiceRoom={handleCreateVoiceRoom}
         onStartLiveStream={handleStartLiveStream}
+        onError={(msg) => notify(msg, 'error')}
       />
 
       {/* Secure Coin Store & Withdraw Modal */}
@@ -2587,6 +2608,7 @@ export default function App() {
           setActiveVoiceRoomId(null);
           setActiveLiveStreamId(null);
           setActiveChatFriendId(null);
+          logoutOneSignal();
           void supabase?.auth.signOut();
           setProfile(null);
           notify('Hesabdan çıxış edildi');

@@ -38,6 +38,7 @@ interface CreateActionModalProps {
     title: string;
     coverUrl: string;
   }) => void;
+  onError?: (message: string) => void;
 }
 
 const POST_PRESET_IMAGES = [
@@ -61,6 +62,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   onCreatePost,
   onCreateVoiceRoom,
   onStartLiveStream,
+  onError,
 }) => {
   const [step, setStep] = useState<CreateModalStep>(initialStep);
 
@@ -109,7 +111,9 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     let finalMediaUrl = postMediaUrl;
     if (selectedFile) {
       if (!isSupabaseConfigured) {
-        setUploadError('Media yükləmək üçün Supabase bağlantısı aktiv olmalıdır.');
+        const msg = 'Media yükləmək üçün Supabase bağlantısı aktiv olmalıdır.';
+        setUploadError(msg);
+        onError?.(msg);
         return;
       }
       setIsUploading(true);
@@ -118,11 +122,12 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
         finalMediaUrl = await uploadMediaToSupabaseStorage(selectedFile, 'posts');
       } catch (err) {
         setIsUploading(false);
-        setUploadError(
+        const msg =
           err instanceof Error
             ? err.message
-            : 'Fayl Supabase Storage-ə yüklənmədi.'
-        );
+            : 'Fayl Supabase Storage-ə yüklənmədi.';
+        setUploadError(msg);
+        onError?.(msg);
         return;
       }
       setIsUploading(false);
@@ -318,7 +323,10 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
             </div>
 
             {uploadError && (
-              <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-xs text-rose-200"
+              >
                 {uploadError}
               </div>
             )}

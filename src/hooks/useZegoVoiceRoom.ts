@@ -72,6 +72,7 @@ export function useZegoVoiceRoom({
     let cancelled = false;
     setZegoFailed(false);
     setRoomReady(false);
+    setRemoteEntries([]);
 
     const zg = new ZegoExpressEngine(
       creds.appId,
@@ -97,7 +98,10 @@ export function useZegoVoiceRoom({
           const remoteUid = cleanZegoUserId(item.user?.userID);
           if (!item.streamID || remoteUid === cleanUser) continue;
           try {
-            const mediaStream = await zg.startPlayingStream(item.streamID);
+            const mediaStream = await zg.startPlayingStream(item.streamID, {
+              audio: true,
+              video: true,
+            });
             if (cancelled) {
               try {
                 zg.stopPlayingStream(item.streamID);

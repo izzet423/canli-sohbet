@@ -94,81 +94,123 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
       {/* Tab Body */}
       <div className="max-w-5xl mx-auto p-4">
         {activeSubTab === 'voice' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {voiceRooms.map((room) => {
-              const occupiedSeats = room.seats.filter((s) => Boolean(s.occupantId));
-              return (
-                <button
-                  key={room.id}
-                  type="button"
-                  onClick={() => onJoinVoiceRoom(room.id)}
-                  className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#131A2A] text-left hover:border-amber-400/50 transition-all cursor-pointer active:scale-[0.99] shadow-lg"
-                >
-                  {/* Cover Strip */}
-                  <div className="relative h-36 w-full overflow-hidden bg-[#192033]">
-                    <img
-                      src={room.coverUrl}
-                      alt={room.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#131A2A] via-black/35 to-black/20" />
+          voiceRooms.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#131A2A] p-8 text-center space-y-3 max-w-md mx-auto mt-6">
+              <div className="w-12 h-12 rounded-2xl bg-amber-400/15 border border-amber-400/35 text-amber-300 flex items-center justify-center mx-auto">
+                <Mic className="w-6 h-6" />
+              </div>
+              <h2 className="font-display text-base font-extrabold text-white">
+                Aktiv səsli otaq yoxdur
+              </h2>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                İlk 8 nəfərlik səsli söhbət otağını yaradın və dostları dəvət edin.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenCreateVoiceRoom}
+                className="min-h-[42px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Otaq Yarat</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {voiceRooms.map((room) => {
+                const occupiedSeats = room.seats.filter((s) => Boolean(s.occupantId));
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => onJoinVoiceRoom(room.id)}
+                    className="group relative rounded-2xl overflow-hidden border border-white/10 bg-[#131A2A] text-left hover:border-amber-400/50 transition-all cursor-pointer active:scale-[0.99] shadow-lg"
+                  >
+                    {/* Cover Strip */}
+                    <div className="relative h-36 w-full overflow-hidden bg-[#192033]">
+                      <img
+                        src={room.coverUrl}
+                        alt={room.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#131A2A] via-black/35 to-black/20" />
 
-                    {/* Country Flag + Live Audio Indicator */}
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                      <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-white inline-flex items-center gap-1.5">
-                        <span>{room.countryFlag}</span>
-                        <span>{room.countryName}</span>
-                      </span>
+                      {/* Country Flag + Live Audio Indicator */}
+                      <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-white inline-flex items-center gap-1.5">
+                          <span>{room.countryFlag}</span>
+                          <span>{room.countryName}</span>
+                        </span>
 
-                      <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-amber-300 inline-flex items-center gap-1 tabular-nums">
-                        <Users className="w-3.5 h-3.5" />
-                        <span>{room.participantCount}</span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card Details */}
-                  <div className="p-3.5 -mt-4 relative z-10 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className="font-display text-sm sm:text-base font-bold text-white line-clamp-1">
-                        {room.title}
-                      </h2>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={room.ownerAvatarUrl}
-                          alt={room.ownerName}
-                          referrerPolicy="no-referrer"
-                          className="w-7 h-7 rounded-full object-cover border border-amber-400/50 shrink-0"
-                        />
-                        <span className="text-xs text-slate-300 truncate">
-                          {room.ownerName} · {room.category}
+                        <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-amber-300 inline-flex items-center gap-1 tabular-nums">
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{room.participantCount}</span>
                         </span>
                       </div>
+                    </div>
 
-                      {/* Mini Seat Avatars Preview */}
-                      <div className="flex items-center -space-x-1.5 shrink-0">
-                        {occupiedSeats.slice(0, 3).map((seat) => (
+                    {/* Card Details */}
+                    <div className="p-3.5 -mt-4 relative z-10 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="font-display text-sm sm:text-base font-bold text-white line-clamp-1">
+                          {room.title}
+                        </h2>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <img
-                            key={seat.seatNumber}
-                            src={seat.occupantAvatarUrl}
-                            alt={seat.occupantName || 'İştirakçı'}
+                            src={room.ownerAvatarUrl}
+                            alt={room.ownerName}
                             referrerPolicy="no-referrer"
-                            className="w-6 h-6 rounded-full object-cover border border-[#131A2A]"
+                            className="w-7 h-7 rounded-full object-cover border border-amber-400/50 shrink-0"
                           />
-                        ))}
-                        <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold flex items-center justify-center">
-                          8
-                        </span>
+                          <span className="text-xs text-slate-300 truncate">
+                            {room.ownerName} · {room.category}
+                          </span>
+                        </div>
+
+                        {/* Mini Seat Avatars Preview */}
+                        <div className="flex items-center -space-x-1.5 shrink-0">
+                          {occupiedSeats.slice(0, 3).map((seat) => (
+                            <img
+                              key={seat.seatNumber}
+                              src={seat.occupantAvatarUrl}
+                              alt={seat.occupantName || 'İştirakçı'}
+                              referrerPolicy="no-referrer"
+                              className="w-6 h-6 rounded-full object-cover border border-[#131A2A]"
+                            />
+                          ))}
+                          <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold flex items-center justify-center">
+                            8
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
+          )
+        ) : liveStreams.length === 0 ? (
+          <div className="rounded-2xl border border-white/10 bg-[#131A2A] p-8 text-center space-y-3 max-w-md mx-auto mt-6">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-300 flex items-center justify-center mx-auto">
+              <Video className="w-6 h-6" />
+            </div>
+            <h2 className="font-display text-base font-extrabold text-white">
+              Hazırda canlı yayım yoxdur
+            </h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Öz canlı video yayımınızı başladın və izləyicilərlə görüşün.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenCreateLiveStream}
+              className="min-h-[42px] px-4 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Radio className="w-4 h-4" />
+              <span>Canlı Aç</span>
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">

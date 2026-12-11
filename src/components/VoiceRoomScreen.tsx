@@ -17,8 +17,10 @@ import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   fetchRoomMessages,
+  fetchRoomSeats,
   mapRoomMessageFromRow,
   syncInsertRoomMessage,
+  type RoomSeatRow,
 } from '../lib/supabaseSync';
 import { cleanZegoUserId } from '../lib/zegocloud';
 import type {
@@ -35,6 +37,7 @@ interface VoiceRoomScreenProps {
   currentUser: UserProfile;
   giftCatalog?: GiftDefinition[];
   onExit: () => void;
+  onSyncRoomSeats?: (roomId: string, rows: RoomSeatRow[]) => void;
   onSitInSeat: (roomId: string, seatNumber: number) => void;
   onLeaveSeat: (roomId: string) => void;
   onToggleSeatMute: (roomId: string) => void;
@@ -49,6 +52,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   currentUser,
   giftCatalog,
   onExit,
+  onSyncRoomSeats,
   onSitInSeat,
   onLeaveSeat,
   onToggleSeatMute,
@@ -90,7 +94,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     }
   }, [isSeated, isCameraOn]);
 
-  // Load room_messages from Supabase (asc) and subscribe to Realtime INSERTs
+  const onSyncRoomSeatsRef = useRef(onSyncRoomSeats);
+  onSyncRoomSeatsRef.current = onSyncRoomSeats;
+
+  // Load room_seats and room_messages from Supabase and subscribe to Realtime updates for this room_id
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setDbRoomMessages([]);
@@ -99,6 +106,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     const client = supabase;
     let active = true;
 
+    const refreshSeats = async () => {
+      const seatRows = await fetchRoomSeats(room.id);
+      if (active) {
+        onSyncRoomSeatsRef.current?.(room.id, seatRows);
+      }
+    };
+
+    void refreshSeats();
     void fetchRoomMessages(room.id).then((rows) => {
       if (active) {
         setDbRoomMessages(rows);
@@ -106,7 +121,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     });
 
     const channel = client
-      .channel(`room_chat_${room.id}`)
+      .channel(`room_live_sync_${room.id}`)
       .on(
         'postgres_changes',
         {
@@ -123,6 +138,20 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           setDbRoomMessages((prev) =>
             prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
           );
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'room_seats',
+          filter: `room_id=eq.${room.id}`,
+        },
+        () => {
+          if (active) {
+            void refreshSeats();
+          }
         }
       )
       .subscribe();
@@ -143,8 +172,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         merged.push(m);
       }
     };
-    addUnique(room.messages);
     addUnique(dbRoomMessages);
+    addUnique(room.messages);
     return merged;
   }, [room.messages, dbRoomMessages]);
 
@@ -362,6 +391,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                     >
                       {isSelf && isCameraOn && localCameraStream ? (
                         <SeatCircularVideo
+                          key={localCameraStream.id}
                           stream={localCameraStream}
                           label={seat.occupantName || 'Sən'}
                           mirrored={true}
@@ -374,6 +404,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                         />
                       ) : !isSelf && remoteStream && hasRemoteVideo ? (
                         <SeatCircularVideo
+                          key={remoteStream.id}
                           stream={remoteStream}
                           label={seat.occupantName || 'İştirakçı'}
                           mirrored={false}
@@ -603,6 +634,9 @@ const SeatCircularVideo: React.FC<{
       autoPlay
       playsInline
       muted
+      onLoadedMetadata={(e) => {
+        void e.currentTarget.play().catch(() => {});
+      }}
       aria-label={label}
       className={`w-full h-full rounded-full object-cover border-2 border-[#130C26] ${
         mirrored ? 'scale-x-[-1]' : ''
