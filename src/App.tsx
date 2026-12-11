@@ -1268,6 +1268,19 @@ export default function App() {
     [platformUsers, notify]
   );
 
+  const handleSyncSingleRoomSeats = useCallback(
+    (roomId: string, seatRows: RoomSeatRow[]) => {
+      setVoiceRooms((prevRooms) =>
+        (Array.isArray(prevRooms) ? prevRooms : []).map((room) =>
+          room.id === roomId
+            ? mergeRoomSeatsIntoRooms([room], seatRows)[0]
+            : room
+        )
+      );
+    },
+    []
+  );
+
   // Mandatory Auth Gate: block access until authenticated (NO Guest Mode)
   if (authLoading) {
     return (
@@ -1873,19 +1886,6 @@ export default function App() {
       })
     );
   };
-
-  const handleSyncSingleRoomSeats = useCallback(
-    (roomId: string, seatRows: RoomSeatRow[]) => {
-      setVoiceRooms((prevRooms) =>
-        prevRooms.map((room) =>
-          room.id === roomId
-            ? mergeRoomSeatsIntoRooms([room], seatRows)[0]
-            : room
-        )
-      );
-    },
-    []
-  );
 
   const handleSitInSeat = (roomId: string, seatNumber: number) => {
     const seatIndex = seatNumber - 1; // 0 to 7
