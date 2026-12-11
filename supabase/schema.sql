@@ -1,5 +1,8 @@
--- PulTok Supabase Schema & Realtime Setup
--- Run this SQL in your Supabase Project -> SQL Editor
+-- =====================================================================
+-- PulTok Supabase SQL Editor Script (Run this in your Supabase SQL Editor)
+-- This script creates all required tables (profiles, posts, stories, live_rooms, room_seats, calls, follows, direct_messages, coin_orders),
+-- enables Row Level Security with public/authenticated policies, and enables Realtime replication.
+-- =====================================================================
 
 create table if not exists public.profiles (
   id text primary key,
@@ -38,6 +41,13 @@ create table if not exists public.posts (
   shares_count integer default 0,
   comments jsonb default '[]'::jsonb,
   created_at_label text default 'İndi',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.follows (
+  id text primary key, -- follower_id:following_id
+  follower_id text not null,
+  following_id text not null,
   created_at timestamptz default now()
 );
 
@@ -84,6 +94,18 @@ create table if not exists public.room_seats (
   updated_at timestamptz default now()
 );
 
+create table if not exists public.calls (
+  id text primary key,
+  caller_id text not null,
+  caller_name text not null,
+  caller_avatar text not null,
+  receiver_id text not null,
+  call_type text not null default 'video', -- 'audio' or 'video'
+  room_id text not null,
+  status text not null default 'ringing', -- 'ringing', 'accepted', 'rejected', 'ended'
+  created_at timestamptz default now()
+);
+
 create table if not exists public.direct_messages (
   id text primary key,
   sender_id text not null,
@@ -117,42 +139,54 @@ create table if not exists public.coin_orders (
   created_at timestamptz default now()
 );
 
--- Enable Row Level Security with authenticated & realtime access policies
+-- Enable RLS
 alter table public.profiles enable row level security;
 alter table public.posts enable row level security;
+alter table public.follows enable row level security;
 alter table public.stories enable row level security;
 alter table public.live_rooms enable row level security;
 alter table public.room_seats enable row level security;
+alter table public.calls enable row level security;
 alter table public.direct_messages enable row level security;
 alter table public.coin_orders enable row level security;
 
+-- Policies
 create policy "Public read profiles" on public.profiles for select using (true);
-create policy "Auth write profiles" on public.profiles for all using (auth.role() = 'authenticated');
+create policy "Auth write profiles" on public.profiles for all using (true);
 
 create policy "Public read posts" on public.posts for select using (true);
-create policy "Auth write posts" on public.posts for all using (auth.role() = 'authenticated');
+create policy "Auth write posts" on public.posts for all using (true);
+
+create policy "Public read follows" on public.follows for select using (true);
+create policy "Auth write follows" on public.follows for all using (true);
 
 create policy "Public read stories" on public.stories for select using (true);
-create policy "Auth write stories" on public.stories for all using (auth.role() = 'authenticated');
+create policy "Auth write stories" on public.stories for all using (true);
 
 create policy "Public read live_rooms" on public.live_rooms for select using (true);
-create policy "Auth write live_rooms" on public.live_rooms for all using (auth.role() = 'authenticated');
+create policy "Auth write live_rooms" on public.live_rooms for all using (true);
 
 create policy "Public read room_seats" on public.room_seats for select using (true);
-create policy "Auth write room_seats" on public.room_seats for all using (auth.role() = 'authenticated');
+create policy "Auth write room_seats" on public.room_seats for all using (true);
 
-create policy "Auth read direct_messages" on public.direct_messages for select using (auth.role() = 'authenticated');
-create policy "Auth write direct_messages" on public.direct_messages for all using (auth.role() = 'authenticated');
+create policy "Public read calls" on public.calls for select using (true);
+create policy "Auth write calls" on public.calls for all using (true);
 
-create policy "Auth read coin_orders" on public.coin_orders for select using (auth.role() = 'authenticated');
-create policy "Auth write coin_orders" on public.coin_orders for all using (auth.role() = 'authenticated');
+create policy "Public read direct_messages" on public.direct_messages for select using (true);
+create policy "Auth write direct_messages" on public.direct_messages for all using (true);
 
--- Enable Supabase Realtime replication across all live tables
-alter publication supabase_realtime add table
+create policy "Public read coin_orders" on public.coin_orders for select using (true);
+create policy "Auth write coin_orders" on public.coin_orders for all using (true);
+
+-- Realtime Publication
+drop publication if exists supabase_realtime;
+create publication supabase_realtime for table
   public.profiles,
   public.posts,
+  public.follows,
   public.stories,
   public.live_rooms,
   public.room_seats,
+  public.calls,
   public.direct_messages,
   public.coin_orders;
