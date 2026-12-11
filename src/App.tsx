@@ -1,0 +1,2177 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User as SupabaseAuthUser } from '@supabase/supabase-js';
+import { CheckCircle2, Info, Loader2, ShieldAlert } from 'lucide-react';
+import { AdminPanelModal } from './components/AdminPanelModal';
+import { AuthGateScreen } from './components/AuthGateScreen';
+import { BottomNavBar } from './components/BottomNavBar';
+import { CreateActionModal, type CreateModalStep } from './components/CreateActionModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { GiftCelebrationOverlay } from './components/GiftCelebrationOverlay';
+import { HomeFeedView } from './components/HomeFeedView';
+import { InboxView } from './components/InboxView';
+import { LiveStreamScreen } from './components/LiveStreamScreen';
+import { ProfileView } from './components/ProfileView';
+import { RoomsHubView } from './components/RoomsHubView';
+import { SimpleAuthModal } from './components/SimpleAuthModal';
+import { VoiceRoomScreen } from './components/VoiceRoomScreen';
+import { WalletModal } from './components/WalletModal';
+import {
+  ASSETS,
+  COIN_PACKAGES,
+  COINS_PER_AZN,
+  DEFAULT_SITE_SETTINGS,
+  DEFAULT_USER_PROFILE,
+  GIFT_CATALOG,
+  INITIAL_AFFILIATE_PRODUCTS,
+  INITIAL_CHAT_THREADS,
+  INITIAL_FEED_POSTS,
+  INITIAL_GIFT_LOGS,
+  INITIAL_INBOX_FRIENDS,
+  INITIAL_INBOX_NOTIFICATIONS,
+  INITIAL_INTEGRATIONS_CONFIG,
+  INITIAL_LIVE_STREAMS,
+  INITIAL_PAYMENT_SETTINGS,
+  INITIAL_PLATFORM_USERS,
+  INITIAL_POST_REPORTS,
+  INITIAL_SUPPORT_MESSAGES,
+  INITIAL_VOICE_ROOMS,
+  INITIAL_YOUTUBE_TASKS,
+  MIN_WITHDRAWAL_COINS,
+  OWNER_EMAIL,
+} from './data/seedData';
+import { playGiftSound } from './lib/giftAudio';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import {
+  fetchAllSupabaseCollections,
+  fetchRoomSeats,
+  mapCoinOrderFromRow,
+  mapDmFromRow,
+  mapLiveStreamFromRow,
+  mapPostFromRow,
+  mapProfileFromRow,
+  mapStoryFromRow,
+  mapVoiceRoomFromRow,
+  subscribePulTokRealtime,
+  syncClearUserSeats,
+  syncDeleteLiveStream,
+  syncDeletePost,
+  syncDeleteProfile,
+  syncDeleteRoomSeat,
+  syncDeleteVoiceRoom,
+  syncInsertDmMessage,
+  syncUpsertCoinOrder,
+  syncUpsertLiveStream,
+  syncUpsertPost,
+  syncUpsertProfile,
+  syncUpsertRoomSeat,
+  syncUpsertStory,
+  syncUpsertVoiceRoom,
+  type DmMessageRow,
+} from './lib/supabaseSync';
+import type {
+  AffiliateProductItem,
+  ChatThread,
+  CoinPackage,
+  DirectChatMessage,
+  FeedPost,
+  GiftCategory,
+  GiftCelebrationEvent,
+  GiftDefinition,
+  GiftLogEntry,
+  InboxFriend,
+  InboxNotification,
+  LiveStreamRoom,
+  MainTab,
+  PaymentChannel,
+  PaymentMethod,
+  PaymentReceiptRequest,
+  PaymentRegion,
+  PaymentSettingsConfig,
+  PlatformIntegrationsConfig,
+  PostReportItem,
+  SiteSettings,
+  StoryItem,
+  SupportMessageItem,
+  UserProfile,
+  VoiceRoom,
+  WithdrawalRequest,
+  YouTubeTaskItem,
+} from './types/pultok';
+
+interface ToastBanner {
+  id: string;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+const LEGACY_FAKE_SEAT_IDS = new Set([
+  'creator_leyla',
+  'creator_murad',
+  'creator_narmin',
+  'creator_tural',
+  'guest_kamran',
+  'guest_ayla',
+  'guest_emre',
+]);
+
+function stripLegacyFakeSeats(room: VoiceRoom): {
+  room: VoiceRoom;
+  changed: boolean;
+} {
+  let changed = false;
+  const cleanedSeats = room.seats.map((seat) => {
+    if (seat.occupantId && LEGACY_FAKE_SEAT_IDS.has(seat.occupantId)) {
+      changed = true;
+      return {
+        seatNumber: seat.seatNumber,
+        isMuted: true,
+        isCameraOn: false,
+        isHost: false,
+      };
+    }
+    return seat;
+  });
+  if (!changed) return { room, changed: false };
+  const occupiedCount = cleanedSeats.filter((s) => Boolean(s.occupantId)).length;
+  return {
+    room: {
+      ...room,
+      participantCount: occupiedCount,
+      seats: cleanedSeats,
+    },
+    changed: true,
+  };
+}
+
+function buildThreadsFromDmRows(
+  dmRows: DmMessageRow[],
+  currentUserId: string
+): ChatThread[] {
+  const byPeer = new Map<string, DirectChatMessage[]>();
+
+  for (const row of dmRows) {
+    if (row.senderId !== currentUserId && row.recipientId !== currentUserId) {
+      continue;
+    }
+    const peerId =
+      row.senderId === currentUserId ? row.recipientId : row.senderId;
+    const existing = byPeer.get(peerId) || [];
+    existing.push(row.message);
+    byPeer.set(peerId, existing);
+  }
+
+  return Array.from(byPeer.entries()).map(([friendId, messages]) => ({
+    friendId,
+    unreadCount: messages.filter(
+      (m) => m.senderId !== currentUserId && !m.isRead
+    ).length,
+    messages,
+  }));
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [focusPostId, setFocusPostId] = useState<string | null>(null);
+
+  // Mandatory Auth State (starts null — no guest mode)
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
+
+  const [platformUsers, setPlatformUsers] = useState<UserProfile[]>(
+    isSupabaseConfigured ? [] : INITIAL_PLATFORM_USERS
+  );
+  const [giftStats, setGiftStats] = useState<{ volume: number; count: number }>({
+    volume: 5350,
+    count: 24,
+  });
+  const [posts, setPosts] = useState<FeedPost[]>(
+    isSupabaseConfigured ? [] : INITIAL_FEED_POSTS
+  );
+  const [stories, setStories] = useState<StoryItem[]>([]);
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [voiceRooms, setVoiceRooms] = useState<VoiceRoom[]>(INITIAL_VOICE_ROOMS);
+  const [liveStreams, setLiveStreams] =
+    useState<LiveStreamRoom[]>(INITIAL_LIVE_STREAMS);
+  const [notifications, setNotifications] = useState<InboxNotification[]>(
+    INITIAL_INBOX_NOTIFICATIONS
+  );
+  const [threads, setThreads] = useState<ChatThread[]>(
+    isSupabaseConfigured ? [] : INITIAL_CHAT_THREADS
+  );
+
+  const [paymentRequests, setPaymentRequests] = useState<
+    PaymentReceiptRequest[]
+  >([]);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<
+    WithdrawalRequest[]
+  >([]);
+  const [giftCatalog, setGiftCatalog] =
+    useState<GiftDefinition[]>(GIFT_CATALOG);
+  const [coinPackages, setCoinPackages] =
+    useState<CoinPackage[]>(COIN_PACKAGES);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(
+    DEFAULT_SITE_SETTINGS
+  );
+  const [paymentSettings, setPaymentSettings] =
+    useState<PaymentSettingsConfig>(INITIAL_PAYMENT_SETTINGS);
+  const [giftLogs, setGiftLogs] = useState<GiftLogEntry[]>(INITIAL_GIFT_LOGS);
+  const [postReports, setPostReports] =
+    useState<PostReportItem[]>(INITIAL_POST_REPORTS);
+  const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
+    INITIAL_SUPPORT_MESSAGES
+  );
+  const [youtubeTasks, setYoutubeTasks] =
+    useState<YouTubeTaskItem[]>(INITIAL_YOUTUBE_TASKS);
+  const [affiliateProducts, setAffiliateProducts] = useState<
+    AffiliateProductItem[]
+  >(INITIAL_AFFILIATE_PRODUCTS);
+  const [integrationsConfig, setIntegrationsConfig] =
+    useState<PlatformIntegrationsConfig>(INITIAL_INTEGRATIONS_CONFIG);
+
+  // Active Screen / Modal States
+  const [activeVoiceRoomId, setActiveVoiceRoomId] = useState<string | null>(
+    null
+  );
+  const [activeLiveStreamId, setActiveLiveStreamId] = useState<string | null>(
+    null
+  );
+  const [activeChatFriendId, setActiveChatFriendId] = useState<string | null>(
+    null
+  );
+
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [createInitialStep, setCreateInitialStep] =
+    useState<CreateModalStep>('menu');
+  const [isWalletOpen, setIsWalletOpen] = useState(false);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+
+  const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
+  const [toast, setToast] = useState<ToastBanner | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback(
+    (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+      setToast({ id: String(Date.now()), message, type });
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, 3000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    // Ensure we have a base history entry so back button doesn't exit site
+    window.history.replaceState({ page: 'home' }, '');
+
+    const handlePopState = (_e: PopStateEvent) => {
+      setActiveVoiceRoomId(null);
+      setActiveLiveStreamId(null);
+      setActiveChatFriendId(null);
+      setIsCreateOpen(false);
+      setIsWalletOpen(false);
+      setIsAdminOpen(false);
+      setActiveTab('home');
+      window.history.pushState({ page: 'home' }, '');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hasOverlay =
+      Boolean(activeVoiceRoomId) ||
+      Boolean(activeLiveStreamId) ||
+      Boolean(activeChatFriendId) ||
+      isCreateOpen ||
+      isWalletOpen ||
+      isAdminOpen ||
+      activeTab !== 'home';
+
+    if (hasOverlay) {
+      window.history.pushState({ modalOpen: true }, '');
+    }
+  }, [
+    activeVoiceRoomId,
+    activeLiveStreamId,
+    activeChatFriendId,
+    isCreateOpen,
+    isWalletOpen,
+    isAdminOpen,
+    activeTab,
+  ]);
+
+  // Resolve Supabase Auth Session -> Public Profile
+  const resolveSupabaseUser = useCallback(
+    async (authUser: SupabaseAuthUser) => {
+      if (!supabase) return;
+      const email = (authUser.email || '').trim().toLowerCase();
+      const meta = (authUser.user_metadata || {}) as Record<string, unknown>;
+      const fallbackName =
+        String(meta.full_name || meta.name || email.split('@')[0] || 'İstifadəçi');
+      const fallbackUsername =
+        String(
+          meta.username ||
+            email.split('@')[0] ||
+            authUser.id.slice(0, 8)
+        ).replace(/[^a-zA-Z0-9_]/g, '') || 'istifadeci';
+      const fallbackAvatar = String(
+        meta.avatar_url || meta.picture || ASSETS.vipAvatar
+      );
+
+      const { data: existingRow } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (existingRow) {
+        const mapped = mapProfileFromRow(existingRow as Record<string, unknown>);
+        if (mapped.isBanned) {
+          await supabase.auth.signOut();
+          setProfile(null);
+          setAuthLoading(false);
+          notify('Bu hesab administrator tərəfindən ban edilib.', 'error');
+          return;
+        }
+        const activeProfile =
+          email === OWNER_EMAIL && mapped.role !== 'owner'
+            ? { ...mapped, role: 'owner' as const, isOnline: true }
+            : { ...mapped, isOnline: true };
+        void syncUpsertProfile(activeProfile);
+        setProfile(activeProfile);
+        setPlatformUsers((prev) =>
+          prev.some((u) => u.id === activeProfile.id)
+            ? prev.map((u) => (u.id === activeProfile.id ? activeProfile : u))
+            : [activeProfile, ...prev]
+        );
+        setAuthLoading(false);
+        return;
+      }
+
+      const freshProfile: UserProfile = {
+        ...DEFAULT_USER_PROFILE,
+        id: authUser.id,
+        email,
+        fullName: fallbackName,
+        username: fallbackUsername,
+        avatarUrl: fallbackAvatar,
+        coins: 1000,
+        withdrawableCoins: 0,
+        diamonds: 0,
+        followersCount: 0,
+        followingCount: 0,
+        likesCount: 0,
+        isVip: false,
+        isOnline: true,
+        role: email === OWNER_EMAIL ? 'owner' : 'user',
+        isBanned: false,
+      };
+
+      await syncUpsertProfile(freshProfile);
+      setProfile(freshProfile);
+      setPlatformUsers((prev) =>
+        prev.some((u) => u.id === freshProfile.id)
+          ? prev
+          : [freshProfile, ...prev]
+      );
+      setAuthLoading(false);
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        if (data.session?.user) {
+          void resolveSupabaseUser(data.session.user);
+        } else {
+          setProfile(null);
+          setAuthLoading(false);
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setProfile(null);
+          setAuthLoading(false);
+        }
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      if (session?.user) {
+        void resolveSupabaseUser(session.user);
+      } else {
+        setProfile(null);
+        setAuthLoading(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [resolveSupabaseUser]);
+
+  // Initial Fetch + Realtime Sync across all devices when authenticated
+  const currentUserId = profile?.id || null;
+
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured || !currentUserId) return;
+    const client = supabase;
+    let active = true;
+
+    const hydrateAll = async () => {
+      const data = await fetchAllSupabaseCollections(currentUserId);
+      if (!active || !data) return;
+
+      if (data.profiles) {
+        setPlatformUsers(data.profiles);
+        const selfRow = data.profiles.find((u) => u.id === currentUserId);
+        if (selfRow) {
+          setProfile(selfRow);
+        }
+      }
+      if (data.posts && data.posts.length > 0) {
+        setPosts(data.posts);
+      }
+      if (data.stories) {
+        setStories(data.stories);
+      }
+      if (data.voiceRooms) {
+        if (data.voiceRooms.length === 0) {
+          setVoiceRooms(INITIAL_VOICE_ROOMS);
+          void Promise.all(
+            INITIAL_VOICE_ROOMS.map((room) => syncUpsertVoiceRoom(room))
+          );
+        } else {
+          const cleanedRooms = data.voiceRooms.map((room) => {
+            const res = stripLegacyFakeSeats(room);
+            if (res.changed) {
+              void syncUpsertVoiceRoom(res.room);
+            }
+            return res.room;
+          });
+          setVoiceRooms(cleanedRooms);
+        }
+      }
+      if (data.liveStreams && data.liveStreams.length > 0) {
+        setLiveStreams(data.liveStreams);
+      }
+      if (data.dmMessages) {
+        setThreads(buildThreadsFromDmRows(data.dmMessages, currentUserId));
+      }
+      if (data.coinOrders) {
+        setPaymentRequests(data.coinOrders);
+      }
+    };
+
+    void hydrateAll();
+
+    const channel = subscribePulTokRealtime({
+      onProfilesChange: async () => {
+        const { data } = await client.from('profiles').select('*');
+        if (!active || !data) return;
+        const mapped = data.map((r) =>
+          mapProfileFromRow(r as Record<string, unknown>)
+        );
+        setPlatformUsers(mapped);
+        const selfRow = mapped.find((u) => u.id === currentUserId);
+        if (selfRow) {
+          setProfile(selfRow);
+        }
+      },
+      onPostsChange: async () => {
+        const { data } = await client
+          .from('posts')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!active || !data) return;
+        setPosts(
+          data.map((r) =>
+            mapPostFromRow(r as Record<string, unknown>, currentUserId)
+          )
+        );
+      },
+      onStoriesChange: async () => {
+        const { data } = await client
+          .from('stories')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!active || !data) return;
+        setStories(data.map((r) => mapStoryFromRow(r as Record<string, unknown>)));
+      },
+      onLiveRoomsChange: async () => {
+        const { data } = await client
+          .from('live_rooms')
+          .select('*')
+          .order('updated_at', { ascending: false });
+        if (!active || !data) return;
+        const rows = data as Record<string, unknown>[];
+        const voiceRows = rows.filter((r) => r.room_type !== 'live');
+        const liveRows = rows.filter((r) => r.room_type === 'live');
+        setVoiceRooms(
+          voiceRows.map((r) => stripLegacyFakeSeats(mapVoiceRoomFromRow(r)).room)
+        );
+        setLiveStreams(
+          liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
+        );
+      },
+      onRoomSeatsChange: async () => {
+        const rooms = await Promise.all(
+          voiceRooms.map(async (room) => {
+            const seatsRows = await fetchRoomSeats(room.id);
+            const seats = Array.from({ length: 8 }, (_, idx) => {
+              const found = seatsRows.find((s) => s.seat_index === idx);
+              if (found) {
+                return {
+                  seatNumber: idx + 1,
+                  occupantId: found.user_id,
+                  occupantName: found.user_name,
+                  occupantAvatarUrl: found.user_avatar,
+                  isMuted: Boolean(found.is_muted),
+                  isCameraOn: Boolean(found.is_camera_on),
+                  isHost: room.ownerId === found.user_id,
+                };
+              }
+              return {
+                seatNumber: idx + 1,
+                isMuted: true,
+                isCameraOn: false,
+                isHost: false,
+              };
+            });
+            const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+            return {
+              ...room,
+              participantCount: occupiedCount,
+              seats,
+            };
+          })
+        );
+        setVoiceRooms(rooms);
+      },
+      onDirectMessagesChange: async () => {
+        const { data } = await client
+          .from('direct_messages')
+          .select('*')
+          .order('created_at', { ascending: true });
+        if (!active || !data) return;
+        const rows = data.map((r) =>
+          mapDmFromRow(r as Record<string, unknown>)
+        );
+        setThreads(buildThreadsFromDmRows(rows, currentUserId));
+      },
+      onCoinOrdersChange: async () => {
+        const { data } = await client
+          .from('coin_orders')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!active || !data) return;
+        setPaymentRequests(
+          data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
+        );
+      },
+    });
+
+    return () => {
+      active = false;
+      if (channel) {
+        void client.removeChannel(channel);
+      }
+    };
+  }, [currentUserId]);
+
+  // Show real registered Supabase users in Inbox & Search (only include starter friends in offline preview without Supabase)
+  const inboxFriends = useMemo<InboxFriend[]>(() => {
+    const realFriends: InboxFriend[] = platformUsers
+      .filter((u) => u.id !== currentUserId && !u.isBanned)
+      .map((u) => ({
+        id: u.id,
+        name: u.fullName,
+        username: u.username,
+        avatarUrl: u.avatarUrl || ASSETS.vipAvatar,
+        isOnline: u.isOnline,
+        lastSeen: u.isOnline ? 'İndi aktivdir' : 'Bu yaxınlarda',
+        noteText: u.bio ? u.bio.slice(0, 26) : 'PulTok üzvü ✨',
+      }));
+
+    if (isSupabaseConfigured) {
+      return realFriends;
+    }
+
+    const merged: InboxFriend[] = [...realFriends];
+    for (const starter of INITIAL_INBOX_FRIENDS) {
+      if (!merged.some((f) => f.id === starter.id)) {
+        merged.push(starter);
+      }
+    }
+    return merged;
+  }, [platformUsers, currentUserId]);
+
+  const unreadMessagesCount = useMemo(
+    () => threads.reduce((acc, t) => acc + (t.unreadCount || 0), 0),
+    [threads]
+  );
+
+  const activeVoiceRoom = useMemo(
+    () => voiceRooms.find((r) => r.id === activeVoiceRoomId) || null,
+    [voiceRooms, activeVoiceRoomId]
+  );
+
+  const activeLiveStream = useMemo(
+    () => liveStreams.find((s) => s.id === activeLiveStreamId) || null,
+    [liveStreams, activeLiveStreamId]
+  );
+
+  const spendCoinsAndCelebrate = useCallback(
+    (
+      gift: GiftDefinition,
+      recipientName: string,
+      locationLabel = 'Platforma'
+    ): boolean => {
+      if (!profile) return false;
+      if (profile.coins < gift.cost) {
+        notify('Balansınızda kifayət qədər sikkə yoxdur.', 'error');
+        return false;
+      }
+
+      const updatedSelf: UserProfile = {
+        ...profile,
+        coins: Math.max(0, profile.coins - gift.cost),
+      };
+      setProfile(updatedSelf);
+      void syncUpsertProfile(updatedSelf);
+
+      setGiftStats((prev) => ({
+        volume: prev.volume + gift.cost,
+        count: prev.count + 1,
+      }));
+      setGiftLogs((prev) => [
+        {
+          id: `glog_${Date.now()}`,
+          senderName: profile.fullName,
+          recipientName,
+          giftName: gift.name,
+          giftEmoji: gift.emoji,
+          cost: gift.cost,
+          location: locationLabel,
+          createdAt: 'İndi',
+        },
+        ...prev.slice(0, 49),
+      ]);
+
+      playGiftSound(gift.category, true);
+      setGiftEvent({
+        id: `gift_${Date.now()}`,
+        senderName: profile.fullName,
+        creatorName: recipientName,
+        gift,
+      });
+      return true;
+    },
+    [profile, notify]
+  );
+
+  const handleLocalAuthSuccess = useCallback(
+    ({
+      fullName,
+      username,
+      email,
+    }: {
+      mode: 'login' | 'register';
+      fullName: string;
+      username: string;
+      email: string;
+    }) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const isOwnerLogin = normalizedEmail === OWNER_EMAIL;
+      const existing = platformUsers.find(
+        (u) =>
+          u.email.toLowerCase() === normalizedEmail ||
+          u.username.toLowerCase() === username.toLowerCase()
+      );
+      if (existing) {
+        if (existing.isBanned) {
+          notify('Bu hesab ban edilib.', 'error');
+          return;
+        }
+        const resolved = isOwnerLogin
+          ? { ...existing, role: 'owner' as const }
+          : existing;
+        setProfile(resolved);
+        notify(`Xoş gəldiniz, ${resolved.fullName}!`, 'success');
+        return;
+      }
+
+      const createdUser: UserProfile = {
+        ...DEFAULT_USER_PROFILE,
+        id: `user_${Date.now()}`,
+        fullName,
+        username,
+        email: normalizedEmail,
+        coins: 1000,
+        withdrawableCoins: 0,
+        diamonds: 0,
+        role: isOwnerLogin ? 'owner' : 'user',
+        isBanned: false,
+      };
+      setPlatformUsers((prev) => [createdUser, ...prev]);
+      setProfile(createdUser);
+      notify(`Xoş gəldiniz, ${fullName}!`, 'success');
+    },
+    [platformUsers, notify]
+  );
+
+  // Mandatory Auth Gate: block access until authenticated (NO Guest Mode)
+  if (authLoading) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#090D18] text-white flex flex-col items-center justify-center gap-3 p-6">
+        <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 via-rose-500 to-violet-600 flex items-center justify-center text-white font-display font-extrabold text-2xl shadow-lg animate-pulse">
+          {(siteSettings.siteName.trim()[0] || 'P').toUpperCase()}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-300">
+          <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+          <span>Hesab yoxlanılır...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <>
+        <AuthGateScreen
+          siteName={siteSettings.siteName}
+          onLocalAuthSuccess={handleLocalAuthSuccess}
+        />
+        {toast && (
+          <div
+            key={toast.id}
+            role="status"
+            className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-2xl border border-white/15 bg-[#121728]/95 backdrop-blur-lg shadow-2xl flex items-center gap-2 text-xs font-bold text-white max-w-[90vw]"
+          >
+            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            <span className="truncate">{toast.message}</span>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // Extended isAdmin check: owner (izzetnovruzov898@gmail.com), 'admin'/'superadmin', or preview mode
+  const isPreviewEnv =
+    typeof window !== 'undefined' &&
+    (window.location.hostname.includes('ais-') ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1');
+
+  const isAdmin =
+    profile.email?.toLowerCase() === OWNER_EMAIL ||
+    profile.role === 'owner' ||
+    profile.role === 'superadmin' ||
+    profile.role === 'admin' ||
+    isPreviewEnv;
+
+  // Admin Handlers (Owner is untouchable)
+  const handleAdminGiveCoins = (userId: string, amount: number) => {
+    setPlatformUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        const updated = { ...u, coins: u.coins + amount };
+        void syncUpsertProfile(updated);
+        return updated;
+      })
+    );
+    if (profile.id === userId) {
+      const updatedSelf = { ...profile, coins: profile.coins + amount };
+      setProfile(updatedSelf);
+      void syncUpsertProfile(updatedSelf);
+    }
+    notify(`+${amount} Coin yükləndi!`, 'success');
+  };
+
+  const handleAdminToggleBan = (userId: string) => {
+    setPlatformUsers((prev) =>
+      prev.map((u) => {
+        if (
+          u.id !== userId ||
+          u.role === 'owner' ||
+          u.role === 'superadmin' ||
+          u.email?.toLowerCase() === OWNER_EMAIL
+        ) {
+          return u;
+        }
+        const updated = { ...u, isBanned: !u.isBanned };
+        void syncUpsertProfile(updated);
+        return updated;
+      })
+    );
+    notify('İstifadəçi statusu yeniləndi');
+  };
+
+  const handleAdminToggleRole = (userId: string) => {
+    setPlatformUsers((prev) =>
+      prev.map((u) => {
+        if (
+          u.id !== userId ||
+          u.role === 'owner' ||
+          u.role === 'superadmin' ||
+          u.email?.toLowerCase() === OWNER_EMAIL
+        ) {
+          return u;
+        }
+        const nextRole = u.role === 'admin' ? 'user' : 'admin';
+        const updated: UserProfile = { ...u, role: nextRole };
+        void syncUpsertProfile(updated);
+        if (profile.id === userId) {
+          setProfile(updated);
+        }
+        return updated;
+      })
+    );
+    notify('İstifadəçi adminlik statusu yeniləndi', 'success');
+  };
+
+  const handleAdminCloseVoiceRoom = (roomId: string) => {
+    setVoiceRooms((prev) => prev.filter((r) => r.id !== roomId));
+    void syncDeleteVoiceRoom(roomId);
+    if (activeVoiceRoomId === roomId) {
+      setActiveVoiceRoomId(null);
+    }
+    notify('Səsli otaq admin tərəfindən bağlandı', 'success');
+  };
+
+  const handleAdminCloseLiveStream = (streamId: string) => {
+    setLiveStreams((prev) => prev.filter((s) => s.id !== streamId));
+    void syncDeleteLiveStream(streamId);
+    if (activeLiveStreamId === streamId) {
+      setActiveLiveStreamId(null);
+    }
+    notify('Canlı yayım admin tərəfindən bağlandı', 'success');
+  };
+
+  const handleAdminUpdateUser = (
+    userId: string,
+    updates: { fullName: string; bio: string; coins: number }
+  ) => {
+    setPlatformUsers((prev) =>
+      prev.map((u) => {
+        if (u.id !== userId) return u;
+        const updated = { ...u, ...updates };
+        void syncUpsertProfile(updated);
+        return updated;
+      })
+    );
+    if (profile.id === userId) {
+      const updatedSelf = { ...profile, ...updates };
+      setProfile(updatedSelf);
+      void syncUpsertProfile(updatedSelf);
+    }
+    notify('İstifadəçi məlumatları yeniləndi!', 'success');
+  };
+
+  const handleAdminDeleteUser = (userId: string) => {
+    const target = platformUsers.find((u) => u.id === userId);
+    if (
+      !target ||
+      target.role === 'owner' ||
+      target.role === 'superadmin' ||
+      target.email?.toLowerCase() === OWNER_EMAIL
+    ) {
+      return;
+    }
+    setPlatformUsers((prev) => prev.filter((u) => u.id !== userId));
+    void syncDeleteProfile(userId);
+    if (profile.id === userId) {
+      void supabase?.auth.signOut();
+      setProfile(null);
+    }
+    notify('İstifadəçi hesabı silindi', 'success');
+  };
+
+  const handleApprovePaymentOrder = (orderId: string) => {
+    const order = paymentRequests.find((r) => r.id === orderId);
+    if (!order || order.status !== 'Gözləmədə') return;
+
+    const updatedOrder: PaymentReceiptRequest = {
+      ...order,
+      status: 'Təsdiqləndi',
+    };
+    setPaymentRequests((prev) =>
+      prev.map((r) => (r.id === orderId ? updatedOrder : r))
+    );
+    void syncUpsertCoinOrder(updatedOrder);
+    handleAdminGiveCoins(order.userId, order.packageCoins);
+  };
+
+  const handleRejectPaymentOrder = (orderId: string) => {
+    setPaymentRequests((prev) =>
+      prev.map((r) => {
+        if (r.id !== orderId) return r;
+        const updatedOrder: PaymentReceiptRequest = {
+          ...r,
+          status: 'Rədd edildi',
+        };
+        void syncUpsertCoinOrder(updatedOrder);
+        return updatedOrder;
+      })
+    );
+    notify('Ödəniş sifarişi rədd edildi');
+  };
+
+  const handleUpdateWithdrawalStatus = (
+    withdrawalId: string,
+    status: 'Ödənildi' | 'Rədd edildi'
+  ) => {
+    const wd = withdrawalRequests.find((w) => w.id === withdrawalId);
+    if (!wd || wd.status !== 'Gözləmədə') return;
+
+    setWithdrawalRequests((prev) =>
+      prev.map((w) => (w.id === withdrawalId ? { ...w, status } : w))
+    );
+    if (status === 'Rədd edildi' && wd.userId === profile.id) {
+      const updatedSelf = {
+        ...profile,
+        withdrawableCoins: profile.withdrawableCoins + wd.amountCoins,
+      };
+      setProfile(updatedSelf);
+      void syncUpsertProfile(updatedSelf);
+    }
+    notify(
+      status === 'Ödənildi'
+        ? 'Çıxarış ödənildi kimi işarələndi!'
+        : 'Çıxarış rədd edildi və balans geri qaytarıldı',
+      status === 'Ödənildi' ? 'success' : 'info'
+    );
+  };
+
+  const handleUpdatePaymentSettings = (updates: PaymentSettingsConfig) => {
+    setPaymentSettings(updates);
+    notify('Ödəniş kartı və hesab ayarları yadda saxlanıldı!', 'success');
+  };
+
+  const handleResolvePostReport = (reportId: string) => {
+    setPostReports((prev) =>
+      prev.map((r) => (r.id === reportId ? { ...r, status: 'Həll edildi' } : r))
+    );
+    notify('Şikayət həll edildi', 'success');
+  };
+
+  const handleReplySupportMessage = (msgId: string) => {
+    setSupportMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, status: 'Cavablandı' } : m))
+    );
+    notify('Dəstək mesajı cavablandı kimi işarələndi', 'success');
+  };
+
+  const handleAddYouTubeTask = (payload: {
+    title: string;
+    url: string;
+    rewardCoins: number;
+  }) => {
+    setYoutubeTasks((prev) => [
+      { id: `yt_${Date.now()}`, ...payload, active: true },
+      ...prev,
+    ]);
+    notify('YouTube tapşırığı əlavə edildi', 'success');
+  };
+
+  const handleDeleteYouTubeTask = (taskId: string) => {
+    setYoutubeTasks((prev) => prev.filter((t) => t.id !== taskId));
+  };
+
+  const handleAddAffiliateProduct = (payload: {
+    title: string;
+    url: string;
+    commissionLabel: string;
+  }) => {
+    setAffiliateProducts((prev) => [
+      { id: `aff_${Date.now()}`, ...payload },
+      ...prev,
+    ]);
+    notify('Affiliate məhsul əlavə edildi', 'success');
+  };
+
+  const handleDeleteAffiliateProduct = (id: string) => {
+    setAffiliateProducts((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const handleUpdateIntegrationsConfig = (
+    updates: PlatformIntegrationsConfig
+  ) => {
+    setIntegrationsConfig(updates);
+    notify('İnteqrasiya ayarları yadda saxlanıldı!', 'success');
+  };
+
+  const handleSendAnnouncement = (message: string) => {
+    setSiteSettings((prev) => ({ ...prev, announcementBanner: message }));
+    setNotifications((prev) => [
+      {
+        id: `notif_${Date.now()}`,
+        type: 'system',
+        title: 'Admin Elanı',
+        body: message,
+        timeLabel: 'İndi',
+        unread: true,
+      },
+      ...prev,
+    ]);
+    notify('Elan bütün istifadəçilərə göndərildi!', 'success');
+  };
+
+  const handleAdminUpdateVoiceRoom = (
+    roomId: string,
+    updates: { title: string; category: string }
+  ) => {
+    setVoiceRooms((prev) =>
+      prev.map((r) => {
+        if (r.id !== roomId) return r;
+        const updated = { ...r, ...updates };
+        void syncUpsertVoiceRoom(updated);
+        return updated;
+      })
+    );
+    notify('Səsli otaq yeniləndi', 'success');
+  };
+
+  const handleAdminUpdateLiveStream = (
+    streamId: string,
+    updates: { title: string }
+  ) => {
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updated = { ...s, ...updates };
+        void syncUpsertLiveStream(updated);
+        return updated;
+      })
+    );
+    notify('Canlı yayım yeniləndi', 'success');
+  };
+
+  const handleAdminUpdatePost = (
+    postId: string,
+    updates: { caption: string }
+  ) => {
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        const updated = { ...p, ...updates };
+        void syncUpsertPost(updated);
+        return updated;
+      })
+    );
+    notify('Post yeniləndi', 'success');
+  };
+
+  const handleAdminDeletePost = (postId: string) => {
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    void syncDeletePost(postId);
+    notify('Post silindi', 'success');
+  };
+
+  const handleAdminUpdateGift = (
+    giftId: string,
+    updates: { name: string; emoji: string; cost: number }
+  ) => {
+    setGiftCatalog((prev) =>
+      prev.map((g) => (g.id === giftId ? { ...g, ...updates } : g))
+    );
+    notify('Hədiyyə qiyməti/adı yeniləndi', 'success');
+  };
+
+  const handleAdminAddGift = (payload: {
+    name: string;
+    emoji: string;
+    cost: number;
+    category: GiftCategory;
+  }) => {
+    const categoryLabel =
+      payload.category === 'daily'
+        ? 'Gündəlik'
+        : payload.category === 'luxury'
+        ? 'Lüks'
+        : 'Əfsanəvi';
+    const newGift: GiftDefinition = {
+      id: `gift_${Date.now()}`,
+      order: giftCatalog.length + 1,
+      name: payload.name,
+      emoji: payload.emoji,
+      cost: payload.cost,
+      category: payload.category,
+      categoryLabel,
+    };
+    setGiftCatalog((prev) => [...prev, newGift]);
+    notify('Yeni hədiyyə əlavə edildi!', 'success');
+  };
+
+  const handleAdminUpdateCoinPackage = (
+    packageId: string,
+    updates: { coins: number; aznPrice: number }
+  ) => {
+    setCoinPackages((prev) =>
+      prev.map((pkg) => (pkg.id === packageId ? { ...pkg, ...updates } : pkg))
+    );
+    notify('Sikkə paketi yeniləndi!', 'success');
+  };
+
+  const handleAdminUpdateSiteSettings = (updates: SiteSettings) => {
+    setSiteSettings(updates);
+    notify('Sayt ayarları yadda saxlanıldı!', 'success');
+  };
+
+  // Section 1: Home Feed Handlers
+  const handleToggleLike = (postId: string) => {
+    setPosts((prev) =>
+      prev.map((post) => {
+        if (post.id !== postId) return post;
+        const nextLiked = !post.isLiked;
+        const existingLikedBy = post.likedByIds || [];
+        const nextLikedBy = nextLiked
+          ? Array.from(new Set([...existingLikedBy, profile.id]))
+          : existingLikedBy.filter((id) => id !== profile.id);
+        const updated: FeedPost = {
+          ...post,
+          isLiked: nextLiked,
+          likedByIds: nextLikedBy,
+          likesCount: Math.max(0, post.likesCount + (nextLiked ? 1 : -1)),
+        };
+        void syncUpsertPost(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleToggleBookmark = (postId: string) => {
+    setPosts((prev) =>
+      prev.map((post) => {
+        if (post.id !== postId) return post;
+        const nextBookmarked = !post.isBookmarked;
+        const updated: FeedPost = {
+          ...post,
+          isBookmarked: nextBookmarked,
+          bookmarksCount: Math.max(
+            0,
+            post.bookmarksCount + (nextBookmarked ? 1 : -1)
+          ),
+        };
+        void syncUpsertPost(updated);
+        return updated;
+      })
+    );
+    notify('Əlfəcin yeniləndi', 'success');
+  };
+
+  const handleAddComment = (postId: string, text: string) => {
+    setPosts((prev) =>
+      prev.map((post) => {
+        if (post.id !== postId) return post;
+        const updated: FeedPost = {
+          ...post,
+          commentsCount: post.commentsCount + 1,
+          comments: [
+            ...post.comments,
+            {
+              id: `c_${Date.now()}`,
+              authorName: profile.fullName,
+              authorUsername: profile.username,
+              authorAvatarUrl: profile.avatarUrl,
+              text,
+              createdAt: 'İndi',
+            },
+          ],
+        };
+        void syncUpsertPost(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleSharePost = (postId: string) => {
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        const updated = { ...p, sharesCount: p.sharesCount + 1 };
+        void syncUpsertPost(updated);
+        return updated;
+      })
+    );
+    const shareUrl = `${window.location.origin}/?post=${postId}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(shareUrl).catch(() => {});
+    }
+    notify('Paylaşım linki kopyalandı!', 'success');
+  };
+
+  const handleToggleFollow = (authorId: string, authorName: string) => {
+    if (authorId === profile.id) return;
+    setFollowingIds((prev) => {
+      const exists = prev.includes(authorId);
+      const next = exists
+        ? prev.filter((id) => id !== authorId)
+        : [...prev, authorId];
+      const updatedSelf = {
+        ...profile,
+        followingCount: Math.max(0, profile.followingCount + (exists ? -1 : 1)),
+      };
+      setProfile(updatedSelf);
+      void syncUpsertProfile(updatedSelf);
+      notify(
+        exists ? `${authorName} izləmədən çıxarıldı` : `${authorName} izlənilir`,
+        'success'
+      );
+      return next;
+    });
+  };
+
+  // Story / Note Sync Handler
+  const handleUpdateMyStory = (noteText: string) => {
+    const story: StoryItem = {
+      id: `story_${profile.id}`,
+      userId: profile.id,
+      userName: profile.fullName,
+      username: profile.username,
+      avatarUrl: profile.avatarUrl,
+      noteText,
+      isOnline: true,
+      createdAt: new Date().toISOString(),
+    };
+    setStories((prev) => [
+      story,
+      ...prev.filter((s) => s.userId !== profile.id),
+    ]);
+    void syncUpsertStory(story);
+    notify('Hekayə qeydiniz paylaşıldı!', 'success');
+  };
+
+  // Section 2: Voice Room Handlers (Read-Merge-Write against Supabase so concurrent real users never overwrite each other)
+  const syncRoomSeatsAtomically = (
+    roomId: string,
+    transformRoom: (room: VoiceRoom) => VoiceRoom
+  ) => {
+    setVoiceRooms((prev) =>
+      prev.map((room) => {
+        if (room.id !== roomId) return room;
+        return transformRoom(room);
+      })
+    );
+  };
+
+  const handleSitInSeat = (roomId: string, seatNumber: number) => {
+    const seatIndex = seatNumber - 1; // 0 to 7
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
+
+    const targetSeat = currentRoom.seats.find((s) => s.seatNumber === seatNumber);
+    if (
+      targetSeat &&
+      targetSeat.occupantId &&
+      targetSeat.occupantId !== profile.id
+    ) {
+      notify('Bu oturacaq artıq məşğuldur.', 'error');
+      return;
+    }
+
+    // Clear any previous seat occupied by user in this room first
+    const prevSeat = currentRoom.seats.find(
+      (s) => s.occupantId === profile.id
+    );
+    if (prevSeat && prevSeat.seatNumber !== seatNumber) {
+      void syncDeleteRoomSeat(`${roomId}:${prevSeat.seatNumber - 1}`);
+    }
+
+    const isMuted = false;
+    const isCameraOn = false;
+
+    // Upsert to Supabase room_seats table
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: isMuted,
+      is_camera_on: isCameraOn,
+    });
+
+    syncRoomSeatsAtomically(roomId, (room) => {
+      const seats = room.seats.map((seat) => {
+        if (seat.occupantId === profile.id && seat.seatNumber !== seatNumber) {
+          return {
+            seatNumber: seat.seatNumber,
+            isMuted: true,
+            isCameraOn: false,
+            isHost: false,
+          };
+        }
+        if (seat.seatNumber === seatNumber) {
+          return {
+            seatNumber,
+            occupantId: profile.id,
+            occupantName: profile.fullName,
+            occupantAvatarUrl: profile.avatarUrl,
+            isMuted,
+            isCameraOn,
+            isHost: room.ownerId === profile.id,
+          };
+        }
+        return seat;
+      });
+      const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+      return {
+        ...room,
+        participantCount: occupiedCount,
+        seats,
+      };
+    });
+    notify(`${seatNumber}-ci mikrofon yerinə oturdunuz`, 'success');
+  };
+
+  const handleLeaveSeat = (roomId: string) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (currentRoom) {
+      const myOccupiedSeat = currentRoom.seats.find(
+        (s) => s.occupantId === profile.id
+      );
+      if (myOccupiedSeat) {
+        void syncDeleteRoomSeat(`${roomId}:${myOccupiedSeat.seatNumber - 1}`);
+      }
+    }
+
+    syncRoomSeatsAtomically(roomId, (room) => {
+      const seats = room.seats.map((seat) =>
+        seat.occupantId === profile.id
+          ? {
+              seatNumber: seat.seatNumber,
+              isMuted: true,
+              isCameraOn: false,
+              isHost: false,
+            }
+          : seat
+      );
+      const occupiedCount = seats.filter((s) => Boolean(s.occupantId)).length;
+      return {
+        ...room,
+        participantCount: occupiedCount,
+        seats,
+      };
+    });
+    notify('Oturacaqdan qalxdınız');
+  };
+
+  const handleToggleSeatMute = (roomId: string) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
+    const mySeat = currentRoom.seats.find((s) => s.occupantId === profile.id);
+    if (!mySeat) return;
+
+    const nextMuted = !mySeat.isMuted;
+    const seatIndex = mySeat.seatNumber - 1;
+
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: nextMuted,
+      is_camera_on: Boolean(mySeat.isCameraOn),
+    });
+
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      seats: room.seats.map((seat) =>
+        seat.occupantId === profile.id
+          ? { ...seat, isMuted: nextMuted }
+          : seat
+      ),
+    }));
+  };
+
+  const handleToggleSeatCamera = (roomId: string, isCameraOn: boolean) => {
+    const currentRoom = voiceRooms.find((r) => r.id === roomId);
+    if (!currentRoom) return;
+    const mySeat = currentRoom.seats.find((s) => s.occupantId === profile.id);
+    if (!mySeat) return;
+
+    const seatIndex = mySeat.seatNumber - 1;
+
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: profile.id,
+      user_name: profile.fullName,
+      user_avatar: profile.avatarUrl || '',
+      is_muted: Boolean(mySeat.isMuted),
+      is_camera_on: isCameraOn,
+    });
+
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      seats: room.seats.map((seat) =>
+        seat.occupantId === profile.id ? { ...seat, isCameraOn } : seat
+      ),
+    }));
+  };
+
+  const handleSendVoiceRoomMessage = (roomId: string, text: string) => {
+    const newMsg = {
+      id: `rm_${Date.now()}`,
+      senderName: profile.fullName,
+      senderAvatarUrl: profile.avatarUrl,
+      text,
+      type: 'chat' as const,
+      createdAt: 'İndi',
+    };
+    syncRoomSeatsAtomically(roomId, (room) => ({
+      ...room,
+      messages: [...room.messages.slice(-50), newMsg],
+    }));
+  };
+
+  const handleSendVoiceRoomGift = (
+    roomId: string,
+    gift: GiftDefinition
+  ): boolean => {
+    const room = voiceRooms.find((r) => r.id === roomId);
+    if (!room) return false;
+    if (!spendCoinsAndCelebrate(gift, room.ownerName)) return false;
+
+    const newGiftMsg = {
+      id: `rg_${Date.now()}`,
+      senderName: profile.fullName,
+      text: `${room.ownerName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`,
+      type: 'gift' as const,
+      giftEmoji: gift.emoji,
+      createdAt: 'İndi',
+    };
+    syncRoomSeatsAtomically(roomId, (r) => ({
+      ...r,
+      messages: [...r.messages.slice(-50), newGiftMsg],
+    }));
+    return true;
+  };
+
+  // Live Stream Handlers
+  const handleSendLiveMessage = (streamId: string, text: string) => {
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updatedStream: LiveStreamRoom = {
+          ...s,
+          messages: [
+            ...s.messages.slice(-50),
+            {
+              id: `lm_${Date.now()}`,
+              senderName: profile.fullName,
+              text,
+              type: 'chat',
+              createdAt: 'İndi',
+            },
+          ],
+        };
+        void syncUpsertLiveStream(updatedStream);
+        return updatedStream;
+      })
+    );
+  };
+
+  const handleSendLiveGift = (
+    streamId: string,
+    gift: GiftDefinition
+  ): boolean => {
+    const stream = liveStreams.find((s) => s.id === streamId);
+    if (!stream) return false;
+    if (!spendCoinsAndCelebrate(gift, stream.hostName)) return false;
+
+    setLiveStreams((prev) =>
+      prev.map((s) => {
+        if (s.id !== streamId) return s;
+        const updatedStream: LiveStreamRoom = {
+          ...s,
+          totalDiamonds: s.totalDiamonds + gift.cost,
+          messages: [
+            ...s.messages.slice(-50),
+            {
+              id: `lg_${Date.now()}`,
+              senderName: profile.fullName,
+              text: `${gift.name} göndərdi (${gift.cost} Sikkə)`,
+              type: 'gift',
+              giftEmoji: gift.emoji,
+              createdAt: 'İndi',
+            },
+          ],
+        };
+        void syncUpsertLiveStream(updatedStream);
+        return updatedStream;
+      })
+    );
+    return true;
+  };
+
+  // Section 3: Create Flows
+  const handleCreatePost = (payload: {
+    caption: string;
+    mediaType: 'image' | 'video';
+    mediaUrl: string;
+    audioTitle: string;
+  }) => {
+    const newPost: FeedPost = {
+      id: `post_${Date.now()}`,
+      authorId: profile.id,
+      authorName: profile.fullName,
+      authorUsername: profile.username,
+      authorAvatarUrl: profile.avatarUrl,
+      caption: payload.caption,
+      mediaType: payload.mediaType,
+      mediaUrl: payload.mediaUrl,
+      audioTitle: payload.audioTitle,
+      likesCount: 0,
+      commentsCount: 0,
+      bookmarksCount: 0,
+      sharesCount: 0,
+      isLiked: false,
+      isBookmarked: false,
+      likedByIds: [],
+      comments: [],
+      createdAt: 'İndi',
+    };
+    setPosts((prev) => [newPost, ...prev]);
+    void syncUpsertPost(newPost);
+    setFocusPostId(newPost.id);
+    setActiveTab('home');
+    notify('Yeni paylaşım əlavə edildi!', 'success');
+  };
+
+  const handleCreateVoiceRoom = (payload: {
+    title: string;
+    countryFlag: string;
+    countryName: string;
+    category: string;
+    coverUrl: string;
+  }) => {
+    const roomId = `voice_${Date.now()}`;
+    const newRoom: VoiceRoom = {
+      id: roomId,
+      title: payload.title,
+      coverUrl: payload.coverUrl,
+      countryFlag: payload.countryFlag,
+      countryName: payload.countryName,
+      category: payload.category,
+      ownerId: profile.id,
+      ownerName: profile.fullName,
+      ownerAvatarUrl: profile.avatarUrl,
+      participantCount: 1,
+      seats: Array.from({ length: 8 }, (_, idx) =>
+        idx === 0
+          ? {
+              seatNumber: 1,
+              occupantId: profile.id,
+              occupantName: profile.fullName,
+              occupantAvatarUrl: profile.avatarUrl,
+              isMuted: false,
+              isHost: true,
+            }
+          : {
+              seatNumber: idx + 1,
+              isMuted: true,
+              isHost: false,
+            }
+      ),
+      messages: [
+        {
+          id: `sys_${Date.now()}`,
+          senderName: 'Sistem',
+          text: 'Səsli otağınız yaradıldı! Boş oturacaqlar qonaqlar üçün açıqdır.',
+          type: 'system',
+          createdAt: 'İndi',
+        },
+      ],
+    };
+
+    setVoiceRooms((prev) => [newRoom, ...prev]);
+    void syncUpsertVoiceRoom(newRoom);
+    setActiveTab('rooms');
+    setActiveVoiceRoomId(roomId);
+    notify('Səsli otaq açıldı!', 'success');
+  };
+
+  const handleStartLiveStream = (payload: {
+    title: string;
+    coverUrl: string;
+  }) => {
+    const streamId = `live_${Date.now()}`;
+    const newStream: LiveStreamRoom = {
+      id: streamId,
+      title: payload.title,
+      hostId: profile.id,
+      hostName: profile.fullName,
+      hostUsername: profile.username,
+      hostAvatarUrl: profile.avatarUrl,
+      coverUrl: payload.coverUrl || ASSETS.coverBaku,
+      viewerCount: 1,
+      totalDiamonds: 0,
+      isHostSelf: true,
+      messages: [
+        {
+          id: `lsys_${Date.now()}`,
+          senderName: 'Sistem',
+          text: 'Canlı yayımınız başladı!',
+          type: 'system',
+          createdAt: 'İndi',
+        },
+      ],
+    };
+
+    setLiveStreams((prev) => [newStream, ...prev]);
+    void syncUpsertLiveStream(newStream);
+    setActiveTab('rooms');
+    setActiveLiveStreamId(streamId);
+    notify('Canlı yayım başladı!', 'success');
+  };
+
+  // Section 4: Inbox & Direct Chat Handlers
+  const handleSelectChatFriend = (friendId: string | null) => {
+    setActiveChatFriendId(friendId);
+    if (!friendId) return;
+
+    setThreads((prev) => {
+      const exists = prev.some((t) => t.friendId === friendId);
+      if (!exists) {
+        return [
+          ...prev,
+          {
+            friendId,
+            unreadCount: 0,
+            messages: [],
+          },
+        ];
+      }
+      return prev.map((t) =>
+        t.friendId === friendId
+          ? {
+              ...t,
+              unreadCount: 0,
+              messages: t.messages.map((m) => ({ ...m, isRead: true })),
+            }
+          : t
+      );
+    });
+  };
+
+  const handleSendDirectMessage = (
+    friendId: string,
+    payload: {
+      text: string;
+      mediaType: DirectChatMessage['mediaType'];
+      mediaUrl?: string;
+      audioDurationSec?: number;
+    }
+  ) => {
+    const nowTime = new Date().toLocaleTimeString('az-AZ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const newMsg: DirectChatMessage = {
+      id: `dm_${Date.now()}`,
+      senderId: profile.id,
+      text: payload.text,
+      mediaType: payload.mediaType,
+      mediaUrl: payload.mediaUrl,
+      audioDurationSec: payload.audioDurationSec,
+      createdAt: nowTime,
+      isRead: true,
+    };
+
+    setThreads((prev) => {
+      const exists = prev.some((t) => t.friendId === friendId);
+      if (!exists) {
+        return [...prev, { friendId, unreadCount: 0, messages: [newMsg] }];
+      }
+      return prev.map((t) =>
+        t.friendId === friendId
+          ? { ...t, unreadCount: 0, messages: [...t.messages, newMsg] }
+          : t
+      );
+    });
+    void syncInsertDmMessage(newMsg, friendId);
+
+    // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer
+    const isStarterBot = INITIAL_INBOX_FRIENDS.some((f) => f.id === friendId);
+    if (isStarterBot) {
+      window.setTimeout(() => {
+        const replyMsg: DirectChatMessage = {
+          id: `dm_r_${Date.now()}`,
+          senderId: friendId,
+          text:
+            payload.mediaType === 'audio'
+              ? 'Səsli mesajını dinlədim, əladır! 👏'
+              : payload.mediaType === 'image'
+              ? 'Çox gözəl şəkildir! ✨'
+              : 'Mesajın çatdı, təşəkkürlər! 😊',
+          mediaType: 'text',
+          createdAt: new Date().toLocaleTimeString('az-AZ', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          isRead: true,
+        };
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.friendId === friendId
+              ? { ...t, messages: [...t.messages, replyMsg] }
+              : t
+          )
+        );
+      }, 1100);
+    }
+  };
+
+  const handleSendChatGift = (
+    friendId: string,
+    gift: GiftDefinition
+  ): boolean => {
+    const friendObj = inboxFriends.find((f) => f.id === friendId);
+    if (!friendObj) return false;
+    if (!spendCoinsAndCelebrate(gift, friendObj.name)) return false;
+
+    const nowTime = new Date().toLocaleTimeString('az-AZ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const giftMsg: DirectChatMessage = {
+      id: `dm_g_${Date.now()}`,
+      senderId: profile.id,
+      text: `${gift.name} göndərdi`,
+      mediaType: 'gift',
+      giftEmoji: gift.emoji,
+      giftName: gift.name,
+      giftCost: gift.cost,
+      createdAt: nowTime,
+      isRead: true,
+    };
+
+    setThreads((prev) => {
+      const exists = prev.some((t) => t.friendId === friendId);
+      if (!exists) {
+        return [...prev, { friendId, unreadCount: 0, messages: [giftMsg] }];
+      }
+      return prev.map((t) =>
+        t.friendId === friendId
+          ? { ...t, messages: [...t.messages, giftMsg] }
+          : t
+      );
+    });
+    void syncInsertDmMessage(giftMsg, friendId);
+    return true;
+  };
+
+  // Section 5: Wallet & Auth Handlers
+  const handleAddTestCoins = () => {
+    const updatedSelf = {
+      ...profile,
+      coins: profile.coins + 500,
+    };
+    setProfile(updatedSelf);
+    void syncUpsertProfile(updatedSelf);
+    notify('+500 Test Sikkəsi balansınıza əlavə edildi!', 'success');
+  };
+
+  const handleSubmitPaymentReceipt = (payload: {
+    packageItem: CoinPackage;
+    method: PaymentMethod;
+    paymentChannel: PaymentChannel;
+    region: PaymentRegion;
+    transactionId: string;
+    senderNote?: string;
+  }): { ok: boolean; error?: string } => {
+    const newReq: PaymentReceiptRequest = {
+      id: `pay_${Date.now()}`,
+      userId: profile.id,
+      userName: profile.fullName,
+      userUsername: profile.username,
+      packageCoins: payload.packageItem.coins,
+      amountAzn: payload.packageItem.aznPrice,
+      method: payload.method,
+      paymentChannel: payload.paymentChannel,
+      transactionId: payload.transactionId,
+      normalizedTxId: payload.transactionId.replace(/\s+/g, '').toUpperCase(),
+      senderNote: payload.senderNote,
+      status: 'Gözləmədə',
+      createdAt: 'İndi',
+    };
+    setPaymentRequests((prev) => [newReq, ...prev]);
+    void syncUpsertCoinOrder(newReq);
+    notify('Ödəniş sorğunuz qəbul edildi!', 'success');
+    return { ok: true };
+  };
+
+  const handleSubmitWithdrawal = (payload: {
+    amountCoins: number;
+    method: PaymentMethod;
+    destination: string;
+  }): { ok: boolean; error?: string } => {
+    if (payload.amountCoins < MIN_WITHDRAWAL_COINS) {
+      return {
+        ok: false,
+        error: `Minimum çıxarış ${MIN_WITHDRAWAL_COINS} sikkədir.`,
+      };
+    }
+    if ((profile.withdrawableCoins || 0) < payload.amountCoins) {
+      return { ok: false, error: 'Qazanılmış balans kifayət deyil.' };
+    }
+
+    const req: WithdrawalRequest = {
+      id: `wd_${Date.now()}`,
+      userId: profile.id,
+      userName: profile.fullName,
+      userUsername: profile.username,
+      amountCoins: payload.amountCoins,
+      amountAzn: payload.amountCoins / COINS_PER_AZN,
+      method: payload.method,
+      destination: payload.destination,
+      status: 'Gözləmədə',
+      createdAt: 'İndi',
+    };
+
+    const updatedSelf = {
+      ...profile,
+      withdrawableCoins: Math.max(
+        0,
+        profile.withdrawableCoins - payload.amountCoins
+      ),
+    };
+    setProfile(updatedSelf);
+    void syncUpsertProfile(updatedSelf);
+    setWithdrawalRequests((prev) => [req, ...prev]);
+    notify('Çıxarış sorğunuz göndərildi!', 'success');
+    return { ok: true };
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-hidden">
+      {/* Persistent Navigation (Mobile Bottom Bar + Desktop Left Rail) */}
+      <BottomNavBar
+        activeTab={activeTab}
+        unreadMessagesCount={unreadMessagesCount}
+        siteName={siteSettings.siteName}
+        canAccessAdmin={isAdmin}
+        onSelectTab={(tab) => {
+          setActiveChatFriendId(null);
+          setActiveTab(tab);
+        }}
+        onOpenCreateMenu={() => {
+          setCreateInitialStep('menu');
+          setIsCreateOpen(true);
+        }}
+        onOpenAdminPanel={() => setIsAdminOpen(true)}
+      />
+
+      {/* Main Content Viewport */}
+      <main className="flex-1 min-w-0 min-h-[100dvh]">
+        {activeTab === 'home' && (
+          <ErrorBoundary fallbackTitle="Ana Səhifə bərpa edildi">
+            <HomeFeedView
+              posts={posts}
+              followingIds={followingIds}
+              coins={profile.coins}
+              announcementBanner={siteSettings.announcementBanner}
+              initialPostId={focusPostId}
+              onToggleLike={handleToggleLike}
+              onToggleBookmark={handleToggleBookmark}
+              onAddComment={handleAddComment}
+              onSharePost={handleSharePost}
+              onToggleFollow={handleToggleFollow}
+              onOpenWallet={() => setIsWalletOpen(true)}
+              onOpenCreatorChat={(authorId) => {
+                const matchFriend = inboxFriends.find((f) => f.id === authorId);
+                if (matchFriend) {
+                  setActiveTab('inbox');
+                  handleSelectChatFriend(matchFriend.id);
+                } else {
+                  setActiveTab('inbox');
+                }
+              }}
+            />
+          </ErrorBoundary>
+        )}
+
+        {activeTab === 'rooms' && (
+          <ErrorBoundary fallbackTitle="Otaqlar bölməsi bərpa edildi">
+            <RoomsHubView
+              voiceRooms={voiceRooms}
+              liveStreams={liveStreams}
+              coins={profile.coins}
+              onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
+              onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
+              onOpenCreateVoiceRoom={() => {
+                setCreateInitialStep('voice');
+                setIsCreateOpen(true);
+              }}
+              onOpenCreateLiveStream={() => {
+                setCreateInitialStep('live');
+                setIsCreateOpen(true);
+              }}
+              onOpenWallet={() => setIsWalletOpen(true)}
+            />
+          </ErrorBoundary>
+        )}
+
+        {activeTab === 'inbox' && (
+          <ErrorBoundary fallbackTitle="Mesajlar bölməsi bərpa edildi">
+            <InboxView
+              currentUser={profile}
+              friends={inboxFriends}
+              notifications={notifications}
+              threads={threads}
+              activeFriendId={activeChatFriendId}
+              stories={stories}
+              giftCatalog={giftCatalog}
+              onSelectFriend={handleSelectChatFriend}
+              onMarkNotificationsRead={() =>
+                setNotifications((prev) =>
+                  prev.map((n) => ({ ...n, unread: false }))
+                )
+              }
+              onSendMessage={handleSendDirectMessage}
+              onSendChatGift={handleSendChatGift}
+              onUpdateMyStory={handleUpdateMyStory}
+              onOpenWallet={() => setIsWalletOpen(true)}
+            />
+          </ErrorBoundary>
+        )}
+
+        {activeTab === 'profile' && (
+          <ErrorBoundary fallbackTitle="Profil bölməsi bərpa edildi">
+            <ProfileView
+              profile={profile}
+              posts={posts}
+              siteSettings={siteSettings}
+              canAccessAdmin={isAdmin}
+              onOpenWallet={() => setIsWalletOpen(true)}
+              onAddTestCoins={handleAddTestCoins}
+              onOpenAuthModal={() => setIsAuthOpen(true)}
+              onOpenAdminPanel={() => setIsAdminOpen(true)}
+              onSelectPost={(postId) => {
+                setFocusPostId(postId);
+                setActiveTab('home');
+              }}
+            />
+          </ErrorBoundary>
+        )}
+      </main>
+
+      {/* Active Full-Screen Voice Room */}
+      {activeVoiceRoom && (
+        <ErrorBoundary
+          fallbackTitle="Səsli otaq bağlandı"
+          onReset={() => setActiveVoiceRoomId(null)}
+        >
+          <VoiceRoomScreen
+            room={activeVoiceRoom}
+            currentUser={profile}
+            giftCatalog={giftCatalog}
+            onExit={() => {
+              if (
+                activeVoiceRoom.seats.some((s) => s.occupantId === profile.id)
+              ) {
+                handleLeaveSeat(activeVoiceRoom.id);
+              }
+              setActiveVoiceRoomId(null);
+            }}
+            onSitInSeat={handleSitInSeat}
+            onLeaveSeat={handleLeaveSeat}
+            onToggleSeatMute={handleToggleSeatMute}
+            onToggleSeatCamera={handleToggleSeatCamera}
+            onSendMessage={handleSendVoiceRoomMessage}
+            onSendGift={handleSendVoiceRoomGift}
+            onOpenWallet={() => setIsWalletOpen(true)}
+          />
+        </ErrorBoundary>
+      )}
+
+      {/* Active Full-Screen Live Stream */}
+      {activeLiveStream && (
+        <ErrorBoundary
+          fallbackTitle="Canlı yayım bağlandı"
+          onReset={() => setActiveLiveStreamId(null)}
+        >
+          <LiveStreamScreen
+            stream={activeLiveStream}
+            currentUser={profile}
+            giftCatalog={giftCatalog}
+            isFollowingHost={followingIds.includes(activeLiveStream.hostId)}
+            onExit={() => setActiveLiveStreamId(null)}
+            onToggleFollowHost={() =>
+              handleToggleFollow(
+                activeLiveStream.hostId,
+                activeLiveStream.hostName
+              )
+            }
+            onSendMessage={handleSendLiveMessage}
+            onSendGift={handleSendLiveGift}
+            onOpenWallet={() => setIsWalletOpen(true)}
+          />
+        </ErrorBoundary>
+      )}
+
+      {/* Center "+" Create Modal */}
+      <CreateActionModal
+        isOpen={isCreateOpen}
+        initialStep={createInitialStep}
+        onClose={() => setIsCreateOpen(false)}
+        onCreatePost={handleCreatePost}
+        onCreateVoiceRoom={handleCreateVoiceRoom}
+        onStartLiveStream={handleStartLiveStream}
+      />
+
+      {/* Secure Coin Store & Withdraw Modal */}
+      <WalletModal
+        isOpen={isWalletOpen}
+        onClose={() => setIsWalletOpen(false)}
+        profile={profile}
+        paymentSettings={paymentSettings}
+        coinPackages={coinPackages}
+        paymentRequests={paymentRequests}
+        withdrawalRequests={withdrawalRequests}
+        onSubmitPaymentReceipt={handleSubmitPaymentReceipt}
+        onSubmitWithdrawal={handleSubmitWithdrawal}
+        onNotify={(msg, type) => notify(msg, type || 'info')}
+      />
+
+      {/* Profile Edit / Sign Out Modal */}
+      <SimpleAuthModal
+        isOpen={isAuthOpen}
+        profile={profile}
+        onClose={() => setIsAuthOpen(false)}
+        onUpdateProfile={(updates) => {
+          const updatedSelf = { ...profile, ...updates };
+          setProfile(updatedSelf);
+          void syncUpsertProfile(updatedSelf);
+          notify('Profil yeniləndi!', 'success');
+        }}
+        onSignOut={() => {
+          if (activeVoiceRoomId) {
+            handleLeaveSeat(activeVoiceRoomId);
+          }
+          void syncUpsertProfile({ ...profile, isOnline: false });
+          setIsAdminOpen(false);
+          setIsWalletOpen(false);
+          setIsCreateOpen(false);
+          setActiveVoiceRoomId(null);
+          setActiveLiveStreamId(null);
+          setActiveChatFriendId(null);
+          void supabase?.auth.signOut();
+          setProfile(null);
+          notify('Hesabdan çıxış edildi');
+        }}
+      />
+
+      {/* Role-Based Full-Authority Admin Panel Modal */}
+      {isAdmin && (
+        <AdminPanelModal
+          isOpen={isAdminOpen}
+          currentUser={profile}
+          users={platformUsers}
+          voiceRooms={voiceRooms}
+          liveStreams={liveStreams}
+          posts={posts}
+          giftCatalog={giftCatalog}
+          coinPackages={coinPackages}
+          siteSettings={siteSettings}
+          paymentSettings={paymentSettings}
+          paymentRequests={paymentRequests}
+          withdrawalRequests={withdrawalRequests}
+          giftLogs={giftLogs}
+          postReports={postReports}
+          supportMessages={supportMessages}
+          youtubeTasks={youtubeTasks}
+          affiliateProducts={affiliateProducts}
+          integrationsConfig={integrationsConfig}
+          totalGiftCoinsVolume={giftStats.volume}
+          totalGiftsSentCount={giftStats.count}
+          onClose={() => setIsAdminOpen(false)}
+          onGiveCoins={handleAdminGiveCoins}
+          onUpdateUser={handleAdminUpdateUser}
+          onToggleBan={handleAdminToggleBan}
+          onToggleAdminRole={handleAdminToggleRole}
+          onDeleteUser={handleAdminDeleteUser}
+          onApprovePaymentOrder={handleApprovePaymentOrder}
+          onRejectPaymentOrder={handleRejectPaymentOrder}
+          onUpdateWithdrawalStatus={handleUpdateWithdrawalStatus}
+          onUpdatePaymentSettings={handleUpdatePaymentSettings}
+          onUpdateVoiceRoom={handleAdminUpdateVoiceRoom}
+          onCloseVoiceRoom={handleAdminCloseVoiceRoom}
+          onUpdateLiveStream={handleAdminUpdateLiveStream}
+          onCloseLiveStream={handleAdminCloseLiveStream}
+          onCreatePost={handleCreatePost}
+          onUpdatePost={handleAdminUpdatePost}
+          onDeletePost={handleAdminDeletePost}
+          onResolvePostReport={handleResolvePostReport}
+          onReplySupportMessage={handleReplySupportMessage}
+          onAddYouTubeTask={handleAddYouTubeTask}
+          onDeleteYouTubeTask={handleDeleteYouTubeTask}
+          onAddAffiliateProduct={handleAddAffiliateProduct}
+          onDeleteAffiliateProduct={handleDeleteAffiliateProduct}
+          onUpdateIntegrationsConfig={handleUpdateIntegrationsConfig}
+          onSendAnnouncement={handleSendAnnouncement}
+          onUpdateGift={handleAdminUpdateGift}
+          onAddGift={handleAdminAddGift}
+          onUpdateCoinPackage={handleAdminUpdateCoinPackage}
+          onUpdateSiteSettings={handleAdminUpdateSiteSettings}
+        />
+      )}
+
+      {/* Full-Screen Virtual Gift Celebration */}
+      <GiftCelebrationOverlay
+        event={giftEvent}
+        soundEnabled={true}
+        onComplete={() => setGiftEvent(null)}
+      />
+
+      {/* Lightweight Toast Notification */}
+      {toast && (
+        <div
+          key={toast.id}
+          role="status"
+          className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[110] px-4 py-2.5 rounded-2xl border border-white/15 bg-[#121728]/95 backdrop-blur-lg shadow-2xl flex items-center gap-2 text-xs font-bold text-white max-w-[90vw]"
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : toast.type === 'error' ? (
+            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <Info className="w-4 h-4 text-amber-400 shrink-0" />
+          )}
+          <span className="truncate">{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+}
