@@ -114,12 +114,25 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       }
     };
 
+    const syncMessages = async () => {
+      const rows = await fetchRoomMessages(room.id);
+      if (!active || !Array.isArray(rows) || rows.length === 0) return;
+      setDbRoomMessages((prev) => {
+        if (prev.length === 0) return rows;
+        const existingIds = new Set(prev.map((m) => m.id));
+        const additions = rows.filter((m) => m?.id && !existingIds.has(m.id));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    };
+
     void refreshSeats();
-    void fetchRoomMessages(room.id).then((rows) => {
-      if (active) {
-        setDbRoomMessages(rows);
-      }
-    });
+    void syncMessages();
+
+    const syncInterval = window.setInterval(() => {
+      if (!active || document.hidden) return;
+      void refreshSeats();
+      void syncMessages();
+    }, 5000);
 
     const channel = client
       .channel(`room_live_sync_${room.id}`)
@@ -159,6 +172,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
     return () => {
       active = false;
+      window.clearInterval(syncInterval);
       void client.removeChannel(channel);
     };
   }, [room.id]);

@@ -15,6 +15,34 @@ import type {
 } from '../types/pultok';
 import { supabase } from './supabase';
 
+type SupabaseErrorListener = (message: string) => void;
+const supabaseErrorListeners = new Set<SupabaseErrorListener>();
+
+export function subscribeSupabaseErrors(
+  listener: SupabaseErrorListener
+): () => void {
+  supabaseErrorListeners.add(listener);
+  return () => {
+    supabaseErrorListeners.delete(listener);
+  };
+}
+
+export function reportSupabaseError(
+  error: { message?: string } | null | undefined,
+  context?: string
+) {
+  if (!error) return;
+  const msg = `Xəta: ${error.message || 'Naməlum Supabase xətası'}`;
+  console.error(`[Supabase${context ? `:${context}` : ''}]`, error);
+  supabaseErrorListeners.forEach((listener) => {
+    try {
+      listener(msg);
+    } catch {
+      // Ignore listener error
+    }
+  });
+}
+
 // Row <-> Domain Mappers
 export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
   const email = String(row.email || '');
@@ -322,27 +350,35 @@ export function mapCoinOrderToRow(order: PaymentReceiptRequest) {
 // Safe DB Operations (No-op gracefully if Supabase env vars aren't configured yet)
 export async function syncUpsertProfile(p: UserProfile) {
   if (!supabase) return;
-  await supabase.from('profiles').upsert(mapProfileToRow(p), { onConflict: 'id' });
+  const { error } = await supabase
+    .from('profiles')
+    .upsert(mapProfileToRow(p), { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'profiles.upsert');
 }
 
 export async function syncDeleteProfile(userId: string) {
   if (!supabase) return;
-  await supabase.from('profiles').delete().eq('id', userId);
+  const { error } = await supabase.from('profiles').delete().eq('id', userId);
+  if (error) reportSupabaseError(error, 'profiles.delete');
 }
 
 export async function syncUpsertPost(post: FeedPost) {
   if (!supabase) return;
-  await supabase.from('posts').upsert(mapPostToRow(post), { onConflict: 'id' });
+  const { error } = await supabase
+    .from('posts')
+    .upsert(mapPostToRow(post), { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'posts.upsert');
 }
 
 export async function syncDeletePost(postId: string) {
   if (!supabase) return;
-  await supabase.from('posts').delete().eq('id', postId);
+  const { error } = await supabase.from('posts').delete().eq('id', postId);
+  if (error) reportSupabaseError(error, 'posts.delete');
 }
 
 export async function syncUpsertStory(story: StoryItem) {
   if (!supabase) return;
-  await supabase.from('stories').upsert(
+  const { error } = await supabase.from('stories').upsert(
     {
       id: story.id,
       user_id: story.userId,
@@ -355,13 +391,15 @@ export async function syncUpsertStory(story: StoryItem) {
     },
     { onConflict: 'id' }
   );
+  if (error) reportSupabaseError(error, 'stories.upsert');
 }
 
 export async function syncUpsertVoiceRoom(room: VoiceRoom) {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('live_rooms')
     .upsert(mapVoiceRoomToRow(room), { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'live_rooms.upsert');
 }
 
 export async function syncAppendVoiceRoomMessage(
@@ -370,22 +408,24 @@ export async function syncAppendVoiceRoomMessage(
   fallbackRoom?: VoiceRoom
 ) {
   if (!supabase) return;
-  const { data: existingRow } = await supabase
+  const { data: existingRow, error: selectError } = await supabase
     .from('live_rooms')
     .select('id, messages')
     .eq('id', roomId)
     .maybeSingle();
+  if (selectError) reportSupabaseError(selectError, 'live_rooms.select');
 
   if (!existingRow && fallbackRoom) {
     const mergedMessages = [
       ...fallbackRoom.messages.filter((m) => m.id !== newMsg.id).slice(-59),
       newMsg,
     ];
-    await supabase
+    const { error: upsertError } = await supabase
       .from('live_rooms')
       .upsert(mapVoiceRoomToRow({ ...fallbackRoom, messages: mergedMessages }), {
         onConflict: 'id',
       });
+    if (upsertError) reportSupabaseError(upsertError, 'live_rooms.upsert');
     return;
   }
 
@@ -398,30 +438,34 @@ export async function syncAppendVoiceRoomMessage(
     newMsg,
   ];
 
-  await supabase
+  const { error: updateError } = await supabase
     .from('live_rooms')
     .update({
       messages: nextMessages,
       updated_at: new Date().toISOString(),
     })
     .eq('id', roomId);
+  if (updateError) reportSupabaseError(updateError, 'live_rooms.update');
 }
 
 export async function syncDeleteVoiceRoom(roomId: string) {
   if (!supabase) return;
-  await supabase.from('live_rooms').delete().eq('id', roomId);
+  const { error } = await supabase.from('live_rooms').delete().eq('id', roomId);
+  if (error) reportSupabaseError(error, 'live_rooms.delete');
 }
 
 export async function syncUpsertLiveStream(stream: LiveStreamRoom) {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('live_rooms')
     .upsert(mapLiveStreamToRow(stream), { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'live_rooms.upsert_live');
 }
 
 export async function syncDeleteLiveStream(streamId: string) {
   if (!supabase) return;
-  await supabase.from('live_rooms').delete().eq('id', streamId);
+  const { error } = await supabase.from('live_rooms').delete().eq('id', streamId);
+  if (error) reportSupabaseError(error, 'live_rooms.delete_live');
 }
 
 export async function syncInsertDmMessage(
@@ -431,7 +475,7 @@ export async function syncInsertDmMessage(
   if (!supabase) return;
   const safeMediaUrl =
     msg.mediaUrl && !msg.mediaUrl.startsWith('data:') ? msg.mediaUrl : null;
-  await supabase.from('direct_messages').upsert(
+  const { error } = await supabase.from('direct_messages').upsert(
     {
       id: msg.id,
       sender_id: msg.senderId,
@@ -448,6 +492,7 @@ export async function syncInsertDmMessage(
     },
     { onConflict: 'id' }
   );
+  if (error) reportSupabaseError(error, 'direct_messages.upsert');
 }
 
 export async function syncMarkDmMessagesRead(
@@ -455,19 +500,21 @@ export async function syncMarkDmMessagesRead(
   recipientId: string
 ) {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('direct_messages')
     .update({ is_read: true })
     .eq('sender_id', senderId)
     .eq('recipient_id', recipientId)
     .eq('is_read', false);
+  if (error) reportSupabaseError(error, 'direct_messages.update');
 }
 
 export async function syncUpsertCoinOrder(order: PaymentReceiptRequest) {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('coin_orders')
     .upsert(mapCoinOrderToRow(order), { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'coin_orders.upsert');
 }
 
 export interface CallRow {
@@ -484,7 +531,8 @@ export interface CallRow {
 
 export async function syncCreateCall(call: Omit<CallRow, 'created_at'>) {
   if (!supabase) return;
-  await supabase.from('calls').upsert(call, { onConflict: 'id' });
+  const { error } = await supabase.from('calls').upsert(call, { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'calls.upsert');
 }
 
 export async function syncUpdateCallStatus(
@@ -492,7 +540,8 @@ export async function syncUpdateCallStatus(
   status: 'ringing' | 'accepted' | 'rejected' | 'ended'
 ) {
   if (!supabase) return;
-  await supabase.from('calls').update({ status }).eq('id', callId);
+  const { error } = await supabase.from('calls').update({ status }).eq('id', callId);
+  if (error) reportSupabaseError(error, 'calls.update');
 }
 
 export interface RoomSeatRow {
@@ -508,25 +557,34 @@ export interface RoomSeatRow {
 
 export async function syncUpsertRoomSeat(seat: RoomSeatRow) {
   if (!supabase) return;
-  await supabase.from('room_seats').upsert(seat, { onConflict: 'id' });
+  const { error } = await supabase
+    .from('room_seats')
+    .upsert(seat, { onConflict: 'id' });
+  if (error) reportSupabaseError(error, 'room_seats.upsert');
 }
 
 export async function syncDeleteRoomSeat(seatId: string) {
   if (!supabase) return;
-  await supabase.from('room_seats').delete().eq('id', seatId);
+  const { error } = await supabase.from('room_seats').delete().eq('id', seatId);
+  if (error) reportSupabaseError(error, 'room_seats.delete');
 }
 
 export async function syncClearUserSeats(userId: string) {
   if (!supabase) return;
-  await supabase.from('room_seats').delete().eq('user_id', userId);
+  const { error } = await supabase.from('room_seats').delete().eq('user_id', userId);
+  if (error) reportSupabaseError(error, 'room_seats.delete_user');
 }
 
 export async function fetchRoomSeats(roomId: string): Promise<RoomSeatRow[]> {
   if (!supabase) return [];
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('room_seats')
     .select('*')
     .eq('room_id', roomId);
+  if (error) {
+    reportSupabaseError(error, 'room_seats.select');
+    return [];
+  }
   return (data || []) as RoomSeatRow[];
 }
 
@@ -652,13 +710,17 @@ export async function fetchRoomMessages(
     .eq('room_id', roomId)
     .order('created_at', { ascending: true })
     .limit(80);
-  if (error || !data) return [];
+  if (error) {
+    reportSupabaseError(error, 'room_messages.select');
+    return [];
+  }
+  if (!data) return [];
   return data.map((r) => mapRoomMessageFromRow(r as Record<string, unknown>));
 }
 
 export async function syncInsertRoomMessage(msg: RoomMessageInsert) {
   if (!supabase) return;
-  await supabase.from('room_messages').upsert(
+  const { error } = await supabase.from('room_messages').upsert(
     {
       id: msg.id,
       room_id: msg.room_id,
@@ -671,6 +733,7 @@ export async function syncInsertRoomMessage(msg: RoomMessageInsert) {
     },
     { onConflict: 'id' }
   );
+  if (error) reportSupabaseError(error, 'room_messages.upsert');
 }
 
 // Notifications (TikTok Activity table)
@@ -723,7 +786,11 @@ export async function fetchUserNotifications(
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(40);
-  if (error || !data) return [];
+  if (error) {
+    reportSupabaseError(error, 'notifications.select');
+    return [];
+  }
+  if (!data) return [];
   return data.map((r) => mapNotificationFromRow(r as Record<string, unknown>));
 }
 
@@ -741,7 +808,7 @@ export async function syncInsertNotification(payload: {
   if (!supabase || !payload.userId || payload.userId === payload.actorId) return;
   const id =
     payload.id || `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  await supabase.from('notifications').upsert(
+  const { error } = await supabase.from('notifications').upsert(
     {
       id,
       user_id: payload.userId,
@@ -756,15 +823,17 @@ export async function syncInsertNotification(payload: {
     },
     { onConflict: 'id' }
   );
+  if (error) reportSupabaseError(error, 'notifications.upsert');
 }
 
 export async function syncMarkAllNotificationsRead(userId: string) {
   if (!supabase) return;
-  await supabase
+  const { error } = await supabase
     .from('notifications')
     .update({ is_read: true })
     .eq('user_id', userId)
     .eq('is_read', false);
+  if (error) reportSupabaseError(error, 'notifications.update');
 }
 
 // Follows Sync
@@ -776,7 +845,7 @@ export async function syncToggleFollowRow(
   if (!supabase || !followerId || !followingId || followerId === followingId) return;
   const id = `${followerId}:${followingId}`;
   if (shouldFollow) {
-    await supabase.from('follows').upsert(
+    const { error } = await supabase.from('follows').upsert(
       {
         id,
         follower_id: followerId,
@@ -784,8 +853,10 @@ export async function syncToggleFollowRow(
       },
       { onConflict: 'id' }
     );
+    if (error) reportSupabaseError(error, 'follows.upsert');
   } else {
-    await supabase.from('follows').delete().eq('id', id);
+    const { error } = await supabase.from('follows').delete().eq('id', id);
+    if (error) reportSupabaseError(error, 'follows.delete');
   }
 }
 
@@ -852,6 +923,21 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
         .eq('follower_id', currentUserId)
         .limit(200),
     ]);
+
+    const firstErr =
+      profilesRes.error ||
+      postsRes.error ||
+      storiesRes.error ||
+      liveRoomsRes.error ||
+      seatsRes.error ||
+      dmRes.error ||
+      ordersRes.error ||
+      callsRes.error ||
+      notifsRes.error ||
+      followsRes.error;
+    if (firstErr) {
+      reportSupabaseError(firstErr, 'fetchAllSupabaseCollections');
+    }
 
     const rawRooms = Array.isArray(liveRoomsRes.data)
       ? (liveRoomsRes.data as Record<string, unknown>[])

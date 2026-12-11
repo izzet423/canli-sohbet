@@ -62,7 +62,9 @@ import {
   mapStoryFromRow,
   mapVoiceRoomFromRow,
   mergeRoomSeatsIntoRooms,
+  reportSupabaseError,
   subscribePulTokRealtime,
+  subscribeSupabaseErrors,
   syncAppendVoiceRoomMessage,
   syncCreateCall,
   syncDeleteLiveStream,
@@ -370,6 +372,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    return subscribeSupabaseErrors((msg) => {
+      setRuntimeError(msg);
+      notify(msg, 'error');
+    });
+  }, [notify]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
 
     // Ensure we have a base history entry so back button doesn't exit site
@@ -449,11 +458,14 @@ export default function App() {
           meta.avatar_url || meta.picture || ASSETS.vipAvatar
         );
 
-        const { data: existingRow } = await supabase
+        const { data: existingRow, error: profileSelectError } = await supabase
           .from('profiles')
           .select('*')
           .eq('id', authUser.id)
           .maybeSingle();
+        if (profileSelectError) {
+          reportSupabaseError(profileSelectError, 'profiles.select_self');
+        }
 
         if (existingRow) {
           const mapped = mapProfileFromRow(
@@ -825,7 +837,14 @@ export default function App() {
     const channel = subscribePulTokRealtime({
       onProfilesChange: async () => {
         try {
-          const { data } = await client.from('profiles').select('*').limit(100);
+          const { data, error } = await client
+            .from('profiles')
+            .select('*')
+            .limit(100);
+          if (error) {
+            reportSupabaseError(error, 'profiles.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           const mapped = data.map((r) =>
             mapProfileFromRow(r as Record<string, unknown>)
@@ -841,11 +860,15 @@ export default function App() {
       },
       onPostsChange: async () => {
         try {
-          const { data } = await client
+          const { data, error } = await client
             .from('posts')
             .select('*')
             .order('created_at', { ascending: false })
             .limit(30);
+          if (error) {
+            reportSupabaseError(error, 'posts.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           setPosts(
             data.map((r) =>
@@ -858,11 +881,15 @@ export default function App() {
       },
       onStoriesChange: async () => {
         try {
-          const { data } = await client
+          const { data, error } = await client
             .from('stories')
             .select('*')
             .order('created_at', { ascending: false })
             .limit(20);
+          if (error) {
+            reportSupabaseError(error, 'stories.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           setStories(data.map((r) => mapStoryFromRow(r as Record<string, unknown>)));
         } catch {
@@ -879,6 +906,12 @@ export default function App() {
               .limit(30),
             client.from('room_seats').select('*').limit(200),
           ]);
+          if (roomsRes.error) {
+            reportSupabaseError(roomsRes.error, 'live_rooms.realtime_select');
+          }
+          if (seatsRes.error) {
+            reportSupabaseError(seatsRes.error, 'room_seats.realtime_select');
+          }
           if (!active || !Array.isArray(roomsRes.data)) return;
           const rows = roomsRes.data as Record<string, unknown>[];
           const voiceRows = rows.filter((r) => r.room_type !== 'live');
@@ -901,7 +934,14 @@ export default function App() {
       },
       onRoomSeatsChange: async () => {
         try {
-          const { data } = await client.from('room_seats').select('*').limit(200);
+          const { data, error } = await client
+            .from('room_seats')
+            .select('*')
+            .limit(200);
+          if (error) {
+            reportSupabaseError(error, 'room_seats.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           const allSeats = data as RoomSeatRow[];
           setVoiceRooms((prevRooms) =>
@@ -916,12 +956,16 @@ export default function App() {
       },
       onDirectMessagesChange: async (payload) => {
         try {
-          const { data } = await client
+          const { data, error } = await client
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
             .order('created_at', { ascending: true })
             .limit(150);
+          if (error) {
+            reportSupabaseError(error, 'direct_messages.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           const rows = data.map((r) =>
             mapDmFromRow(r as Record<string, unknown>)
@@ -1064,11 +1108,15 @@ export default function App() {
       },
       onCoinOrdersChange: async () => {
         try {
-          const { data } = await client
+          const { data, error } = await client
             .from('coin_orders')
             .select('*')
             .order('created_at', { ascending: false })
             .limit(30);
+          if (error) {
+            reportSupabaseError(error, 'coin_orders.realtime_select');
+            return;
+          }
           if (!active || !Array.isArray(data)) return;
           setPaymentRequests(
             data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
@@ -1079,8 +1127,91 @@ export default function App() {
       },
     });
 
+    // Lightweight 5-second fallback sync for calls (alongside Realtime)
+    const syncCallsLightweight = async () => {
+      if (!active || document.hidden) return;
+      try {
+        const openActiveCall = activeCallRef.current;
+        if (openActiveCall?.id) {
+          const { data: activeRow, error: activeCallErr } = await client
+            .from('calls')
+            .select('id, status')
+            .eq('id', openActiveCall.id)
+            .maybeSingle();
+          if (activeCallErr) {
+            reportSupabaseError(activeCallErr, 'calls.poll_active');
+          } else if (active && activeRow) {
+            const st = String(activeRow.status || '');
+            if (st === 'accepted' && openActiveCall.status !== 'accepted') {
+              setActiveCall((prev) =>
+                prev && prev.id === openActiveCall.id
+                  ? { ...prev, status: 'accepted' }
+                  : prev
+              );
+            } else if (st === 'rejected') {
+              setActiveCall(null);
+              notify('Qarşı tərəf zəngi rədd etdi', 'info');
+            } else if (st === 'ended') {
+              setActiveCall(null);
+              notify('Zəng bitdi', 'info');
+            }
+          }
+        }
+
+        const openIncoming = incomingCallRef.current;
+        if (openIncoming?.id) {
+          const { data: incRow, error: incErr } = await client
+            .from('calls')
+            .select('id, status')
+            .eq('id', openIncoming.id)
+            .maybeSingle();
+          if (incErr) {
+            reportSupabaseError(incErr, 'calls.poll_incoming_status');
+          } else if (active && incRow && String(incRow.status || '') !== 'ringing') {
+            setIncomingCall(null);
+          }
+        } else if (!openActiveCall) {
+          const { data: ringingRows, error: ringingErr } = await client
+            .from('calls')
+            .select(
+              'id, caller_id, caller_name, caller_avatar, receiver_id, call_type, room_id, status, created_at'
+            )
+            .eq('receiver_id', currentUserId)
+            .eq('status', 'ringing')
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (ringingErr) {
+            reportSupabaseError(ringingErr, 'calls.poll_ringing');
+          } else if (active && Array.isArray(ringingRows) && ringingRows.length > 0) {
+            const c = ringingRows[0];
+            const createdMs = c.created_at
+              ? new Date(String(c.created_at)).getTime()
+              : Date.now();
+            if (Date.now() - createdMs < 90_000) {
+              setIncomingCall({
+                id: String(c.id || ''),
+                callerId: String(c.caller_id || ''),
+                callerName: String(c.caller_name || 'Zəng edən'),
+                callerAvatar: String(c.caller_avatar || ASSETS.vipAvatar),
+                receiverId: String(c.receiver_id || currentUserId),
+                callType: c.call_type === 'audio' ? 'audio' : 'video',
+                roomId: String(c.room_id || ''),
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore transient call poll error
+      }
+    };
+
+    const callsSyncInterval = window.setInterval(() => {
+      void syncCallsLightweight();
+    }, 5000);
+
     return () => {
       active = false;
+      window.clearInterval(callsSyncInterval);
       if (channel) {
         try {
           void client.removeChannel(channel);
