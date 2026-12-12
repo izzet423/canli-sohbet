@@ -1,52 +1,217 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  Crown,
-  Grid,
-  Heart,
+  Gift,
   MessageCircle,
   UserPlus,
   X,
 } from 'lucide-react';
-import { ASSETS } from '../data/seedData';
-import type { FeedPost, UserProfile } from '../types/pultok';
+import { ASSETS, GIFT_CATALOG } from '../data/seedData';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  fetchUserBookmarks,
+  fetchUserFollowConnections,
+  fetchUserReceivedGiftNotifications,
+} from '../lib/supabaseSync';
+import type {
+  FeedPost,
+  GiftDefinition,
+  GiftLogEntry,
+  StoryItem,
+  UserProfile,
+} from '../types/pultok';
+import { GiftDrawerSheet } from './GiftDrawerSheet';
+import {
+  buildReceivedGiftShowcase,
+  FollowListModal,
+  Profile4TabShowcase,
+  ProfileShowcaseTab,
+  VipProfileBannerAndIdentity,
+  VipProfileStatsRow,
+} from './ProfileSocialShared';
 
 interface PublicProfileModalProps {
   user: UserProfile | null;
   posts: FeedPost[];
+  allUsers?: UserProfile[];
+  currentUserCoins?: number;
+  currentUserId?: string;
+  myFollowingIds?: string[];
+  stories?: StoryItem[];
+  giftLogs?: GiftLogEntry[];
+  giftCatalog?: GiftDefinition[];
   isSelf: boolean;
   isFollowing: boolean;
   onClose: () => void;
   onToggleFollow: (userId: string, fullName: string) => void;
   onSendMessage: (userId: string) => void;
+  onSendGift?: (
+    targetUser: UserProfile,
+    gift: GiftDefinition
+  ) => boolean | Promise<boolean>;
   onSelectPost: (postId: string) => void;
-}
-
-function formatStat(num: number): string {
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(num);
+  onSelectUserProfile?: (userId: string, fallbackName?: string) => void;
+  onOpenWallet?: () => void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   user,
   posts,
+  allUsers = [],
+  currentUserCoins = 0,
+  currentUserId = '',
+  myFollowingIds = [],
+  stories = [],
+  giftLogs = [],
+  giftCatalog = GIFT_CATALOG,
   isSelf,
   isFollowing,
   onClose,
   onToggleFollow,
   onSendMessage,
+  onSendGift,
   onSelectPost,
+  onSelectUserProfile,
+  onOpenWallet,
+  onNotify,
 }) => {
+  // All hooks strictly at the top before any conditional return
+  const [contentTab, setContentTab] = useState<ProfileShowcaseTab>('posts');
+  const [copiedUsername, setCopiedUsername] = useState(false);
+  const [isGiftSheetOpen, setIsGiftSheetOpen] = useState(false);
+  const [previewStory, setPreviewStory] = useState<StoryItem | null>(null);
+  const [remoteFollows, setRemoteFollows] = useState<{
+    followerIds: string[];
+    followingIds: string[];
+  }>({ followerIds: [], followingIds: [] });
+  const [remoteBookmarkedIds, setRemoteBookmarkedIds] = useState<string[]>([]);
+  const [remoteGiftNotifs, setRemoteGiftNotifs] = useState<
+    Array<{
+      id: string;
+      senderName: string;
+      title: string;
+      body: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [followModalState, setFollowModalState] = useState<{
+    isOpen: boolean;
+    tab: 'following' | 'followers';
+    loading: boolean;
+  }>({
+    isOpen: false,
+    tab: 'followers',
+    loading: false,
+  });
+
+  const targetUserId = user?.id || '';
+
+  useEffect(() => {
+    if (!targetUserId) return;
+    setContentTab('posts');
+    setIsGiftSheetOpen(false);
+    setPreviewStory(null);
+    setCopiedUsername(false);
+
+    if (!isSupabaseConfigured) {
+      setRemoteFollows({ followerIds: [], followingIds: [] });
+      setRemoteBookmarkedIds([]);
+      setRemoteGiftNotifs([]);
+      return;
+    }
+
+    let cancelled = false;
+    Promise.all([
+      fetchUserFollowConnections(targetUserId),
+      fetchUserBookmarks(targetUserId),
+      fetchUserReceivedGiftNotifications(targetUserId),
+    ])
+      .then(([connections, bookmarks, giftNotifs]) => {
+        if (cancelled) return;
+        setRemoteFollows(connections);
+        setRemoteBookmarkedIds(bookmarks);
+        setRemoteGiftNotifs(giftNotifs);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetUserId]);
+
+  const safePosts = useMemo(() => (Array.isArray(posts) ? posts : []), [posts]);
+
+  const authoredPosts = useMemo(
+    () => (targetUserId ? safePosts.filter((p) => p.authorId === targetUserId) : []),
+    [safePosts, targetUserId]
+  );
+
+  const likedPosts = useMemo(
+    () =>
+      targetUserId
+        ? safePosts.filter((p) => p.likedByIds?.includes(targetUserId))
+        : [],
+    [safePosts, targetUserId]
+  );
+
+  const bookmarkedPosts = useMemo(() => {
+    const bookmarkSet = new Set(remoteBookmarkedIds);
+    return safePosts.filter((p) => bookmarkSet.has(p.id));
+  }, [safePosts, remoteBookmarkedIds]);
+
+  const receivedGifts = useMemo(() => {
+    if (!user) return [];
+    return buildReceivedGiftShowcase(user, giftLogs, remoteGiftNotifs);
+  }, [user, giftLogs, remoteGiftNotifs]);
+
+  const activeStory = useMemo(
+    () =>
+      targetUserId
+        ? (Array.isArray(stories) ? stories : []).find(
+            (s) => s.userId === targetUserId && (s.mediaUrl || s.noteText)
+          ) || null
+        : null,
+    [stories, targetUserId]
+  );
+
   if (!user) return null;
 
-  const userPosts = (Array.isArray(posts) ? posts : []).filter(
-    (p) => p.authorId === user.id
+  const effectiveFollowingCount = Math.max(
+    user.followingCount || 0,
+    remoteFollows.followingIds.length
   );
+  const effectiveFollowersCount = Math.max(
+    user.followersCount || 0,
+    remoteFollows.followerIds.length
+  );
+  const effectiveLikesCount = Math.max(
+    user.likesCount || 0,
+    authoredPosts.reduce((sum, p) => sum + (p.likesCount || 0), 0)
+  );
+
+  const handleCopyUsername = () => {
+    const text = `@${user.username}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    setCopiedUsername(true);
+    onNotify?.(`${text} kopyalandı!`, 'success');
+    window.setTimeout(() => setCopiedUsername(false), 2000);
+  };
+
+  const handleOpenFollowList = async (tab: 'following' | 'followers') => {
+    setFollowModalState({ isOpen: true, tab, loading: isSupabaseConfigured });
+    if (isSupabaseConfigured) {
+      const res = await fetchUserFollowConnections(user.id);
+      setRemoteFollows(res);
+      setFollowModalState((prev) => ({ ...prev, loading: false }));
+    }
+  };
 
   return (
     <div
-      className="fixed inset-0 z-[85] bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+      className="fixed inset-0 z-[85] bg-black/82 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -54,163 +219,208 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-lg max-h-[88dvh] rounded-t-3xl md:rounded-3xl bg-[#111626] border-t md:border border-white/15 flex flex-col overflow-hidden animate-sheet-up shadow-2xl"
+        className="w-full md:max-w-lg max-h-[90dvh] rounded-t-3xl md:rounded-3xl bg-[#0B0F19] border-t md:border border-amber-400/20 flex flex-col overflow-hidden animate-sheet-up shadow-[0_24px_60px_rgba(0,0,0,0.85)]"
       >
-        <header className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+        {/* Top VIP Glass Bar */}
+        <header className="px-4 py-3 border-b border-white/10 bg-[#0B0F19]/92 backdrop-blur-lg flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)] shrink-0" />
             <span className="font-display text-sm sm:text-base font-extrabold text-white truncate">
               @{user.username}
             </span>
-            {user.isVip && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-300 text-[10px] font-extrabold inline-flex items-center gap-1">
-                <Crown className="w-3 h-3" />
-                VIP
-              </span>
-            )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Bağla"
-            className="min-w-[40px] min-h-[40px] rounded-xl bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="min-w-[40px] min-h-[40px] rounded-xl bg-white/8 hover:bg-white/14 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 pb-[max(20px,env(safe-area-inset-bottom))] space-y-5">
-          <div className="flex flex-col items-center text-center space-y-3">
-            <div className="relative">
-              <div className="w-22 h-22 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500 shadow-lg">
+        <div className="flex-1 overflow-y-auto p-4 pb-[max(24px,env(safe-area-inset-bottom))] space-y-5">
+          {/* 1. VIP Aurora Cover + Glowing Neon Avatar + VIP Lv + Copyable @username + Colored Bio + Links */}
+          <VipProfileBannerAndIdentity
+            user={user}
+            isSelf={false}
+            activeStory={activeStory}
+            copiedUsername={copiedUsername}
+            onCopyUsername={handleCopyUsername}
+            onOpenStoryPreview={(story) => setPreviewStory(story)}
+          />
+
+          {/* 2. Glassmorphism Statistics Row */}
+          <VipProfileStatsRow
+            followingCount={effectiveFollowingCount}
+            followersCount={effectiveFollowersCount}
+            likesCount={effectiveLikesCount}
+            onOpenFollowList={handleOpenFollowList}
+          />
+
+          {/* 3. Action Buttons: İzlə / Mesaj Yaz / Hədiyyə Göndər */}
+          {!isSelf && (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleFollow(user.id, user.fullName)}
+                className={`min-h-[46px] px-2 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                  isFollowing
+                    ? 'bg-white/10 border border-white/18 text-white hover:bg-white/16'
+                    : 'bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 text-slate-950 shadow-lg shadow-rose-500/20 hover:brightness-105'
+                }`}
+              >
+                {isFollowing ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>İzlənilir</span>
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="w-4 h-4 shrink-0" />
+                    <span>İzlə</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSendMessage(user.id);
+                }}
+                className="min-h-[46px] px-2 rounded-2xl bg-white/10 hover:bg-white/16 border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4 text-cyan-300 shrink-0" />
+                <span>Mesaj Yaz</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsGiftSheetOpen(true)}
+                className="min-h-[46px] px-2 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/25 hover:brightness-105 whitespace-nowrap"
+              >
+                <Gift className="w-4 h-4 shrink-0" />
+                <span>Hədiyyə</span>
+              </button>
+            </div>
+          )}
+
+          {/* 4. 4-Tab Modern Showcase (Paylaşımlar, Bəyəndiklərim, Əlfəcinlər, Hədiyyələr) */}
+          <Profile4TabShowcase
+            activeTab={contentTab}
+            onChangeTab={setContentTab}
+            authoredPosts={authoredPosts}
+            likedPosts={likedPosts}
+            bookmarkedPosts={bookmarkedPosts}
+            receivedGifts={receivedGifts}
+            isSelf={isSelf}
+            onSelectPost={(postId) => {
+              onClose();
+              onSelectPost(postId);
+            }}
+            onSendGiftClick={!isSelf ? () => setIsGiftSheetOpen(true) : undefined}
+          />
+        </div>
+      </div>
+
+      {/* Direct VIP Gift Sheet */}
+      {!isSelf && (
+        <GiftDrawerSheet
+          isOpen={isGiftSheetOpen}
+          recipientName={user.fullName}
+          coins={currentUserCoins}
+          gifts={giftCatalog}
+          onClose={() => setIsGiftSheetOpen(false)}
+          onSendGift={async (gift) => {
+            if (!onSendGift) return false;
+            return onSendGift(user, gift);
+          }}
+          onOpenWallet={() => {
+            setIsGiftSheetOpen(false);
+            onClose();
+            onOpenWallet?.();
+          }}
+        />
+      )}
+
+      {/* Followers / Following List Modal */}
+      <FollowListModal
+        isOpen={followModalState.isOpen}
+        initialTab={followModalState.tab}
+        targetName={user.fullName}
+        followingIds={remoteFollows.followingIds}
+        followerIds={remoteFollows.followerIds}
+        allUsers={allUsers}
+        myFollowingIds={myFollowingIds}
+        currentUserId={currentUserId}
+        loading={followModalState.loading}
+        onClose={() =>
+          setFollowModalState((prev) => ({ ...prev, isOpen: false }))
+        }
+        onSelectUser={(uid, name) => {
+          onSelectUserProfile?.(uid, name);
+        }}
+        onToggleFollow={onToggleFollow}
+      />
+
+      {/* Active Story Preview Modal */}
+      {previewStory && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setPreviewStory(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-amber-400/35 bg-[#121728] overflow-hidden shadow-2xl"
+          >
+            <div className="px-4 py-3 flex items-center justify-between border-b border-white/10">
+              <div className="flex items-center gap-2">
                 <img
                   src={user.avatarUrl || ASSETS.vipAvatar}
                   alt={user.fullName}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full rounded-full object-cover border-2 border-[#111626]"
+                  className="w-8 h-8 rounded-full object-cover border border-amber-300"
                 />
+                <span className="text-xs font-extrabold text-white">
+                  {user.fullName} · Status
+                </span>
               </div>
-              {user.isOnline && (
-                <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-[#111626]" />
-              )}
+              <button
+                type="button"
+                onClick={() => setPreviewStory(null)}
+                aria-label="Bağla"
+                className="w-8 h-8 rounded-lg bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-
-            <div>
-              <h3 className="font-display text-lg font-extrabold text-white">
-                {user.fullName}
-              </h3>
-              <p className="text-xs text-slate-300 mt-1 max-w-xs leading-relaxed">
-                {user.bio || 'PulTok yaradıcısı ✨'}
+            {previewStory.mediaUrl ? (
+              previewStory.mediaType === 'video' ? (
+                <video
+                  src={previewStory.mediaUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[65dvh] object-contain bg-black"
+                />
+              ) : (
+                <img
+                  src={previewStory.mediaUrl}
+                  alt={previewStory.noteText || 'Status'}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[65dvh] object-contain bg-black"
+                />
+              )
+            ) : null}
+            {previewStory.noteText && (
+              <p className="p-4 text-xs sm:text-sm font-semibold text-amber-100 text-center">
+                {previewStory.noteText}
               </p>
-            </div>
-
-            <div className="w-full max-w-xs grid grid-cols-3 divide-x divide-white/10 py-1.5">
-              <div>
-                <p className="font-mono-num text-base font-extrabold text-white">
-                  {formatStat(user.followingCount)}
-                </p>
-                <p className="text-[11px] text-slate-400">İzləmə</p>
-              </div>
-              <div>
-                <p className="font-mono-num text-base font-extrabold text-white">
-                  {formatStat(user.followersCount)}
-                </p>
-                <p className="text-[11px] text-slate-400">İzləyici</p>
-              </div>
-              <div>
-                <p className="font-mono-num text-base font-extrabold text-white">
-                  {formatStat(user.likesCount)}
-                </p>
-                <p className="text-[11px] text-slate-400">Bəyənmə</p>
-              </div>
-            </div>
-
-            {!isSelf && (
-              <div className="w-full max-w-xs grid grid-cols-2 gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onToggleFollow(user.id, user.fullName)}
-                  className={`min-h-[44px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                    isFollowing
-                      ? 'bg-white/10 border border-white/15 text-white hover:bg-white/15'
-                      : 'bg-gradient-to-r from-rose-500 to-amber-400 text-slate-950 shadow-lg'
-                  }`}
-                >
-                  {isFollowing ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-400" />
-                      <span>İzlənilir</span>
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="w-4 h-4" />
-                      <span>İzlə</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSendMessage(user.id);
-                  }}
-                  className="min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4 text-amber-300" />
-                  <span>Mesaj Yaz</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300 border-b border-white/10 pb-2">
-              <Grid className="w-4 h-4 text-amber-300" />
-              <span>Paylaşımlar ({userPosts.length})</span>
-            </div>
-
-            {userPosts.length === 0 ? (
-              <p className="text-center text-xs text-slate-500 py-8">
-                Bu istifadəçinin hələ paylaşımı yoxdur.
-              </p>
-            ) : (
-              <div className="grid grid-cols-3 gap-1.5">
-                {userPosts.map((post) => (
-                  <button
-                    key={post.id}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onSelectPost(post.id);
-                    }}
-                    className="relative aspect-[3/4] rounded-xl overflow-hidden bg-[#0A0F1D] cursor-pointer group"
-                  >
-                    {post.mediaType === 'video' ? (
-                      <video
-                        src={post.mediaUrl}
-                        muted
-                        playsInline
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <img
-                        src={post.mediaUrl}
-                        alt={post.caption}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                      />
-                    )}
-                    <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/80 to-transparent flex items-center gap-1 text-[11px] font-bold text-white tabular-nums">
-                      <Heart className="w-3 h-3 fill-white" />
-                      <span>{formatStat(post.likesCount)}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
             )}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

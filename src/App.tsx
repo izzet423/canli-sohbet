@@ -100,6 +100,7 @@ import {
   syncUpdateDmMessage,
   syncUpdateLiveRoomPkState,
   syncUpdateLiveRoomSettings,
+  syncUpdateProfileExtras,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
   syncUpsertPost,
@@ -132,6 +133,7 @@ import type {
   PkBattleState,
   PlatformIntegrationsConfig,
   PostReportItem,
+  ProfileSocialLinks,
   SiteSettings,
   StoryItem,
   SupportMessageItem,
@@ -359,6 +361,7 @@ export default function App() {
   const [createInitialStep, setCreateInitialStep] =
     useState<CreateModalStep>('menu');
   const [isWalletOpen, setIsWalletOpen] = useState(false);
+  const [walletInitialTab, setWalletInitialTab] = useState<'buy' | 'withdraw'>('buy');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAuthGateModalOpen, setIsAuthGateModalOpen] = useState(false);
   const [isResetPasswordOpen, setIsResetPasswordOpen] = useState(false);
@@ -2482,6 +2485,73 @@ export default function App() {
     notify('Profil şəkli yeniləndi!', 'success');
   };
 
+  const handleUpdateProfileExtras = (updates: {
+    bio?: string;
+    coverUrl?: string;
+    socialLinks?: ProfileSocialLinks;
+  }) => {
+    if (!profile) return;
+    let cleanedBio = profile.bio;
+    if (updates.bio !== undefined) {
+      if (updates.bio.trim()) {
+        const moderated = validateAndModerateText(updates.bio, 'Bio', 'profile_bio');
+        if (!moderated) return;
+        cleanedBio = moderated;
+      } else {
+        cleanedBio = '';
+      }
+    }
+    const updatedSelf: UserProfile = {
+      ...profile,
+      bio: cleanedBio,
+      coverUrl:
+        updates.coverUrl !== undefined
+          ? sanitizeSafeUrl(updates.coverUrl) || profile.coverUrl
+          : profile.coverUrl,
+      socialLinks:
+        updates.socialLinks !== undefined
+          ? updates.socialLinks
+          : profile.socialLinks,
+    };
+    setProfile(updatedSelf);
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.id === profile.id ? updatedSelf : u))
+    );
+    void syncUpdateProfileExtras(profile.id, {
+      bio: updates.bio !== undefined ? cleanedBio : undefined,
+      coverUrl: updates.coverUrl,
+      socialLinks: updates.socialLinks,
+    });
+  };
+
+  const handleSendProfileGift = async (
+    targetUser: UserProfile,
+    gift: GiftDefinition
+  ): Promise<boolean> => {
+    if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
+    const ok = await executeSecureGiftTransfer(
+      gift,
+      targetUser.id,
+      targetUser.fullName,
+      'VIP Profil'
+    );
+    if (!ok) return false;
+
+    if (targetUser.id !== profile.id) {
+      void syncInsertNotification({
+        userId: targetUser.id,
+        actorId: profile.id,
+        actorName: profile.fullName,
+        actorAvatarUrl: profile.avatarUrl,
+        type: 'gift',
+        title: `${profile.fullName} sənə hədiyyə göndərdi`,
+        body: `${gift.emoji} ${gift.name} (${gift.cost} Sikkə) · VIP Profil`,
+      });
+    }
+    notify(`${targetUser.fullName} üçün ${gift.name} göndərildi!`, 'success');
+    return true;
+  };
+
   // Section 2: Voice Room Handlers (Read-Merge-Write against Supabase so concurrent real users never overwrite each other)
   const syncRoomSeatsAtomically = (
     roomId: string,
@@ -3623,13 +3693,26 @@ export default function App() {
             <ProfileView
               profile={profile}
               posts={visibleFeedPosts}
+              allUsers={safePlatformUsers}
+              followingIds={safeFollowingIds}
+              stories={safeStories}
+              giftLogs={safeGiftLogs}
               siteSettings={siteSettings}
               canAccessAdmin={isAdmin}
               hideAds={isApkMode}
-              onOpenWallet={() => setIsWalletOpen(true)}
+              onOpenWallet={(tab) => {
+                setWalletInitialTab(tab || 'buy');
+                setIsWalletOpen(true);
+              }}
               onAddTestCoins={handleAddTestCoins}
               onOpenAuthModal={() => setIsAuthOpen(true)}
               onUpdateAvatar={handleUpdateAvatar}
+              onUpdateProfileExtras={handleUpdateProfileExtras}
+              onCreateStory={handleUpdateMyStory}
+              onToggleFollow={handleToggleFollow}
+              onOpenPublicProfile={(userId, fallbackName) =>
+                setPublicProfileTarget({ userId, fallbackName })
+              }
               onNotify={notify}
               onSelectPost={(postId) => {
                 setFocusPostId(postId);
@@ -3756,6 +3839,13 @@ export default function App() {
         <PublicProfileModal
           user={resolvedPublicProfileUser}
           posts={safePosts}
+          allUsers={safePlatformUsers}
+          currentUserCoins={activeProfile.coins}
+          currentUserId={profile?.id || ''}
+          myFollowingIds={safeFollowingIds}
+          stories={safeStories}
+          giftLogs={safeGiftLogs}
+          giftCatalog={safeGiftCatalog}
           isSelf={Boolean(
             profile &&
               resolvedPublicProfileUser &&
@@ -3774,11 +3864,21 @@ export default function App() {
             setActiveTab('inbox');
             handleSelectChatFriend(userId);
           }}
+          onSendGift={handleSendProfileGift}
           onSelectPost={(postId) => {
             setPublicProfileTarget(null);
             setFocusPostId(postId);
             setActiveTab('home');
           }}
+          onSelectUserProfile={(userId, fallbackName) =>
+            setPublicProfileTarget({ userId, fallbackName })
+          }
+          onOpenWallet={() => {
+            if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
+            setWalletInitialTab('buy');
+            setIsWalletOpen(true);
+          }}
+          onNotify={notify}
         />
       </ErrorBoundary>
 
@@ -3809,7 +3909,11 @@ export default function App() {
         >
           <WalletModal
             isOpen={isWalletOpen}
-            onClose={() => setIsWalletOpen(false)}
+            initialTab={walletInitialTab}
+            onClose={() => {
+              setIsWalletOpen(false);
+              setWalletInitialTab('buy');
+            }}
             profile={profile}
             paymentSettings={paymentSettings}
             coinPackages={safeCoinPackages}

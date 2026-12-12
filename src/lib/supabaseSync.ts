@@ -8,6 +8,7 @@ import type {
   LiveStreamRoom,
   PaymentReceiptRequest,
   PkBattleState,
+  ProfileSocialLinks,
   RoomChatMessage,
   StoryItem,
   UserProfile,
@@ -47,8 +48,55 @@ export function reportSupabaseError(
   });
 }
 
+const PROFILE_EXTRAS_KEY = 'pultok_profile_extras_v1';
+
+interface ProfileExtrasRecord {
+  coverUrl?: string;
+  socialLinks?: ProfileSocialLinks;
+}
+
+function readProfileExtrasMap(): Record<string, ProfileExtrasRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PROFILE_EXTRAS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, ProfileExtrasRecord>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeProfileExtras(userId: string, extras: ProfileExtrasRecord) {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    const current = readProfileExtrasMap();
+    current[userId] = { ...(current[userId] || {}), ...extras };
+    window.localStorage.setItem(PROFILE_EXTRAS_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function normalizeSocialLinks(raw: unknown): ProfileSocialLinks | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const links: ProfileSocialLinks = {};
+  if (obj.instagram) links.instagram = sanitizeText(String(obj.instagram), 120);
+  if (obj.tiktok) links.tiktok = sanitizeText(String(obj.tiktok), 120);
+  if (obj.youtube) links.youtube = sanitizeText(String(obj.youtube), 120);
+  if (obj.website) {
+    const safe = sanitizeSafeUrl(String(obj.website));
+    if (safe) links.website = safe;
+  }
+  return Object.keys(links).length > 0 ? links : undefined;
+}
+
 // Row <-> Domain Mappers
 export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
+  const id = String(row.id || '');
   const email = String(row.email || '');
   const rawRole = String(row.role || 'user');
   const role =
@@ -57,14 +105,19 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
       : rawRole === 'owner' || rawRole === 'superadmin' || rawRole === 'admin'
       ? rawRole
       : 'user';
+  const cachedExtras = id ? readProfileExtrasMap()[id] : undefined;
+  const rowCover = row.cover_url ? sanitizeSafeUrl(String(row.cover_url)) : '';
+  const rowLinks = normalizeSocialLinks(row.social_links);
 
   return {
-    id: String(row.id || ''),
+    id,
     email,
     fullName: String(row.full_name || 'İstifadəçi'),
     username: String(row.username || 'istifadeci'),
     bio: String(row.bio || ''),
     avatarUrl: String(row.avatar_url || ASSETS.vipAvatar),
+    coverUrl: rowCover || cachedExtras?.coverUrl || undefined,
+    socialLinks: rowLinks || cachedExtras?.socialLinks || undefined,
     coins: Number(row.coins ?? 1000),
     withdrawableCoins: Number(row.withdrawable_coins ?? 0),
     diamonds: Number(row.diamonds ?? 0),
@@ -459,11 +512,74 @@ export function mapCoinOrderToRow(order: PaymentReceiptRequest) {
 
 // Safe DB Operations (No-op gracefully if Supabase env vars aren't configured yet)
 export async function syncUpsertProfile(p: UserProfile) {
+  if (p.id && (p.coverUrl || p.socialLinks)) {
+    writeProfileExtras(p.id, {
+      coverUrl: p.coverUrl,
+      socialLinks: p.socialLinks,
+    });
+  }
   if (!supabase) return;
   const { error } = await supabase
     .from('profiles')
     .upsert(mapProfileToRow(p), { onConflict: 'id' });
   if (error) reportSupabaseError(error, 'profiles.upsert');
+}
+
+export async function syncUpdateProfileExtras(
+  userId: string,
+  updates: {
+    bio?: string;
+    coverUrl?: string;
+    socialLinks?: ProfileSocialLinks;
+  }
+) {
+  if (!userId) return;
+  writeProfileExtras(userId, {
+    ...(updates.coverUrl !== undefined ? { coverUrl: updates.coverUrl } : {}),
+    ...(updates.socialLinks !== undefined
+      ? { socialLinks: updates.socialLinks }
+      : {}),
+  });
+  if (!supabase) return;
+
+  if (updates.bio !== undefined) {
+    const { error: bioErr } = await supabase
+      .from('profiles')
+      .update({
+        bio: sanitizeText(updates.bio, 300),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', userId);
+    if (bioErr) reportSupabaseError(bioErr, 'profiles.update_bio');
+  }
+
+  const optionalPayload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (updates.coverUrl !== undefined) {
+    optionalPayload.cover_url = sanitizeSafeUrl(updates.coverUrl) || null;
+  }
+  if (updates.socialLinks !== undefined) {
+    optionalPayload.social_links = updates.socialLinks || null;
+  }
+  if (Object.keys(optionalPayload).length > 1) {
+    const { error } = await supabase
+      .from('profiles')
+      .update(optionalPayload)
+      .eq('id', userId);
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (
+        msg.includes('column') ||
+        msg.includes('schema cache') ||
+        error.code === '42703' ||
+        error.code === 'PGRST204'
+      ) {
+        return;
+      }
+      reportSupabaseError(error, 'profiles.update_extras');
+    }
+  }
 }
 
 export async function syncDeleteProfile(userId: string) {
@@ -928,7 +1044,7 @@ export function mergeRoomSeatsIntoRooms(
 // Storage Media Upload (Supabase 'media' bucket) -> returns short public URL
 export async function uploadMediaToSupabaseStorage(
   file: File | Blob,
-  folder: 'posts' | 'stories' | 'chat' | 'direct_messages' | 'avatars' = 'posts'
+  folder: 'posts' | 'stories' | 'chat' | 'direct_messages' | 'avatars' | 'covers' = 'posts'
 ): Promise<string> {
   if (!supabase) {
     throw new Error('Supabase bağlantısı aktiv deyil.');
@@ -1138,6 +1254,75 @@ export async function syncMarkAllNotificationsRead(userId: string) {
 }
 
 // Follows Sync
+export async function fetchUserFollowConnections(userId: string): Promise<{
+  followerIds: string[];
+  followingIds: string[];
+}> {
+  if (!supabase || !userId) {
+    return { followerIds: [], followingIds: [] };
+  }
+  try {
+    const [followersRes, followingRes] = await Promise.all([
+      supabase
+        .from('follows')
+        .select('follower_id')
+        .eq('following_id', userId)
+        .limit(200),
+      supabase
+        .from('follows')
+        .select('following_id')
+        .eq('follower_id', userId)
+        .limit(200),
+    ]);
+    const followerIds = Array.isArray(followersRes.data)
+      ? followersRes.data
+          .map((r) => String((r as { follower_id?: string }).follower_id || ''))
+          .filter(Boolean)
+      : [];
+    const followingIds = Array.isArray(followingRes.data)
+      ? followingRes.data
+          .map((r) => String((r as { following_id?: string }).following_id || ''))
+          .filter(Boolean)
+      : [];
+    return { followerIds, followingIds };
+  } catch {
+    return { followerIds: [], followingIds: [] };
+  }
+}
+
+export async function fetchUserReceivedGiftNotifications(
+  userId: string
+): Promise<
+  Array<{
+    id: string;
+    senderName: string;
+    title: string;
+    body: string;
+    createdAt: string;
+  }>
+> {
+  if (!supabase || !userId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('id, actor_name, title, body, created_at')
+      .eq('user_id', userId)
+      .eq('type', 'gift')
+      .order('created_at', { ascending: false })
+      .limit(40);
+    if (error || !Array.isArray(data)) return [];
+    return data.map((r) => ({
+      id: String(r.id || ''),
+      senderName: String(r.actor_name || 'VIP İstifadəçi'),
+      title: String(r.title || ''),
+      body: String(r.body || ''),
+      createdAt: r.created_at ? String(r.created_at) : 'Bu yaxınlarda',
+    }));
+  } catch {
+    return [];
+  }
+}
+
 export async function syncToggleFollowRow(
   followerId: string,
   followingId: string,

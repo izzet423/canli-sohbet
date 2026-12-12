@@ -22,6 +22,13 @@ export interface GiftCelebrationEvent {
 
 export type UserRole = 'owner' | 'superadmin' | 'admin' | 'user';
 
+export interface ProfileSocialLinks {
+  instagram?: string;
+  tiktok?: string;
+  youtube?: string;
+  website?: string;
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -29,6 +36,8 @@ export interface UserProfile {
   username: string;
   bio: string;
   avatarUrl: string;
+  coverUrl?: string;
+  socialLinks?: ProfileSocialLinks;
   coins: number;
   withdrawableCoins: number;
   diamonds: number;

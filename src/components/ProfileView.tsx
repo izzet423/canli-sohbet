@@ -1,53 +1,92 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Bookmark,
+  ArrowUpRight,
   Camera,
   Check,
   Coins,
-  Copy,
   Edit3,
   FileText,
   Gem,
-  Grid,
-  Heart,
+  Globe,
+  Image as ImageIcon,
+  Instagram,
   Loader2,
   Megaphone,
   Plus,
+  Send,
   ShieldCheck,
+  Sparkles,
   UserPlus,
+  Video,
   Wallet,
   X,
+  Youtube,
 } from 'lucide-react';
+import { ASSETS, COINS_PER_AZN } from '../data/seedData';
 import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
-import type { FeedPost, SiteSettings, UserProfile } from '../types/pultok';
+import {
+  fetchUserBookmarks,
+  fetchUserFollowConnections,
+  fetchUserReceivedGiftNotifications,
+  uploadMediaToSupabaseStorage,
+} from '../lib/supabaseSync';
+import type {
+  FeedPost,
+  GiftLogEntry,
+  ProfileSocialLinks,
+  SiteSettings,
+  StoryItem,
+  UserProfile,
+} from '../types/pultok';
+import {
+  buildReceivedGiftShowcase,
+  FollowListModal,
+  Profile4TabShowcase,
+  ProfileShowcaseTab,
+  VipProfileBannerAndIdentity,
+  VipProfileStatsRow,
+} from './ProfileSocialShared';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface ProfileViewProps {
   profile: UserProfile;
   posts: FeedPost[];
+  allUsers?: UserProfile[];
+  followingIds?: string[];
+  stories?: StoryItem[];
+  giftLogs?: GiftLogEntry[];
   siteSettings?: SiteSettings;
   canAccessAdmin?: boolean;
   hideAds?: boolean;
-  onOpenWallet: () => void;
+  onOpenWallet: (tab?: 'buy' | 'withdraw') => void;
   onAddTestCoins: () => void;
   onOpenAuthModal: () => void;
   onUpdateAvatar?: (avatarUrl: string) => void;
+  onUpdateProfileExtras?: (updates: {
+    bio?: string;
+    coverUrl?: string;
+    socialLinks?: ProfileSocialLinks;
+  }) => void;
+  onCreateStory?: (payload: {
+    noteText: string;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video';
+  }) => boolean;
+  onToggleFollow?: (userId: string, fullName: string) => void;
+  onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   onSelectPost: (postId: string) => void;
   onOpenAdminPanel?: () => void;
 }
 
-function formatStat(num: number): string {
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(num);
-}
-
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   posts,
+  allUsers = [],
+  followingIds = [],
+  stories = [],
+  giftLogs = [],
   siteSettings,
   canAccessAdmin,
   hideAds = false,
@@ -55,14 +94,99 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAddTestCoins,
   onOpenAuthModal,
   onUpdateAvatar,
+  onUpdateProfileExtras,
+  onCreateStory,
+  onToggleFollow,
+  onOpenPublicProfile,
   onNotify,
   onSelectPost,
   onOpenAdminPanel,
 }) => {
-  const [contentTab, setContentTab] = useState<'mine' | 'bookmarked' | 'liked'>('mine');
+  const [contentTab, setContentTab] = useState<ProfileShowcaseTab>('posts');
   const [isRulesOpen, setIsRulesOpen] = useState(false);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [isMediaSheetOpen, setIsMediaSheetOpen] = useState(false);
+  const [isEditExtrasOpen, setIsEditExtrasOpen] = useState(false);
+  const [isStoryPreviewOpen, setIsStoryPreviewOpen] = useState(false);
+
+  const [uploadingTarget, setUploadingTarget] = useState<
+    'avatar' | 'cover' | 'story' | null
+  >(null);
+  const [storyNoteInput, setStoryNoteInput] = useState('');
+  const [copiedUsername, setCopiedUsername] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+
+  const [bioDraft, setBioDraft] = useState(profile.bio || '');
+  const [instagramDraft, setInstagramDraft] = useState(
+    profile.socialLinks?.instagram || ''
+  );
+  const [tiktokDraft, setTiktokDraft] = useState(profile.socialLinks?.tiktok || '');
+  const [youtubeDraft, setYoutubeDraft] = useState(
+    profile.socialLinks?.youtube || ''
+  );
+  const [websiteDraft, setWebsiteDraft] = useState(
+    profile.socialLinks?.website || ''
+  );
+
+  const [remoteBookmarkedIds, setRemoteBookmarkedIds] = useState<string[]>([]);
+  const [remoteFollows, setRemoteFollows] = useState<{
+    followerIds: string[];
+    followingIds: string[];
+  }>({ followerIds: [], followingIds: [] });
+  const [remoteGiftNotifs, setRemoteGiftNotifs] = useState<
+    Array<{
+      id: string;
+      senderName: string;
+      title: string;
+      body: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [followModalState, setFollowModalState] = useState<{
+    isOpen: boolean;
+    tab: 'following' | 'followers';
+    loading: boolean;
+  }>({
+    isOpen: false,
+    tab: 'followers',
+    loading: false,
+  });
+
+  useEffect(() => {
+    setBioDraft(profile.bio || '');
+    setInstagramDraft(profile.socialLinks?.instagram || '');
+    setTiktokDraft(profile.socialLinks?.tiktok || '');
+    setYoutubeDraft(profile.socialLinks?.youtube || '');
+    setWebsiteDraft(profile.socialLinks?.website || '');
+  }, [
+    profile.id,
+    profile.bio,
+    profile.socialLinks?.instagram,
+    profile.socialLinks?.tiktok,
+    profile.socialLinks?.youtube,
+    profile.socialLinks?.website,
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!profile.id || !isSupabaseConfigured) return;
+
+    Promise.all([
+      fetchUserBookmarks(profile.id),
+      fetchUserFollowConnections(profile.id),
+      fetchUserReceivedGiftNotifications(profile.id),
+    ])
+      .then(([bookmarks, connections, giftNotifs]) => {
+        if (cancelled) return;
+        setRemoteBookmarkedIds(bookmarks);
+        setRemoteFollows(connections);
+        setRemoteGiftNotifs(giftNotifs);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.id]);
 
   const isAdminRole =
     canAccessAdmin ??
@@ -71,57 +195,75 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       profile.role === 'admin' ||
       profile.email?.toLowerCase() === 'izzetnovruzov898@gmail.com');
 
-  const safePosts = Array.isArray(posts) ? posts : [];
-  const myPosts = safePosts.filter((p) => p.authorId === profile.id);
-  const bookmarkedPosts = safePosts.filter((p) => p.isBookmarked);
-  const likedPosts = safePosts.filter((p) => p.isLiked);
+  const safePosts = useMemo(() => (Array.isArray(posts) ? posts : []), [posts]);
 
-  const visiblePosts =
-    contentTab === 'mine'
-      ? myPosts
-      : contentTab === 'bookmarked'
-      ? bookmarkedPosts
-      : likedPosts;
+  const authoredPosts = useMemo(
+    () => safePosts.filter((p) => p.authorId === profile.id),
+    [safePosts, profile.id]
+  );
+
+  const likedPosts = useMemo(
+    () =>
+      safePosts.filter(
+        (p) => p.isLiked || p.likedByIds?.includes(profile.id)
+      ),
+    [safePosts, profile.id]
+  );
+
+  const bookmarkedPosts = useMemo(() => {
+    const bookmarkSet = new Set(remoteBookmarkedIds);
+    return safePosts.filter((p) => p.isBookmarked || bookmarkSet.has(p.id));
+  }, [safePosts, remoteBookmarkedIds]);
+
+  const receivedGifts = useMemo(
+    () => buildReceivedGiftShowcase(profile, giftLogs, remoteGiftNotifs),
+    [profile, giftLogs, remoteGiftNotifs]
+  );
+
+  const activeStory = useMemo(
+    () =>
+      (Array.isArray(stories) ? stories : []).find(
+        (s) => s.userId === profile.id && (s.mediaUrl || s.noteText)
+      ) || null,
+    [stories, profile.id]
+  );
+
+  const mergedFollowingIds = useMemo(
+    () =>
+      Array.from(new Set([...(followingIds || []), ...remoteFollows.followingIds])),
+    [followingIds, remoteFollows.followingIds]
+  );
+
+  const effectiveFollowingCount = Math.max(
+    profile.followingCount || 0,
+    mergedFollowingIds.length
+  );
+  const effectiveFollowersCount = Math.max(
+    profile.followersCount || 0,
+    remoteFollows.followerIds.length
+  );
+  const effectiveLikesCount = useMemo(() => {
+    const postLikes = authoredPosts.reduce((sum, p) => sum + (p.likesCount || 0), 0);
+    return Math.max(profile.likesCount || 0, postLikes);
+  }, [profile.likesCount, authoredPosts]);
+
+  const withdrawableAzn = (
+    (profile.withdrawableCoins || 0) / COINS_PER_AZN
+  ).toFixed(2);
 
   const referralLink =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?ref=${encodeURIComponent(profile.username)}`
       : `https://pultok.com/?ref=${encodeURIComponent(profile.username)}`;
 
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onUpdateAvatar) return;
-
-    const check = await inspectMediaFileForNsfw(file);
-    if (!check.safe) {
-      onNotify?.(check.reason || '18+ və ya uyğunsuz şəkil bloklandı.', 'error');
-      return;
+  const handleCopyUsername = () => {
+    const text = `@${profile.username}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
     }
-
-    if (isSupabaseConfigured) {
-      setUploadingAvatar(true);
-      try {
-        const url = await uploadMediaToSupabaseStorage(file, 'avatars');
-        onUpdateAvatar(url);
-      } catch (err) {
-        onNotify?.(
-          err instanceof Error ? err.message : 'Profil şəkli yüklənmədi.',
-          'error'
-        );
-      } finally {
-        setUploadingAvatar(false);
-      }
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onUpdateAvatar(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setCopiedUsername(true);
+    onNotify?.(`${text} kopyalandı!`, 'success');
+    window.setTimeout(() => setCopiedUsername(false), 2000);
   };
 
   const handleCopyReferral = () => {
@@ -133,121 +275,201 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     window.setTimeout(() => setCopiedRef(false), 2500);
   };
 
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Fayl oxunmadı.'));
+      };
+      reader.onerror = () => reject(new Error('Fayl oxunarkən xəta baş verdi.'));
+      reader.readAsDataURL(file);
+    });
+
+  const uploadOrConvertMedia = async (
+    file: File,
+    folder: 'avatars' | 'covers' | 'stories'
+  ): Promise<string> => {
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      throw new Error(check.reason || '18+ və ya uyğunsuz media bloklandı.');
+    }
+    if (isSupabaseConfigured) {
+      return uploadMediaToSupabaseStorage(file, folder);
+    }
+    return readFileAsDataUrl(file);
+  };
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateAvatar) return;
+
+    setUploadingTarget('avatar');
+    try {
+      const url = await uploadOrConvertMedia(file, 'avatars');
+      onUpdateAvatar(url);
+      setIsMediaSheetOpen(false);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Profil şəkli yüklənmədi.',
+        'error'
+      );
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadingTarget('cover');
+    try {
+      const url = await uploadOrConvertMedia(file, 'covers');
+      onUpdateProfileExtras?.({ coverUrl: url });
+      onNotify?.('VIP örtük şəkli yeniləndi!', 'success');
+      setIsMediaSheetOpen(false);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Örtük şəkli yüklənmədi.',
+        'error'
+      );
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleStoryMediaChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onCreateStory) return;
+
+    setUploadingTarget('story');
+    try {
+      const url = await uploadOrConvertMedia(file, 'stories');
+      const mediaType: 'image' | 'video' = file.type.startsWith('video/')
+        ? 'video'
+        : 'image';
+      const ok = onCreateStory({
+        noteText: storyNoteInput.trim() || 'Yeni VIP Status ✨',
+        mediaUrl: url,
+        mediaType,
+      });
+      if (ok) {
+        setStoryNoteInput('');
+        setIsMediaSheetOpen(false);
+      }
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Status yüklənmədi.',
+        'error'
+      );
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleSaveBioAndLinks = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedLinks: ProfileSocialLinks = {
+      ...(instagramDraft.trim() ? { instagram: instagramDraft.trim() } : {}),
+      ...(tiktokDraft.trim() ? { tiktok: tiktokDraft.trim() } : {}),
+      ...(youtubeDraft.trim() ? { youtube: youtubeDraft.trim() } : {}),
+      ...(websiteDraft.trim() ? { website: websiteDraft.trim() } : {}),
+    };
+    onUpdateProfileExtras?.({
+      bio: bioDraft.trim(),
+      socialLinks: cleanedLinks,
+    });
+    onNotify?.('Bio və sosial linklər yeniləndi!', 'success');
+    setIsEditExtrasOpen(false);
+  };
+
+  const handleOpenFollowList = async (tab: 'following' | 'followers') => {
+    setFollowModalState({ isOpen: true, tab, loading: isSupabaseConfigured });
+    if (isSupabaseConfigured && profile.id) {
+      const res = await fetchUserFollowConnections(profile.id);
+      setRemoteFollows(res);
+      setFollowModalState((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
   return (
-    <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-white pb-24 md:pb-8">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-20 bg-[#0B0F19]/92 backdrop-blur-lg border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
+    <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-white pb-24 md:pb-10">
+      {/* Top Sticky VIP Header */}
+      <header className="sticky top-0 z-20 bg-[#0B0F19]/88 backdrop-blur-xl border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
-          <h1 className="font-display text-base sm:text-lg font-extrabold text-white truncate">
-            @{profile.username}
-          </h1>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.9)] shrink-0" />
+            <h1 className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+              @{profile.username}
+            </h1>
+          </div>
 
           <div className="flex items-center gap-2 shrink-0">
             {isAdminRole && onOpenAdminPanel && (
               <button
                 type="button"
                 onClick={onOpenAdminPanel}
-                className="min-h-[40px] px-3 rounded-xl bg-gradient-to-r from-amber-400/25 to-yellow-400/20 border border-amber-400/55 hover:brightness-110 text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-amber-400/25 via-yellow-400/20 to-amber-500/25 border border-amber-400/60 hover:brightness-110 text-xs font-extrabold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/10"
               >
                 <ShieldCheck className="w-4 h-4 text-amber-300" />
-                <span>Admin</span>
+                <span>Admin Panel</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={onOpenAuthModal}
-              className="min-h-[40px] px-3 rounded-xl bg-white/8 border border-white/10 hover:bg-white/12 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[38px] px-3 rounded-xl bg-white/8 border border-white/12 hover:bg-white/14 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Edit3 className="w-4 h-4 text-amber-300" />
+              <Edit3 className="w-3.5 h-3.5 text-amber-300" />
               <span>Profil &amp; Hesab</span>
             </button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-3xl mx-auto px-4 pt-6 space-y-6">
-        {/* Identity + Followers Stats */}
-        <section className="flex flex-col items-center text-center space-y-3">
-          <label className="relative cursor-pointer group">
-            <div className="w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500 shadow-lg shadow-amber-500/15">
-              <img
-                src={profile.avatarUrl}
-                alt={profile.fullName}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
-              />
-            </div>
-            {onUpdateAvatar && (
-              <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-[#0B0F19] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
-                {uploadingAvatar ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Camera className="w-3.5 h-3.5" />
-                )}
+      <div className="max-w-3xl mx-auto px-4 pt-4 space-y-5">
+        {/* 1. VIP Aurora Cover + Glowing Neon Avatar + VIP Lv + Copyable @username + Colored Bio + Links */}
+        <VipProfileBannerAndIdentity
+          user={profile}
+          isSelf
+          activeStory={activeStory}
+          copiedUsername={copiedUsername}
+          onCopyUsername={handleCopyUsername}
+          onOpenAvatarOrCoverMenu={() => setIsMediaSheetOpen(true)}
+          onOpenEditBioLinks={() => setIsEditExtrasOpen(true)}
+        />
+
+        {/* 2. Glassmorphism Statistics Strip (Clickable Following & Followers) */}
+        <VipProfileStatsRow
+          followingCount={effectiveFollowingCount}
+          followersCount={effectiveFollowersCount}
+          likesCount={effectiveLikesCount}
+          onOpenFollowList={handleOpenFollowList}
+        />
+
+        {/* 2B. VIP Cüzdan & Qazanc Card */}
+        <section className="relative overflow-hidden rounded-3xl border border-amber-400/30 bg-gradient-to-br from-[#1C1433]/90 via-[#121728]/95 to-[#1D1528]/90 backdrop-blur-xl p-4 sm:p-5 space-y-4 shadow-[0_18px_45px_rgba(12,8,28,0.6)]">
+          <div
+            aria-hidden="true"
+            className="absolute -top-12 -right-10 w-44 h-44 rounded-full bg-amber-400/15 blur-2xl pointer-events-none"
+          />
+
+          <div className="relative flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 flex items-center justify-center">
+                <Wallet className="w-4 h-4" />
               </span>
-            )}
-            {onUpdateAvatar && (
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleAvatarUpload}
-                className="hidden"
-              />
-            )}
-          </label>
-
-          <div>
-            <h2 className="font-display text-xl font-extrabold text-white">
-              {profile.fullName}
-            </h2>
-            <p className="text-xs text-slate-400 mt-1 max-w-sm leading-relaxed">
-              {profile.bio}
-            </p>
-          </div>
-
-          {/* Stats Strip */}
-          <div className="w-full max-w-sm grid grid-cols-3 divide-x divide-white/10 py-2">
-            <div className="px-2">
-              <p className="font-mono-num text-lg font-extrabold text-white">
-                {formatStat(profile.followingCount)}
-              </p>
-              <p className="text-[11px] text-slate-400">İzləmə</p>
-            </div>
-            <div className="px-2">
-              <p className="font-mono-num text-lg font-extrabold text-white">
-                {formatStat(profile.followersCount)}
-              </p>
-              <p className="text-[11px] text-slate-400">İzləyici</p>
-            </div>
-            <div className="px-2">
-              <p className="font-mono-num text-lg font-extrabold text-white">
-                {formatStat(profile.likesCount)}
-              </p>
-              <p className="text-[11px] text-slate-400">Bəyənmə</p>
-            </div>
-          </div>
-        </section>
-
-        {/* Wallet / Coin Store Card */}
-        <section className="rounded-3xl border border-amber-400/25 bg-gradient-to-br from-[#161D31] via-[#121728] to-[#1A132B] p-4 sm:p-5 space-y-4 shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-4">
               <div>
-                <p className="text-[11px] text-slate-400">Sikkə Balansı</p>
-                <p className="font-mono-num text-xl font-extrabold text-amber-300 flex items-center gap-1.5 mt-0.5">
-                  <Coins className="w-5 h-5 text-amber-400" />
-                  <span>{profile.coins}</span>
-                </p>
-              </div>
-
-              <div className="h-8 w-px bg-white/10" />
-
-              <div>
-                <p className="text-[11px] text-slate-400">Almaz (Qazanc)</p>
-                <p className="font-mono-num text-xl font-extrabold text-cyan-300 flex items-center gap-1.5 mt-0.5">
-                  <Gem className="w-5 h-5 text-cyan-400" />
-                  <span>{profile.diamonds}</span>
+                <h2 className="font-display text-sm sm:text-base font-extrabold text-white">
+                  VIP Cüzdan &amp; Qazanc
+                </h2>
+                <p className="text-[11px] text-slate-300">
+                  Hədiyyə gəlirlərinin 40%-i real çıxarış balansına yazılır
                 </p>
               </div>
             </div>
@@ -255,79 +477,98 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={onAddTestCoins}
-              className="min-h-[38px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+              className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>+500 Test</span>
             </button>
           </div>
 
-          <div className={`grid gap-2.5 ${isAdminRole ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            <button
-              type="button"
-              onClick={onOpenWallet}
-              className="w-full min-h-[48px] px-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Wallet className="w-4 h-4 shrink-0" />
-              <span>Cüzdan / Coin Al</span>
-            </button>
+          {/* Two Glass Balance Sub-cards */}
+          <div className="relative grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl border border-amber-300/25 bg-black/30 p-3">
+              <p className="text-[11px] font-semibold text-slate-300">
+                Qızıl Sikkə Balansı
+              </p>
+              <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-amber-300 flex items-center gap-1.5 mt-1">
+                <Coins className="w-5 h-5 text-amber-400 shrink-0" />
+                <span>{profile.coins}</span>
+              </p>
+            </div>
 
-            {isAdminRole && onOpenAdminPanel && (
-              <button
-                type="button"
-                onClick={onOpenAdminPanel}
-                className="w-full min-h-[48px] px-3 rounded-2xl border border-amber-300/70 bg-gradient-to-r from-amber-500/25 via-yellow-400/20 to-amber-400/30 text-amber-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/15 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>Admin Panel</span>
-              </button>
-            )}
-          </div>
-        </section>
-
-        {/* Referral Invite Card (+200 Coins per Friend) */}
-        <section className="rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-950/40 via-[#121728] to-violet-950/40 p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
-                <UserPlus className="w-4 h-4" />
-              </span>
-              <div>
-                <p className="text-xs font-extrabold text-white">
-                  Dostunu Dəvət Et, +200 Sikkə Qazan!
+            <div className="rounded-2xl border border-emerald-400/25 bg-black/30 p-3">
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-[11px] font-semibold text-slate-300">
+                  40% Qazanc
                 </p>
-                <p className="text-[11px] text-slate-400">
-                  Linkinlə qeydiyyatdan keçən hər dost üçün balansına +200 sikkə əlavə olunur
-                </p>
+                <span className="text-[10px] font-mono-num font-bold text-cyan-300 inline-flex items-center gap-0.5">
+                  <Gem className="w-3 h-3" />
+                  {profile.diamonds}
+                </span>
               </div>
+              <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-emerald-300 mt-1">
+                {profile.withdrawableCoins || 0}
+                <span className="text-xs font-bold text-emerald-200/80 ml-1">
+                  ({withdrawableAzn} AZN)
+                </span>
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={referralLink}
-              aria-label="Dəvət linki"
-              className="flex-1 min-h-[38px] rounded-xl bg-[#0A0E19] border border-white/10 px-3 text-[11px] text-amber-200 font-mono-num truncate focus:outline-none"
-            />
+
+          {/* Action Buttons: Sikkə Al / Qazancı Çıxar / Dəvət Et */}
+          <div className="relative grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={handleCopyReferral}
-              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              onClick={() => onOpenWallet('buy')}
+              className="min-h-[46px] px-3 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/20 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
             >
+              <Coins className="w-4 h-4 shrink-0" />
+              <span>Sikkə Al</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenWallet('withdraw')}
+              className="min-h-[46px] px-3 rounded-2xl border border-emerald-400/45 bg-emerald-500/18 hover:bg-emerald-500/28 text-emerald-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.99] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+              <span>Qazancı Çıxar</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyReferral}
+            className="relative w-full min-h-[44px] px-3.5 rounded-2xl border border-violet-400/35 bg-gradient-to-r from-violet-500/18 via-fuchsia-500/14 to-emerald-500/18 hover:brightness-110 text-xs font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer transition-all"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <UserPlus className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span className="truncate">
+                Dostunu Dəvət Et (?ref={profile.username}, +200 Sikkə)
+              </span>
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-400 text-slate-950 text-[11px] font-black shrink-0 inline-flex items-center gap-1">
               {copiedRef ? (
                 <>
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-3 h-3" />
                   <span>Kopyalandı</span>
                 </>
               ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Kopyala</span>
-                </>
+                <span>Kopyala</span>
               )}
+            </span>
+          </button>
+
+          {isAdminRole && onOpenAdminPanel && (
+            <button
+              type="button"
+              onClick={onOpenAdminPanel}
+              className="relative w-full min-h-[44px] px-4 rounded-2xl border border-amber-300/60 bg-gradient-to-r from-amber-500/22 via-yellow-400/18 to-amber-500/22 text-amber-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 hover:brightness-110 transition-all cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-amber-300" />
+              <span>Gizli Admin Paneli Aç</span>
             </button>
-          </div>
+          )}
         </section>
 
         {/* PWA Install & Background Notifications Card */}
@@ -336,7 +577,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* Site Announcement & Rules Strip */}
         {((!hideAds && siteSettings?.announcementBanner?.trim()) ||
           siteSettings?.siteRules?.trim()) && (
-          <section className="rounded-2xl border border-white/10 bg-[#121728] p-3.5 space-y-2.5">
+          <section className="rounded-2xl border border-white/10 bg-[#121728]/90 backdrop-blur-lg p-3.5 space-y-2.5">
             {!hideAds && siteSettings?.announcementBanner?.trim() && (
               <div className="flex items-start gap-2 text-xs text-amber-200">
                 <Megaphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -359,92 +600,302 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </section>
         )}
 
-        {/* Content Tabs: Paylaşımlarım / Əlfəcinlər / Bəyəndiklərim */}
-        <section className="space-y-3">
-          <div className="grid grid-cols-3 border-b border-white/10">
-            <button
-              type="button"
-              onClick={() => setContentTab('mine')}
-              className={`min-h-[46px] flex items-center justify-center gap-1.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                contentTab === 'mine'
-                  ? 'border-amber-400 text-white'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Grid className="w-4 h-4" />
-              <span>Paylaşımlarım</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setContentTab('bookmarked')}
-              className={`min-h-[46px] flex items-center justify-center gap-1.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                contentTab === 'bookmarked'
-                  ? 'border-amber-400 text-white'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Bookmark className="w-4 h-4" />
-              <span>Əlfəcinlər</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setContentTab('liked')}
-              className={`min-h-[46px] flex items-center justify-center gap-1.5 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                contentTab === 'liked'
-                  ? 'border-amber-400 text-white'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Heart className="w-4 h-4" />
-              <span>Bəyəndiklərim</span>
-            </button>
-          </div>
-
-          {visiblePosts.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 space-y-1.5">
-              <p className="text-sm font-semibold text-slate-300">
-                Bu bölmədə hələ paylaşım yoxdur
-              </p>
-              <p className="text-xs text-slate-500">
-                Ana səhifədə paylaşımları bəyənin, yadda saxlayın və ya "+" düyməsi ilə yenisini yaradın.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5">
-              {visiblePosts.map((post) => (
-                <button
-                  key={post.id}
-                  type="button"
-                  onClick={() => onSelectPost(post.id)}
-                  className="relative aspect-[3/4] rounded-xl overflow-hidden bg-[#131A2A] cursor-pointer group"
-                >
-                  {post.mediaType === 'video' ? (
-                    <video
-                      src={post.mediaUrl}
-                      muted
-                      playsInline
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <img
-                      src={post.mediaUrl}
-                      alt={post.caption}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  )}
-                  <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/80 to-transparent flex items-center gap-1 text-[11px] font-bold text-white tabular-nums">
-                    <Heart className="w-3 h-3 fill-white" />
-                    <span>{formatStat(post.likesCount)}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
+        {/* 3. 4-Tab Modern Showcase (Paylaşımlar, Bəyəndiklərim, Əlfəcinlər, Hədiyyələr) */}
+        <Profile4TabShowcase
+          activeTab={contentTab}
+          onChangeTab={setContentTab}
+          authoredPosts={authoredPosts}
+          likedPosts={likedPosts}
+          bookmarkedPosts={bookmarkedPosts}
+          receivedGifts={receivedGifts}
+          isSelf
+          onSelectPost={onSelectPost}
+        />
       </div>
+
+      {/* Avatar / Cover / Status (Story) Action Sheet */}
+      {isMediaSheetOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+          onClick={() => setIsMediaSheetOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-md rounded-t-3xl md:rounded-3xl border border-white/15 bg-[#121728] p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-4 animate-sheet-up shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <h3 className="font-display text-base font-extrabold text-white">
+                  Avatar, Örtük və Status (Story)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMediaSheetOpen(false)}
+                aria-label="Bağla"
+                className="w-9 h-9 rounded-xl bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {activeStory && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMediaSheetOpen(false);
+                  setIsStoryPreviewOpen(true);
+                }}
+                className="w-full min-h-[44px] px-4 rounded-2xl border border-rose-400/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-extrabold text-rose-200 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Video className="w-4 h-4" />
+                <span>Mövcud Statusa Bax</span>
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="min-h-[54px] px-3 py-2.5 rounded-2xl border border-amber-400/35 bg-amber-400/12 hover:bg-amber-400/20 text-xs font-extrabold text-amber-200 flex flex-col items-center justify-center gap-1 cursor-pointer">
+                {uploadingTarget === 'avatar' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Camera className="w-4 h-4 text-amber-300" />
+                )}
+                <span>Profil Şəkli Yüklə</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarFileChange}
+                  disabled={uploadingTarget !== null}
+                  className="hidden"
+                />
+              </label>
+
+              <label className="min-h-[54px] px-3 py-2.5 rounded-2xl border border-purple-400/35 bg-purple-500/15 hover:bg-purple-500/25 text-xs font-extrabold text-purple-200 flex flex-col items-center justify-center gap-1 cursor-pointer">
+                {uploadingTarget === 'cover' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ImageIcon className="w-4 h-4 text-purple-300" />
+                )}
+                <span>VIP Örtük Yüklə</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleCoverFileChange}
+                  disabled={uploadingTarget !== null}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {onCreateStory && (
+              <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5">
+                <p className="text-xs font-extrabold text-white">
+                  Şəkil və ya Qısa Video Status (Story) Paylaş
+                </p>
+                <input
+                  type="text"
+                  value={storyNoteInput}
+                  onChange={(e) => setStoryNoteInput(e.target.value)}
+                  maxLength={120}
+                  placeholder="Status başlığı yazın (isteğe bağlı)..."
+                  className="w-full min-h-[40px] rounded-xl bg-white/6 border border-white/10 px-3 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400/60"
+                />
+                <label className="w-full min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer">
+                  {uploadingTarget === 'story' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  <span>
+                    {uploadingTarget === 'story'
+                      ? 'Status yüklənir...'
+                      : 'Qalereyadan Status Paylaş (Foto/Video)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    onChange={handleStoryMediaChange}
+                    disabled={uploadingTarget !== null}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Bio & Social Links Modal */}
+      {isEditExtrasOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+          onClick={() => setIsEditExtrasOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveBioAndLinks}
+            className="w-full md:max-w-md rounded-t-3xl md:rounded-3xl border border-white/15 bg-[#121728] p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3.5 animate-sheet-up shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-extrabold text-white">
+                Bio &amp; Sosial Linklər
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsEditExtrasOpen(false)}
+                aria-label="Bağla"
+                className="w-9 h-9 rounded-xl bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold text-slate-300">
+                Rəngli Bio Mətni
+              </label>
+              <textarea
+                rows={3}
+                maxLength={280}
+                value={bioDraft}
+                onChange={(e) => setBioDraft(e.target.value)}
+                placeholder="Özünüz haqqında qısa VIP təsvir yazın..."
+                className="w-full rounded-xl bg-[#0B0F19] border border-white/12 p-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              <div className="flex items-center gap-2 rounded-xl bg-[#0B0F19] border border-white/12 px-3 min-h-[42px]">
+                <Instagram className="w-4 h-4 text-pink-400 shrink-0" />
+                <input
+                  type="text"
+                  value={instagramDraft}
+                  onChange={(e) => setInstagramDraft(e.target.value)}
+                  placeholder="Instagram (@istifadeci və ya link)"
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl bg-[#0B0F19] border border-white/12 px-3 min-h-[42px]">
+                <Video className="w-4 h-4 text-cyan-400 shrink-0" />
+                <input
+                  type="text"
+                  value={tiktokDraft}
+                  onChange={(e) => setTiktokDraft(e.target.value)}
+                  placeholder="TikTok (@istifadeci və ya link)"
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl bg-[#0B0F19] border border-white/12 px-3 min-h-[42px]">
+                <Youtube className="w-4 h-4 text-rose-400 shrink-0" />
+                <input
+                  type="text"
+                  value={youtubeDraft}
+                  onChange={(e) => setYoutubeDraft(e.target.value)}
+                  placeholder="YouTube (kanal adı və ya link)"
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl bg-[#0B0F19] border border-white/12 px-3 min-h-[42px]">
+                <Globe className="w-4 h-4 text-amber-300 shrink-0" />
+                <input
+                  type="text"
+                  value={websiteDraft}
+                  onChange={(e) => setWebsiteDraft(e.target.value)}
+                  placeholder="Vebsayt (https://...)"
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold cursor-pointer"
+            >
+              Yadda Saxla
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Active Story Preview Modal */}
+      {isStoryPreviewOpen && activeStory && (
+        <div
+          className="fixed inset-0 z-[115] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setIsStoryPreviewOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-amber-400/35 bg-[#121728] overflow-hidden shadow-2xl"
+          >
+            <div className="px-4 py-3 flex items-center justify-between border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <img
+                  src={profile.avatarUrl || ASSETS.vipAvatar}
+                  alt={profile.fullName}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover border border-amber-300"
+                />
+                <span className="text-xs font-extrabold text-white">
+                  {profile.fullName} · Status
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsStoryPreviewOpen(false)}
+                aria-label="Bağla"
+                className="w-8 h-8 rounded-lg bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {activeStory.mediaUrl ? (
+              activeStory.mediaType === 'video' ? (
+                <video
+                  src={activeStory.mediaUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[65dvh] object-contain bg-black"
+                />
+              ) : (
+                <img
+                  src={activeStory.mediaUrl}
+                  alt={activeStory.noteText || 'Status'}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[65dvh] object-contain bg-black"
+                />
+              )
+            ) : null}
+            {activeStory.noteText && (
+              <p className="p-4 text-xs sm:text-sm font-semibold text-amber-100 text-center">
+                {activeStory.noteText}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Followers / Following List Modal */}
+      <FollowListModal
+        isOpen={followModalState.isOpen}
+        initialTab={followModalState.tab}
+        targetName={profile.fullName}
+        followingIds={mergedFollowingIds}
+        followerIds={remoteFollows.followerIds}
+        allUsers={allUsers}
+        myFollowingIds={mergedFollowingIds}
+        currentUserId={profile.id}
+        loading={followModalState.loading}
+        onClose={() =>
+          setFollowModalState((prev) => ({ ...prev, isOpen: false }))
+        }
+        onSelectUser={(uid, name) => onOpenPublicProfile?.(uid, name)}
+        onToggleFollow={(uid, name) => onToggleFollow?.(uid, name)}
+      />
 
       {/* Platform Rules Modal */}
       {isRulesOpen && siteSettings?.siteRules && (
