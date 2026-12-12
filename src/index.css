@@ -527,6 +527,42 @@
   animation: pk-victory-crown 1.4s ease-in-out infinite;
 }
 
+@keyframes pk-lightning-zap {
+  0%, 100% {
+    transform: scale(1) rotate(-4deg);
+    filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.9)) drop-shadow(0 0 24px rgba(244, 63, 94, 0.75));
+  }
+  25% {
+    transform: scale(1.16) rotate(4deg);
+    filter: drop-shadow(0 0 20px rgba(34, 211, 238, 0.95)) drop-shadow(0 0 32px rgba(251, 191, 36, 0.9));
+  }
+  50% {
+    transform: scale(1.06) rotate(-2deg);
+    filter: drop-shadow(0 0 16px rgba(244, 63, 94, 0.95));
+  }
+  75% {
+    transform: scale(1.18) rotate(3deg);
+    filter: drop-shadow(0 0 24px rgba(253, 224, 71, 1));
+  }
+}
+
+.animate-pk-lightning {
+  animation: pk-lightning-zap 1.2s ease-in-out infinite;
+}
+
+@keyframes pk-bar-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-pk-shimmer {
+  animation: pk-bar-shimmer 2.1s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

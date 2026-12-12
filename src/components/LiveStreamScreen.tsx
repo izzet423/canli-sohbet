@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
   Check,
   Coins,
+  Crown,
   Eye,
   Gift,
   Heart,
@@ -12,17 +13,36 @@ import {
   Plus,
   Radio,
   Send,
+  Swords,
+  Users,
+  Video,
   X,
+  Zap,
 } from 'lucide-react';
+import { ASSETS } from '../data/seedData';
+import { sanitizeText } from '../lib/security';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  fetchRoomMessages,
+  mapRoomMessageFromRow,
+  parsePkStateFromRow,
+  syncInsertRoomMessage,
+} from '../lib/supabaseSync';
 import { isZegoCloudConfigured } from '../lib/zegocloud';
 import type {
   GiftDefinition,
   LiveStreamRoom,
+  PkBattleState,
+  RoomChatMessage,
   UserProfile,
 } from '../types/pultok';
-import { GiftDrawerSheet } from './GiftDrawerSheet';
+import { GiftDrawerSheet, type GiftRecipientOption } from './GiftDrawerSheet';
+import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
+import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
+
+const LIVE_PK_DURATION_SEC = 180;
 
 interface LiveStreamScreenProps {
   stream: LiveStreamRoom;
@@ -32,7 +52,25 @@ interface LiveStreamScreenProps {
   onExit: () => void;
   onToggleFollowHost: () => void;
   onSendMessage: (streamId: string, text: string) => boolean | void;
-  onSendGift: (streamId: string, gift: GiftDefinition) => boolean | Promise<boolean>;
+  onSendGift: (
+    streamId: string,
+    gift: GiftDefinition,
+    recipientOverride?: {
+      side?: 'red' | 'blue';
+      userId?: string;
+      userName: string;
+    }
+  ) => boolean | Promise<boolean>;
+  onUpdateStreamPkState?: (
+    streamId: string,
+    pkState: PkBattleState | null
+  ) => void;
+  onRemoteGiftReceived?: (payload: {
+    id: string;
+    senderName: string;
+    giftEmoji?: string;
+    text: string;
+  }) => void;
   onOpenWallet: () => void;
 }
 
@@ -50,6 +88,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   onToggleFollowHost,
   onSendMessage,
   onSendGift,
+  onUpdateStreamPkState,
+  onRemoteGiftReceived,
   onOpenWallet,
 }) => {
   const [chatText, setChatText] = useState('');
@@ -63,9 +103,39 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [zegoHostProbeDone, setZegoHostProbeDone] = useState(false);
   const [zegoHostHasCam, setZegoHostHasCam] = useState(false);
 
+  // Video PK State
+  const [pkState, setPkState] = useState<PkBattleState | null>(
+    stream.pkState || null
+  );
+  const [pkNowMs, setPkNowMs] = useState(() => Date.now());
+  const [pkComboBanner, setPkComboBanner] = useState<PkComboBannerState | null>(
+    null
+  );
+  const [pkResultBanner, setPkResultBanner] =
+    useState<PkResultBannerState | null>(null);
+  const [selectedGiftTargetId, setSelectedGiftTargetId] = useState<string>('red');
+  const [dbLiveMessages, setDbLiveMessages] = useState<RoomChatMessage[]>([]);
+  const [isChallengerJoined, setIsChallengerJoined] = useState(false);
+  const [challengerCameraReady, setChallengerCameraReady] = useState(false);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const challengerVideoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const challengerStreamRef = useRef<MediaStream | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  const pkComboTrackerRef = useRef<{
+    side: 'red' | 'blue' | null;
+    count: number;
+    lastAtMs: number;
+  }>({ side: null, count: 0, lastAtMs: 0 });
+  const pkComboHideTimerRef = useRef<number | null>(null);
+  const pkResultHideTimerRef = useRef<number | null>(null);
+  const processedControlIdsRef = useRef<Set<string>>(new Set());
+  const seenGiftIdsRef = useRef<Set<string>>(new Set());
+  const initialMessagesLoadedRef = useRef(false);
+  const onRemoteGiftReceivedRef = useRef(onRemoteGiftReceived);
+  onRemoteGiftReceivedRef.current = onRemoteGiftReceived;
 
   const canToggleBroadcastCam = Boolean(
     stream.isHostSelf ||
@@ -75,6 +145,366 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       currentUser.role === 'admin'
   );
   const useZegoLive = isZegoCloudConfigured() && !zegoFailed;
+
+  // Sync incoming PK state prop
+  useEffect(() => {
+    if (stream.pkState?.active) {
+      setPkState(stream.pkState);
+    }
+  }, [stream.pkState]);
+
+  // 1-second timer for Video PK Countdown
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPkNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pkComboHideTimerRef.current) {
+        window.clearTimeout(pkComboHideTimerRef.current);
+      }
+      if (pkResultHideTimerRef.current) {
+        window.clearTimeout(pkResultHideTimerRef.current);
+      }
+    };
+  }, []);
+
+  const pkRemainingSec = useMemo(() => {
+    if (!pkState?.active) return 0;
+    const elapsed = Math.floor((pkNowMs - pkState.startedAtMs) / 1000);
+    return Math.max(0, pkState.durationSec - elapsed);
+  }, [pkState, pkNowMs]);
+
+  const triggerPkCombo = (
+    side: 'red' | 'blue',
+    senderName: string,
+    emoji = '🎁'
+  ) => {
+    const now = Date.now();
+    const prev = pkComboTrackerRef.current;
+    const withinStreak = prev.side === side && now - prev.lastAtMs <= 12000;
+    const nextCount = withinStreak ? prev.count + 1 : 1;
+    pkComboTrackerRef.current = { side, count: nextCount, lastAtMs: now };
+
+    if (nextCount >= 2) {
+      if (pkComboHideTimerRef.current) {
+        window.clearTimeout(pkComboHideTimerRef.current);
+      }
+      setPkComboBanner({
+        id: `live_combo_${now}_${nextCount}`,
+        count: nextCount,
+        side,
+        senderName,
+        emoji,
+      });
+      pkComboHideTimerRef.current = window.setTimeout(() => {
+        setPkComboBanner(null);
+      }, 2800);
+    }
+  };
+
+  const finalizeLivePk = (
+    overrideScores?: { s1: number; s2: number },
+    shouldBroadcast = true
+  ) => {
+    if (!pkState?.active) return;
+    const s1 =
+      typeof overrideScores?.s1 === 'number'
+        ? overrideScores.s1
+        : pkState.seat1Score;
+    const s2 =
+      typeof overrideScores?.s2 === 'number'
+        ? overrideScores.s2
+        : pkState.seat2Score;
+    const leftLabel = pkState.leftName || stream.hostName || 'Sol Komanda';
+    const rightLabel = pkState.rightName || 'Rəqib VIP';
+    const winnerSide: 'red' | 'blue' | 'draw' =
+      s1 > s2 ? 'red' : s2 > s1 ? 'blue' : 'draw';
+    const winnerName =
+      winnerSide === 'red'
+        ? leftLabel
+        : winnerSide === 'blue'
+        ? rightLabel
+        : 'Bərabərlik!';
+    const endedAt = Date.now();
+    const endedPk: PkBattleState = {
+      ...pkState,
+      active: false,
+      mode: 'video',
+      seat1Score: s1,
+      seat2Score: s2,
+      winnerSide,
+      winnerName,
+      endedAtMs: endedAt,
+    };
+
+    setPkState(endedPk);
+    setPkComboBanner(null);
+    setIsChallengerJoined(false);
+    setPkResultBanner({
+      winnerName,
+      winnerSide,
+      leftName: leftLabel,
+      rightName: rightLabel,
+      leftAvatar: pkState.leftAvatar || stream.hostAvatarUrl,
+      rightAvatar: pkState.rightAvatar || ASSETS.vipAvatar,
+      leftScore: s1,
+      rightScore: s2,
+    });
+
+    if (pkResultHideTimerRef.current) {
+      window.clearTimeout(pkResultHideTimerRef.current);
+    }
+    pkResultHideTimerRef.current = window.setTimeout(() => {
+      setPkResultBanner(null);
+      setPkState(null);
+    }, 5000);
+
+    onUpdateStreamPkState?.(stream.id, endedPk);
+
+    if (shouldBroadcast && isSupabaseConfigured) {
+      const endControlId = `lpk_end_${endedAt}`;
+      processedControlIdsRef.current.add(endControlId);
+      void syncInsertRoomMessage({
+        id: endControlId,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        msg_type: 'system',
+        text: `__PK_END__:${endedAt}:${s1}:${s2}`,
+      });
+      void syncInsertRoomMessage({
+        id: `lpk_res_${endedAt}`,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: 'Video PK Nəticə',
+        msg_type: 'system',
+        text:
+          winnerSide === 'draw'
+            ? `⚔️ Video PK bərabərliklə bitdi! (${s1} - ${s2})`
+            : `👑 Video PK Qalibi: ${winnerName}! (${s1} - ${s2})`,
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!pkState?.active || pkRemainingSec > 0) return;
+    finalizeLivePk(undefined, canToggleBroadcastCam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pkState?.active, pkRemainingSec]);
+
+  const applyLivePkMessages = (
+    msgs: RoomChatMessage[],
+    isInitialBatch: boolean
+  ) => {
+    for (const m of msgs) {
+      if (!m?.id || !m.text) continue;
+      if (m.text.startsWith('__PK_START__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        const parts = m.text.split(':');
+        const startedAtMs = Number(parts[1]) || Date.now();
+        const rightCandidate = parts[3]
+          ? sanitizeText(decodeURIComponent(parts[3]), 60)
+          : 'Rəqib VIP';
+        if (Date.now() - startedAtMs < LIVE_PK_DURATION_SEC * 1000) {
+          pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
+          setPkComboBanner(null);
+          setPkResultBanner(null);
+          setPkState({
+            active: true,
+            mode: 'video',
+            startedAtMs,
+            durationSec: LIVE_PK_DURATION_SEC,
+            seat1Score: 0,
+            seat2Score: 0,
+            leftName: stream.hostName,
+            rightName: rightCandidate,
+            leftAvatar: stream.hostAvatarUrl,
+            rightAvatar: ASSETS.vipAvatar,
+          });
+        }
+      } else if (m.text.startsWith('__PK_SCORE__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        const parts = m.text.split(':');
+        const side = parts[1] === 'blue' ? 'blue' : 'red';
+        const pts = Number(parts[2]) || 0;
+        const emoji = parts[3] ? decodeURIComponent(parts[3]) : '🎁';
+        if (pts > 0) {
+          setPkState((prev) => {
+            if (!prev || !prev.active) return prev;
+            return side === 'red'
+              ? { ...prev, seat1Score: prev.seat1Score + pts }
+              : { ...prev, seat2Score: prev.seat2Score + pts };
+          });
+          if (!isInitialBatch) {
+            triggerPkCombo(side, m.senderName || 'VIP', emoji);
+          }
+        }
+      } else if (m.text.startsWith('__PK_CHALLENGER__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        const parts = m.text.split(':');
+        const challengerName = parts[1]
+          ? sanitizeText(decodeURIComponent(parts[1]), 60)
+          : 'Rəqib VIP';
+        const challengerAvatar = parts[2] ? decodeURIComponent(parts[2]) : '';
+        setPkState((prev) =>
+          prev
+            ? {
+                ...prev,
+                rightName: challengerName,
+                rightAvatar: challengerAvatar || prev.rightAvatar,
+              }
+            : prev
+        );
+      } else if (m.text.startsWith('__PK_END__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        if (!isInitialBatch) {
+          const parts = m.text.split(':');
+          const s1 = Number(parts[2]);
+          const s2 = Number(parts[3]);
+          finalizeLivePk(
+            Number.isFinite(s1) && Number.isFinite(s2) ? { s1, s2 } : undefined,
+            false
+          );
+        } else {
+          setPkState(null);
+        }
+      }
+    }
+  };
+
+  // Realtime + 5s sync for Video PK live_rooms & room_messages
+  useEffect(() => {
+    seenGiftIdsRef.current = new Set();
+    processedControlIdsRef.current = new Set();
+    initialMessagesLoadedRef.current = false;
+
+    if (!isSupabaseConfigured || !supabase) {
+      setDbLiveMessages([]);
+      return;
+    }
+    const client = supabase;
+    let active = true;
+
+    const syncMessages = async () => {
+      const rows = await fetchRoomMessages(stream.id);
+      if (!active || !Array.isArray(rows)) return;
+      const isInitial = !initialMessagesLoadedRef.current;
+      applyLivePkMessages(rows, isInitial);
+      if (isInitial) {
+        rows.forEach((m) => {
+          if (m?.id) seenGiftIdsRef.current.add(m.id);
+        });
+        initialMessagesLoadedRef.current = true;
+      } else {
+        rows.forEach((m) => {
+          if (m?.id && m.type === 'gift' && !seenGiftIdsRef.current.has(m.id)) {
+            seenGiftIdsRef.current.add(m.id);
+            if (m.senderName !== currentUser.fullName) {
+              onRemoteGiftReceivedRef.current?.({
+                id: m.id,
+                senderName: m.senderName,
+                giftEmoji: m.giftEmoji,
+                text: m.text,
+              });
+            }
+          }
+        });
+      }
+      if (rows.length > 0) {
+        setDbLiveMessages((prev) => {
+          if (prev.length === 0) return rows;
+          const existingIds = new Set(prev.map((m) => m.id));
+          const additions = rows.filter((m) => m?.id && !existingIds.has(m.id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      }
+    };
+
+    void syncMessages();
+
+    const syncInterval = window.setInterval(() => {
+      if (!active || document.hidden) return;
+      void syncMessages();
+    }, 5000);
+
+    const channel = client
+      .channel(`live_pk_sync_${stream.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'room_messages',
+          filter: `room_id=eq.${stream.id}`,
+        },
+        (payload) => {
+          if (!active || !payload.new) return;
+          const rawRow = payload.new as Record<string, unknown>;
+          const incoming = mapRoomMessageFromRow(rawRow);
+          applyLivePkMessages([incoming], false);
+          setDbLiveMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
+          );
+
+          const senderId = String(rawRow.sender_id || '');
+          if (
+            incoming.type === 'gift' &&
+            incoming.id &&
+            !seenGiftIdsRef.current.has(incoming.id)
+          ) {
+            seenGiftIdsRef.current.add(incoming.id);
+            if (senderId !== currentUser.id) {
+              onRemoteGiftReceivedRef.current?.({
+                id: incoming.id,
+                senderName: incoming.senderName,
+                giftEmoji: incoming.giftEmoji,
+                text: incoming.text,
+              });
+            }
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'live_rooms',
+          filter: `id=eq.${stream.id}`,
+        },
+        (payload) => {
+          if (!active || !payload.new) return;
+          const row = payload.new as Record<string, unknown>;
+          if (row.pk_state !== undefined) {
+            const parsedPk = parsePkStateFromRow(row);
+            if (parsedPk?.active) {
+              setPkState(parsedPk);
+            } else if (parsedPk && !parsedPk.active && parsedPk.endedAtMs) {
+              finalizeLivePk(
+                { s1: parsedPk.seat1Score, s2: parsedPk.seat2Score },
+                false
+              );
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.clearInterval(syncInterval);
+      void client.removeChannel(channel);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream.id, currentUser.id, currentUser.fullName]);
 
   useEffect(() => {
     if (!useZegoLive || !canToggleBroadcastCam) {
@@ -175,20 +605,84 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   useEffect(() => {
     if (useZegoLive || !canToggleBroadcastCam || !cameraOn || !cameraReady) return;
     const el = videoRef.current;
-    const stream = mediaStreamRef.current;
-    if (el && stream) {
-      el.srcObject = stream;
+    const activeStream = mediaStreamRef.current;
+    if (el && activeStream) {
+      el.srcObject = activeStream;
       void el.play().catch(() => {});
     }
-  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraReady]);
+  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraReady, pkState?.active]);
 
-  const safeStreamMessages = Array.isArray(stream?.messages)
-    ? stream.messages
-    : [];
+  // Challenger camera stream when a viewer joins right PK slot
+  useEffect(() => {
+    if (!pkState?.active || !isChallengerJoined) {
+      if (challengerStreamRef.current) {
+        challengerStreamRef.current.getTracks().forEach((t) => t.stop());
+        challengerStreamRef.current = null;
+      }
+      setChallengerCameraReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    if (navigator.mediaDevices?.getUserMedia) {
+      navigator.mediaDevices
+        .getUserMedia({ video: true, audio: true })
+        .then((media) => {
+          if (cancelled) {
+            media.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          challengerStreamRef.current = media;
+          if (challengerVideoRef.current) {
+            challengerVideoRef.current.srcObject = media;
+            void challengerVideoRef.current.play().catch(() => {});
+          }
+          setChallengerCameraReady(true);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setChallengerCameraReady(false);
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      if (challengerStreamRef.current) {
+        challengerStreamRef.current.getTracks().forEach((t) => t.stop());
+        challengerStreamRef.current = null;
+      }
+    };
+  }, [pkState?.active, isChallengerJoined]);
+
+  const combinedMessages = useMemo(() => {
+    const merged: RoomChatMessage[] = [];
+    const seen = new Set<string>();
+    const appendList = (list: RoomChatMessage[]) => {
+      if (!Array.isArray(list)) return;
+      for (const m of list) {
+        if (
+          !m?.id ||
+          seen.has(m.id) ||
+          m.text.startsWith('__PK_START__:') ||
+          m.text.startsWith('__PK_SCORE__:') ||
+          m.text.startsWith('__PK_END__:') ||
+          m.text.startsWith('__PK_CHALLENGER__:')
+        ) {
+          continue;
+        }
+        seen.add(m.id);
+        merged.push(m);
+      }
+    };
+    appendList(Array.isArray(stream?.messages) ? stream.messages : []);
+    appendList(dbLiveMessages);
+    return merged;
+  }, [stream?.messages, dbLiveMessages]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [safeStreamMessages.length]);
+  }, [combinedMessages.length]);
 
   const spawnHeart = () => {
     const id = `fh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -201,68 +695,333 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatText.trim()) return;
-    const allowed = onSendMessage(stream.id, chatText.trim());
+    const trimmed = chatText.trim();
+    if (!trimmed) return;
+    const allowed = onSendMessage(stream.id, trimmed);
     if (allowed === false) return;
+
+    if (isSupabaseConfigured) {
+      const msgId = `lm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const localMsg: RoomChatMessage = {
+        id: msgId,
+        senderName: currentUser.fullName,
+        senderAvatarUrl: currentUser.avatarUrl,
+        text: trimmed,
+        type: 'chat',
+        createdAt: 'İndi',
+      };
+      setDbLiveMessages((prev) =>
+        prev.some((m) => m.id === msgId) ? prev : [...prev, localMsg]
+      );
+      void syncInsertRoomMessage({
+        id: msgId,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        sender_avatar: currentUser.avatarUrl,
+        msg_type: 'chat',
+        text: trimmed,
+      });
+    }
+
     setChatText('');
   };
 
+  const handleStartLivePk = () => {
+    const startMs = Date.now();
+    const controlId = `lpk_start_${startMs}`;
+    processedControlIdsRef.current.add(controlId);
+    pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
+    if (pkResultHideTimerRef.current) {
+      window.clearTimeout(pkResultHideTimerRef.current);
+    }
+    setPkComboBanner(null);
+    setPkResultBanner(null);
+
+    const rightDefaultName = 'Rəqib VIP';
+    const nextPk: PkBattleState = {
+      active: true,
+      mode: 'video',
+      startedAtMs: startMs,
+      durationSec: LIVE_PK_DURATION_SEC,
+      seat1Score: 0,
+      seat2Score: 0,
+      leftName: stream.hostName,
+      rightName: rightDefaultName,
+      leftAvatar: stream.hostAvatarUrl,
+      rightAvatar: ASSETS.vipAvatar,
+    };
+
+    setPkState(nextPk);
+    setSelectedGiftTargetId('red');
+    onUpdateStreamPkState?.(stream.id, nextPk);
+
+    if (isSupabaseConfigured) {
+      void syncInsertRoomMessage({
+        id: controlId,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        msg_type: 'system',
+        text: `__PK_START__:${startMs}:video:${encodeURIComponent(rightDefaultName)}`,
+      });
+      void syncInsertRoomMessage({
+        id: `lpk_ann_${startMs}`,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: 'Video PK',
+        msg_type: 'system',
+        text: '⚔️ Canlı Video PK başladı! Sol və Sağ Komandaya hədiyyə göndərin!',
+      });
+    }
+  };
+
+  const handleEndLivePkEarly = () => {
+    if (!canToggleBroadcastCam || !pkState?.active) return;
+    finalizeLivePk(undefined, true);
+  };
+
+  const handleJoinAsChallenger = () => {
+    if (!pkState?.active || canToggleBroadcastCam) return;
+    const nextJoined = !isChallengerJoined;
+    setIsChallengerJoined(nextJoined);
+    if (nextJoined) {
+      const nextPk: PkBattleState = {
+        ...pkState,
+        rightName: currentUser.fullName,
+        rightAvatar: currentUser.avatarUrl,
+      };
+      setPkState(nextPk);
+      onUpdateStreamPkState?.(stream.id, nextPk);
+      if (isSupabaseConfigured) {
+        const chId = `lpk_ch_${Date.now()}`;
+        processedControlIdsRef.current.add(chId);
+        void syncInsertRoomMessage({
+          id: chId,
+          room_id: stream.id,
+          sender_id: currentUser.id,
+          sender_name: currentUser.fullName,
+          msg_type: 'system',
+          text: `__PK_CHALLENGER__:${encodeURIComponent(
+            currentUser.fullName
+          )}:${encodeURIComponent(currentUser.avatarUrl || '')}`,
+        });
+      }
+    }
+  };
+
+  const giftOptions: GiftRecipientOption[] = useMemo(() => {
+    const opts: GiftRecipientOption[] = [];
+    if (pkState?.active) {
+      opts.push({
+        id: 'red',
+        label: `🔴 Sol (${pkState.leftName || stream.hostName})`,
+        side: 'red',
+      });
+      opts.push({
+        id: 'blue',
+        label: `🔵 Sağ (${pkState.rightName || 'Rəqib VIP'})`,
+        side: 'blue',
+      });
+    }
+    return opts;
+  }, [pkState?.active, pkState?.leftName, pkState?.rightName, stream.hostName]);
+
+  const activeRecipientOption =
+    giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
+
+  const handleLiveGiftSubmit = async (
+    gift: GiftDefinition
+  ): Promise<boolean> => {
+    const side = pkState?.active
+      ? activeRecipientOption?.side === 'blue'
+        ? 'blue'
+        : 'red'
+      : undefined;
+
+    const recipientOverride =
+      side === 'blue'
+        ? {
+            side: 'blue' as const,
+            userId: stream.hostId,
+            userName: pkState?.rightName || 'Sağ Komanda',
+          }
+        : side === 'red'
+        ? {
+            side: 'red' as const,
+            userId: stream.hostId,
+            userName: pkState?.leftName || stream.hostName,
+          }
+        : undefined;
+
+    const ok = await onSendGift(stream.id, gift, recipientOverride);
+    if (!ok) return false;
+
+    if (pkState?.active && side) {
+      const scoreMsgId = `lpk_pts_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 5)}`;
+      processedControlIdsRef.current.add(scoreMsgId);
+      const nextPk: PkBattleState =
+        side === 'red'
+          ? { ...pkState, seat1Score: pkState.seat1Score + gift.cost }
+          : { ...pkState, seat2Score: pkState.seat2Score + gift.cost };
+      setPkState(nextPk);
+      onUpdateStreamPkState?.(stream.id, nextPk);
+      triggerPkCombo(side, currentUser.fullName, gift.emoji);
+
+      if (isSupabaseConfigured) {
+        void syncInsertRoomMessage({
+          id: scoreMsgId,
+          room_id: stream.id,
+          sender_id: currentUser.id,
+          sender_name: currentUser.fullName,
+          msg_type: 'system',
+          text: `__PK_SCORE__:${side}:${gift.cost}:${encodeURIComponent(
+            gift.emoji || '🎁'
+          )}`,
+        });
+      }
+    }
+    return true;
+  };
+
+  const renderLeftBroadcasterMedia = () => {
+    if (useZegoLive) {
+      return zegoHostProbeDone ? (
+        <ZegoPrebuiltStage
+          mode="live"
+          roomId={stream.id}
+          userId={currentUser.id}
+          userName={currentUser.fullName}
+          userAvatarUrl={currentUser.avatarUrl}
+          isHost={canToggleBroadcastCam}
+          initialMicOn={canToggleBroadcastCam}
+          initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
+          showBottomControls={canToggleBroadcastCam}
+          onLeaveRoom={onExit}
+          onFallback={() => setZegoFailed(true)}
+        />
+      ) : (
+        <img
+          src={stream.coverUrl}
+          alt={stream.title}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover opacity-50"
+        />
+      );
+    }
+
+    if (canToggleBroadcastCam && cameraOn && cameraReady) {
+      return (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-cover scale-x-[-1]"
+        />
+      );
+    }
+
+    if (canToggleBroadcastCam && cameraOn && isSimulatedCam) {
+      return (
+        <SimulatedCameraFeed
+          avatarUrl={
+            stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl
+          }
+          name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
+          variant="fullscreen"
+        />
+      );
+    }
+
+    return (
+      <img
+        src={stream.coverUrl}
+        alt={stream.title}
+        referrerPolicy="no-referrer"
+        className="w-full h-full object-cover"
+      />
+    );
+  };
+
+  const renderRightChallengerMedia = () => {
+    if (isChallengerJoined && challengerCameraReady) {
+      return (
+        <video
+          ref={challengerVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-cover scale-x-[-1]"
+        />
+      );
+    }
+    if (isChallengerJoined) {
+      return (
+        <SimulatedCameraFeed
+          avatarUrl={currentUser.avatarUrl}
+          name={currentUser.fullName}
+          variant="fullscreen"
+        />
+      );
+    }
+    return (
+      <div className="relative w-full h-full bg-gradient-to-b from-sky-950 via-[#0C142B] to-[#060914] flex flex-col items-center justify-center p-3 text-center">
+        <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full p-[3px] bg-gradient-to-tr from-sky-400 via-cyan-300 to-indigo-500 shadow-[0_0_28px_rgba(34,211,238,0.5)]">
+          <img
+            src={pkState?.rightAvatar || ASSETS.vipAvatar}
+            alt={pkState?.rightName || 'Rəqib VIP'}
+            referrerPolicy="no-referrer"
+            className="w-full h-full rounded-full object-cover border-2 border-[#090D18]"
+          />
+          <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-sky-500 text-slate-950 text-[9px] font-black shadow">
+            HD RƏQİB
+          </span>
+        </div>
+        <p className="mt-2.5 text-xs sm:text-sm font-extrabold text-white truncate max-w-full">
+          {pkState?.rightName || 'Rəqib VIP'}
+        </p>
+        <p className="text-[10px] text-cyan-200/80 mt-0.5">
+          Sağ Komanda · Canlı Arena
+        </p>
+
+        {!canToggleBroadcastCam && (
+          <button
+            type="button"
+            onClick={handleJoinAsChallenger}
+            className="mt-3 px-3 py-1.5 rounded-full bg-gradient-to-r from-sky-500 to-cyan-400 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer"
+          >
+            <Video className="w-3.5 h-3.5" />
+            <span>Rəqib Ol</span>
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const remainingSeats = [
+    { id: 's3', label: '3-cü yer', avatar: ASSETS.vipAvatar, active: true },
+    { id: 's4', label: '4-cü yer', avatar: '', active: false },
+    { id: 's5', label: '5-ci yer', avatar: '', active: false },
+    { id: 's6', label: '6-cı yer', avatar: '', active: false },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#090D18] text-white overflow-hidden flex flex-col">
-      {/* Full-Screen Live Video or Rich Broadcaster Stage Backdrop */}
-      <div className="absolute inset-0 z-0">
-        {useZegoLive ? (
-          zegoHostProbeDone ? (
-            <ZegoPrebuiltStage
-              mode="live"
-              roomId={stream.id}
-              userId={currentUser.id}
-              userName={currentUser.fullName}
-              userAvatarUrl={currentUser.avatarUrl}
-              isHost={canToggleBroadcastCam}
-              initialMicOn={canToggleBroadcastCam}
-              initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
-              showBottomControls={canToggleBroadcastCam}
-              onLeaveRoom={onExit}
-              onFallback={() => setZegoFailed(true)}
-            />
-          ) : (
-            <img
-              src={stream.coverUrl}
-              alt={stream.title}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover opacity-50"
-            />
-          )
-        ) : canToggleBroadcastCam && cameraOn && cameraReady ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className="w-full h-full object-cover scale-x-[-1]"
-          />
-        ) : canToggleBroadcastCam && cameraOn && isSimulatedCam ? (
-          <SimulatedCameraFeed
-            avatarUrl={stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl}
-            name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
-            variant="fullscreen"
-          />
-        ) : (
-          <img
-            src={stream.coverUrl}
-            alt={stream.title}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 pointer-events-none" />
-      </div>
+      {/* Normal Full-Screen Video Stage (only when PK is NOT active) */}
+      {!pkState?.active && (
+        <div className="absolute inset-0 z-0">
+          {renderLeftBroadcasterMedia()}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 pointer-events-none" />
+        </div>
+      )}
 
-      {/* Top Overlay: Left = Broadcaster Profile & Live Viewers, Right = Coins & Exit */}
-      <header className="relative z-20 pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-3 flex items-center justify-between gap-2 shrink-0 pointer-events-none">
+      {/* Top Overlay: Left = Broadcaster Profile & Live Viewers, Right = PK + Coins + Close */}
+      <header className="relative z-20 pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-2 flex items-center justify-between gap-2 shrink-0 pointer-events-none">
         {/* Top-Left Broadcaster Pill + Live Viewer Count */}
-        <div className="pointer-events-auto flex items-center gap-2 bg-black/45 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3 max-w-[65%]">
+        <div className="pointer-events-auto flex items-center gap-2 bg-black/50 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3 max-w-[56%]">
           <img
             src={stream.hostAvatarUrl}
             alt={stream.hostName}
@@ -270,7 +1029,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             className="w-9 h-9 rounded-full object-cover border border-rose-400 shrink-0"
           />
           <div className="min-w-0">
-            <p className="text-xs font-bold text-white truncate">{stream.hostName}</p>
+            <p className="text-xs font-bold text-white truncate">
+              {stream.hostName}
+            </p>
             <div className="flex items-center gap-1.5 text-[10px] text-slate-200 tabular-nums">
               <span className="inline-flex items-center gap-0.5 text-rose-400 font-extrabold">
                 <Radio className="w-2.5 h-2.5" />
@@ -304,12 +1065,36 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           )}
         </div>
 
-        {/* Top-Right Coin Pill + Close */}
-        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+        {/* Top-Right PK Button + Coin Pill + Close */}
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {!pkState?.active ? (
+            canToggleBroadcastCam && (
+              <button
+                type="button"
+                onClick={handleStartLivePk}
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>PK Başlat</span>
+              </button>
+            )
+          ) : (
+            canToggleBroadcastCam && (
+              <button
+                type="button"
+                onClick={handleEndLivePkEarly}
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>PK-nı Sonlandır</span>
+              </button>
+            )
+          )}
+
           <button
             type="button"
             onClick={onOpenWallet}
-            className="min-h-[38px] px-3 rounded-full bg-black/50 backdrop-blur-md border border-amber-400/45 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums"
+            className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/45 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums"
           >
             <Coins className="w-3.5 h-3.5 text-amber-400" />
             <span>{currentUser.coins}</span>
@@ -319,26 +1104,106 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             type="button"
             onClick={onExit}
             aria-label="Yayımı bağla"
-            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/75"
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/75"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
       </header>
 
-      {/* Stream Title Banner */}
-      <div className="relative z-20 px-4 space-y-1.5 pointer-events-none">
-        <p className="inline-block px-3 py-1 rounded-xl bg-black/40 backdrop-blur-md text-xs font-medium text-white/95">
-          {stream.title}
-        </p>
-        {!useZegoLive && canToggleBroadcastCam && cameraOn && isSimulatedCam && (
-          <p className="block max-w-fit px-3 py-1 rounded-xl bg-black/55 backdrop-blur-md border border-sky-400/30 text-[11px] text-sky-200">
-            Simulyasiya edilmiş kamera aktivdir (Real kamera əsas domen/APK-da açılacaq)
-          </p>
-        )}
-      </div>
+      {/* ACTIVE VIDEO PK STAGE: Top Energy HUD + 2 Equal Side-by-Side HD Video Windows + Electric VS Lightning + Bottom Seats */}
+      {pkState?.active ? (
+        <div className="relative z-20 px-3 sm:px-4 space-y-2.5 shrink-0">
+          <PkArenaHud
+            leftName={pkState.leftName || stream.hostName}
+            rightName={pkState.rightName || 'Rəqib VIP'}
+            leftScore={pkState.seat1Score}
+            rightScore={pkState.seat2Score}
+            remainingSec={pkRemainingSec}
+            comboBanner={pkComboBanner}
+          />
 
-      {/* Spacer (keeps Zego stage interactive in middle) */}
+          {/* 2 Equal Side-by-Side HD Video Panels */}
+          <div className="relative grid grid-cols-2 gap-1.5 sm:gap-2 max-w-4xl mx-auto">
+            {/* Left HD Window (Sol Komanda) */}
+            <div className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-rose-500/85 bg-black shadow-[0_0_28px_rgba(244,63,94,0.4)]">
+              {renderLeftBroadcasterMedia()}
+              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
+              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-rose-600/85 border border-rose-300/70 text-[10px] font-extrabold text-white inline-flex items-center gap-1">
+                <Crown className="w-2.5 h-2.5" />
+                <span>Sol Komanda</span>
+              </span>
+              <p className="absolute bottom-2 left-2.5 right-2 text-[11px] font-bold text-white truncate pointer-events-none">
+                {pkState.leftName || stream.hostName}
+              </p>
+            </div>
+
+            {/* Right HD Window (Sağ Komanda) */}
+            <div className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-cyan-400/85 bg-black shadow-[0_0_28px_rgba(34,211,238,0.4)]">
+              {renderRightChallengerMedia()}
+              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
+              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-sky-600/85 border border-cyan-300/70 text-[10px] font-extrabold text-white">
+                Sağ Komanda
+              </span>
+              <p className="absolute bottom-2 left-2.5 right-2 text-[11px] font-bold text-white truncate pointer-events-none">
+                {pkState.rightName || 'Rəqib VIP'}
+              </p>
+            </div>
+
+            {/* Centered Electric Neon VS Lightning Bolt on Split Seam */}
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 flex items-center justify-center z-30">
+              <div className="px-2.5 py-1.5 rounded-full bg-black/85 border-2 border-amber-300/85 shadow-[0_0_28px_rgba(251,191,36,0.95)] flex items-center gap-0.5 animate-pk-lightning">
+                <Zap className="w-4 h-4 text-rose-400" />
+                <span className="font-display text-sm sm:text-base font-black italic bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
+                  VS
+                </span>
+                <Zap className="w-4 h-4 text-cyan-300" />
+              </div>
+            </div>
+          </div>
+
+          {/* Remaining Seats Strip Below 2 HD Video Windows */}
+          <div className="max-w-4xl mx-auto flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-black/45 border border-white/12 backdrop-blur-md">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200 shrink-0">
+              <Users className="w-3.5 h-3.5" />
+              <span>Oturacaqlar</span>
+            </div>
+            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
+              {remainingSeats.map((s) => (
+                <div key={s.id} className="flex items-center gap-1.5 shrink-0">
+                  <div className="w-7 h-7 rounded-full border border-white/25 bg-white/10 overflow-hidden flex items-center justify-center">
+                    {s.avatar ? (
+                      <img
+                        src={s.avatar}
+                        alt={s.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Plus className="w-3 h-3 text-amber-200" />
+                    )}
+                  </div>
+                  <span className="text-[10px] text-slate-300">{s.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Normal Stream Title Banner */
+        <div className="relative z-20 px-4 space-y-1.5 pointer-events-none">
+          <p className="inline-block px-3 py-1 rounded-xl bg-black/40 backdrop-blur-md text-xs font-medium text-white/95">
+            {stream.title}
+          </p>
+          {!useZegoLive && canToggleBroadcastCam && cameraOn && isSimulatedCam && (
+            <p className="block max-w-fit px-3 py-1 rounded-xl bg-black/55 backdrop-blur-md border border-sky-400/30 text-[11px] text-sky-200">
+              Simulyasiya edilmiş kamera aktivdir (Real kamera əsas domen/APK-da açılacaq)
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Spacer (keeps Zego stage interactive in middle when not in PK) */}
       <div className="flex-1 pointer-events-none" />
 
       {/* Bottom Live Overlay: Floating Translucent Chat + Actions */}
@@ -358,21 +1223,21 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
         {/* Floating Chat Stream (Bottom-Left) */}
         <div
-          className="w-[78%] max-w-sm max-h-48 overflow-y-auto no-scrollbar space-y-1.5 pr-2"
+          className="w-[78%] max-w-sm max-h-40 sm:max-h-48 overflow-y-auto no-scrollbar space-y-1.5 pr-2"
           style={{
             maskImage: 'linear-gradient(to bottom, transparent 0%, black 24%, black 100%)',
             WebkitMaskImage:
               'linear-gradient(to bottom, transparent 0%, black 24%, black 100%)',
           }}
         >
-          {safeStreamMessages.map((m) => (
+          {combinedMessages.map((m) => (
             <div
               key={m.id}
               className={`inline-block rounded-2xl px-3 py-1.5 text-xs backdrop-blur-sm max-w-full ${
                 m.type === 'gift'
                   ? 'bg-gradient-to-r from-amber-500/45 to-rose-500/45 border border-amber-300/50 text-white'
                   : m.type === 'system'
-                  ? 'bg-black/40 text-amber-200'
+                  ? 'bg-black/45 text-amber-200'
                   : 'bg-black/45 text-white'
               }`}
             >
@@ -471,15 +1336,29 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
       <GiftDrawerSheet
         isOpen={isGiftOpen}
-        recipientName={stream.hostName}
+        recipientName={
+          pkState?.active
+            ? activeRecipientOption?.side === 'blue'
+              ? pkState.rightName || 'Sağ Komanda'
+              : pkState.leftName || stream.hostName
+            : stream.hostName
+        }
+        recipientOptions={pkState?.active ? giftOptions : undefined}
+        selectedRecipientId={selectedGiftTargetId}
+        onSelectRecipient={(opt) => setSelectedGiftTargetId(opt.id)}
         coins={currentUser.coins}
         gifts={giftCatalog}
         onClose={() => setIsGiftOpen(false)}
-        onSendGift={(gift) => onSendGift(stream.id, gift)}
+        onSendGift={handleLiveGiftSubmit}
         onOpenWallet={() => {
           setIsGiftOpen(false);
           onOpenWallet();
         }}
+      />
+
+      <PkResultModal
+        result={pkResultBanner}
+        onClose={() => setPkResultBanner(null)}
       />
     </div>
   );

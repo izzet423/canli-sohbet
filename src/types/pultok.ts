@@ -102,10 +102,15 @@ export type VoiceRoomTheme =
 
 export interface PkBattleState {
   active: boolean;
+  mode?: 'voice' | 'video';
   startedAtMs: number;
   durationSec: number;
   seat1Score: number;
   seat2Score: number;
+  leftName?: string;
+  rightName?: string;
+  leftAvatar?: string;
+  rightAvatar?: string;
   winnerSide?: 'red' | 'blue' | 'draw';
   winnerName?: string;
   endedAtMs?: number;
@@ -153,6 +158,7 @@ export interface LiveStreamRoom {
   totalDiamonds: number;
   isHostSelf?: boolean;
   messages: RoomChatMessage[];
+  pkState?: PkBattleState;
 }
 
 export interface InboxFriend {

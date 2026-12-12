@@ -98,6 +98,7 @@ import {
   syncToggleFollowRow,
   syncUpdateCallStatus,
   syncUpdateDmMessage,
+  syncUpdateLiveRoomPkState,
   syncUpdateLiveRoomSettings,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
@@ -128,6 +129,7 @@ import type {
   PaymentReceiptRequest,
   PaymentRegion,
   PaymentSettingsConfig,
+  PkBattleState,
   PlatformIntegrationsConfig,
   PostReportItem,
   SiteSettings,
@@ -2709,6 +2711,29 @@ export default function App() {
     });
   };
 
+  const handleUpdateVoiceRoomPkState = (
+    roomId: string,
+    pkState: PkBattleState | null
+  ) => {
+    syncRoomSeatsAtomically(roomId, (r) => ({
+      ...r,
+      pkState: pkState || undefined,
+    }));
+    void syncUpdateLiveRoomPkState(roomId, pkState);
+  };
+
+  const handleUpdateLiveStreamPkState = (
+    streamId: string,
+    pkState: PkBattleState | null
+  ) => {
+    setLiveStreams((prev) =>
+      prev.map((s) =>
+        s.id === streamId ? { ...s, pkState: pkState || undefined } : s
+      )
+    );
+    void syncUpdateLiveRoomPkState(streamId, pkState);
+  };
+
   const handleSendVoiceRoomGift = async (
     roomId: string,
     gift: GiftDefinition,
@@ -2813,32 +2838,53 @@ export default function App() {
 
   const handleSendLiveGift = async (
     streamId: string,
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    recipientOverride?: {
+      side?: 'red' | 'blue';
+      userId?: string;
+      userName: string;
+    }
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
     const stream = liveStreams.find((s) => s.id === streamId);
     if (!stream) return false;
 
+    const targetUserId = recipientOverride?.userId || stream.hostId || profile.id;
+    const targetName = recipientOverride?.userName || stream.hostName;
+
     const ok = await executeSecureGiftTransfer(
       gift,
-      stream.hostId || profile.id,
-      stream.hostName,
+      targetUserId,
+      targetName,
       stream.title
     );
     if (!ok) return false;
 
+    const giftId = `lg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const giftText = recipientOverride
+      ? `${targetName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`
+      : `${gift.name} göndərdi (${gift.cost} Sikkə)`;
+
     setLiveStreams((prev) =>
       prev.map((s) => {
         if (s.id !== streamId) return s;
+        const nextPkState =
+          s.pkState?.active && recipientOverride?.side
+            ? recipientOverride.side === 'blue'
+              ? { ...s.pkState, seat2Score: s.pkState.seat2Score + gift.cost }
+              : { ...s.pkState, seat1Score: s.pkState.seat1Score + gift.cost }
+            : s.pkState;
         const updatedStream: LiveStreamRoom = {
           ...s,
           totalDiamonds: s.totalDiamonds + gift.cost,
+          pkState: nextPkState,
           messages: [
             ...s.messages.slice(-50),
             {
-              id: `lg_${Date.now()}`,
+              id: giftId,
               senderName: profile.fullName,
-              text: `${gift.name} göndərdi (${gift.cost} Sikkə)`,
+              senderAvatarUrl: profile.avatarUrl,
+              text: giftText,
               type: 'gift',
               giftEmoji: gift.emoji,
               createdAt: 'İndi',
@@ -2849,9 +2895,19 @@ export default function App() {
         return updatedStream;
       })
     );
-    if (stream.hostId && stream.hostId !== profile.id) {
+    void syncInsertRoomMessage({
+      id: giftId,
+      room_id: streamId,
+      sender_id: profile.id,
+      sender_name: profile.fullName,
+      sender_avatar: profile.avatarUrl,
+      msg_type: 'gift',
+      gift_emoji: gift.emoji,
+      text: giftText,
+    });
+    if (targetUserId && targetUserId !== profile.id) {
       void syncInsertNotification({
-        userId: stream.hostId,
+        userId: targetUserId,
         actorId: profile.id,
         actorName: profile.fullName,
         actorAvatarUrl: profile.avatarUrl,
@@ -3612,6 +3668,7 @@ export default function App() {
             onSendMessage={handleSendVoiceRoomMessage}
             onSendGift={handleSendVoiceRoomGift}
             onUpdateRoomSettings={handleUpdateVoiceRoomSettings}
+            onUpdateRoomPkState={handleUpdateVoiceRoomPkState}
             onClaimTreasureChest={handleClaimTreasureChest}
             onOpenPublicProfile={(userId, fallbackName) =>
               setPublicProfileTarget({ userId, fallbackName })
@@ -3663,6 +3720,26 @@ export default function App() {
             }
             onSendMessage={handleSendLiveMessage}
             onSendGift={handleSendLiveGift}
+            onUpdateStreamPkState={handleUpdateLiveStreamPkState}
+            onRemoteGiftReceived={(giftPayload) => {
+              const matchedGift =
+                safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji) || {
+                  id: `remote_${giftPayload.id}`,
+                  order: 1,
+                  name: 'Hədiyyə',
+                  emoji: giftPayload.giftEmoji || '🎁',
+                  cost: 100,
+                  category: 'luxury' as const,
+                  categoryLabel: 'Lüks',
+                };
+              playGiftSound(matchedGift.category, true);
+              setGiftEvent({
+                id: `remote_${giftPayload.id}`,
+                senderName: giftPayload.senderName,
+                creatorName: activeLiveStream.hostName,
+                gift: matchedGift,
+              });
+            }}
             onOpenWallet={() => {
               if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
               setIsWalletOpen(true);

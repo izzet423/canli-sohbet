@@ -6,7 +6,6 @@ import {
   Check,
   Coins,
   Crown,
-  Flame,
   Gift,
   Mic,
   MicOff,
@@ -18,7 +17,6 @@ import {
   Smile,
   Sparkles,
   Swords,
-  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -33,6 +31,7 @@ import {
   fetchRoomSeats,
   mapRoomMessageFromRow,
   normalizeVoiceRoomTheme,
+  parsePkStateFromRow,
   syncInsertRoomMessage,
   type RoomSeatRow,
 } from '../lib/supabaseSync';
@@ -46,6 +45,8 @@ import type {
   VoiceRoomTheme,
 } from '../types/pultok';
 import { GiftDrawerSheet, type GiftRecipientOption } from './GiftDrawerSheet';
+import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
+import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 
 interface ThemePaletteConfig {
@@ -261,6 +262,7 @@ interface VoiceRoomScreenProps {
       musicTitle?: string;
     }
   ) => void;
+  onUpdateRoomPkState?: (roomId: string, pkState: PkBattleState | null) => void;
   onClaimTreasureChest?: () => void;
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onRemoteGiftReceived?: (payload: {
@@ -285,6 +287,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onSendMessage,
   onSendGift,
   onUpdateRoomSettings,
+  onUpdateRoomPkState,
   onClaimTreasureChest,
   onOpenPublicProfile,
   onRemoteGiftReceived,
@@ -323,23 +326,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     room.pkState || null
   );
   const [pkNowMs, setPkNowMs] = useState(() => Date.now());
-  const [pkComboBanner, setPkComboBanner] = useState<{
-    id: string;
-    count: number;
-    side: 'red' | 'blue';
-    senderName: string;
-    emoji: string;
-  } | null>(null);
-  const [pkWinnerBanner, setPkWinnerBanner] = useState<{
-    winnerName: string;
-    winnerSide: 'red' | 'blue' | 'draw';
-    seat1Name: string;
-    seat2Name: string;
-    seat1Avatar: string;
-    seat2Avatar: string;
-    seat1Score: number;
-    seat2Score: number;
-  } | null>(null);
+  const [pkComboBanner, setPkComboBanner] = useState<PkComboBannerState | null>(
+    null
+  );
+  const [pkWinnerBanner, setPkWinnerBanner] =
+    useState<PkResultBannerState | null>(null);
   const [selectedGiftTargetId, setSelectedGiftTargetId] = useState<string>('host');
 
   // Treasure Chest (+20 coins after 3 minutes in room)
@@ -356,6 +347,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     lastAtMs: number;
   }>({ side: null, count: 0, lastAtMs: 0 });
   const pkComboHideTimerRef = useRef<number | null>(null);
+  const pkResultHideTimerRef = useRef<number | null>(null);
 
   const isRoomHost = currentUser.id === room.ownerId;
   const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
@@ -384,6 +376,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       setMusicTitle(room.musicTitle || '');
     }
   }, [room.musicUrl, room.musicTitle]);
+
+  useEffect(() => {
+    if (room.pkState?.active) {
+      setPkState(room.pkState);
+    }
+  }, [room.pkState]);
 
   // Background ZEGOCLOUD audio/video bridge
   const {
@@ -553,10 +551,19 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (!pkState?.active || pkRemainingSec > 0) return;
-    const s1 = pkState.seat1Score;
-    const s2 = pkState.seat2Score;
+  const finalizePkBattle = (
+    overrideScores?: { s1: number; s2: number },
+    shouldBroadcast = true
+  ) => {
+    if (!pkState?.active) return;
+    const s1 =
+      typeof overrideScores?.s1 === 'number'
+        ? overrideScores.s1
+        : pkState.seat1Score;
+    const s2 =
+      typeof overrideScores?.s2 === 'number'
+        ? overrideScores.s2
+        : pkState.seat2Score;
     const seat1Label = seat1?.occupantName || room.ownerName || '1-ci Yer';
     const seat2Label = seat2?.occupantName || '2-ci Yer';
     const winnerSide: 'red' | 'blue' | 'draw' =
@@ -567,43 +574,70 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         : winnerSide === 'blue'
         ? seat2Label
         : 'Bərabərlik!';
+    const endedAt = Date.now();
+    const endedPk: PkBattleState = {
+      ...pkState,
+      active: false,
+      seat1Score: s1,
+      seat2Score: s2,
+      winnerSide,
+      winnerName,
+      endedAtMs: endedAt,
+    };
 
-    setPkState((prev) =>
-      prev
-        ? {
-            ...prev,
-            active: false,
-            winnerSide,
-            winnerName,
-            endedAtMs: Date.now(),
-          }
-        : null
-    );
+    setPkState(endedPk);
     setPkComboBanner(null);
     setPkWinnerBanner({
       winnerName,
       winnerSide,
-      seat1Name: seat1Label,
-      seat2Name: seat2Label,
-      seat1Avatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
-      seat2Avatar: seat2?.occupantAvatarUrl || '',
-      seat1Score: s1,
-      seat2Score: s2,
+      leftName: seat1Label,
+      rightName: seat2Label,
+      leftAvatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+      rightAvatar: seat2?.occupantAvatarUrl || '',
+      leftScore: s1,
+      rightScore: s2,
     });
-    const hideTimer = window.setTimeout(() => {
+
+    if (pkResultHideTimerRef.current) {
+      window.clearTimeout(pkResultHideTimerRef.current);
+    }
+    pkResultHideTimerRef.current = window.setTimeout(() => {
       setPkWinnerBanner(null);
+      setPkState(null);
     }, 5000);
-    return () => window.clearTimeout(hideTimer);
-  }, [
-    pkState,
-    pkRemainingSec,
-    seat1?.occupantName,
-    seat1?.occupantAvatarUrl,
-    seat2?.occupantName,
-    seat2?.occupantAvatarUrl,
-    room.ownerName,
-    room.ownerAvatarUrl,
-  ]);
+
+    onUpdateRoomPkState?.(room.id, endedPk);
+
+    if (shouldBroadcast && isSupabaseConfigured) {
+      const endControlId = `pk_end_${endedAt}`;
+      processedControlIdsRef.current.add(endControlId);
+      void syncInsertRoomMessage({
+        id: endControlId,
+        room_id: room.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        msg_type: 'system',
+        text: `__PK_END__:${endedAt}:${s1}:${s2}`,
+      });
+      void syncInsertRoomMessage({
+        id: `pk_res_${endedAt}`,
+        room_id: room.id,
+        sender_id: currentUser.id,
+        sender_name: 'PK Nəticə',
+        msg_type: 'system',
+        text:
+          winnerSide === 'draw'
+            ? `⚔️ PK Yarışı bərabərliklə bitdi! (${s1} - ${s2})`
+            : `👑 PK Qalibi: ${winnerName}! (${s1} - ${s2})`,
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!pkState?.active || pkRemainingSec > 0) return;
+    finalizePkBattle(undefined, isRoomHost);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pkState?.active, pkRemainingSec]);
 
   const onSyncRoomSeatsRef = useRef(onSyncRoomSeats);
   onSyncRoomSeatsRef.current = onSyncRoomSeats;
@@ -631,6 +665,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       if (pkComboHideTimerRef.current) {
         window.clearTimeout(pkComboHideTimerRef.current);
       }
+      if (pkResultHideTimerRef.current) {
+        window.clearTimeout(pkResultHideTimerRef.current);
+      }
     };
   }, []);
 
@@ -645,12 +682,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         processedControlIdsRef.current.add(m.id);
         const parts = m.text.split(':');
         const startedAtMs = Number(parts[1]) || Date.now();
+        const mode = parts[2] === 'video' ? 'video' : 'voice';
         if (Date.now() - startedAtMs < PK_DURATION_SEC * 1000) {
           pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
           setPkComboBanner(null);
           setPkWinnerBanner(null);
           setPkState({
             active: true,
+            mode,
             startedAtMs,
             durationSec: PK_DURATION_SEC,
             seat1Score: 0,
@@ -674,6 +713,20 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           if (!isInitialBatch) {
             triggerPkCombo(side, m.senderName || 'VIP', emoji);
           }
+        }
+      } else if (m.text.startsWith('__PK_END__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        if (!isInitialBatch) {
+          const parts = m.text.split(':');
+          const s1 = Number(parts[2]);
+          const s2 = Number(parts[3]);
+          finalizePkBattle(
+            Number.isFinite(s1) && Number.isFinite(s2) ? { s1, s2 } : undefined,
+            false
+          );
+        } else {
+          setPkState(null);
         }
       } else if (m.text.startsWith('__THEME__:')) {
         const rawTheme = m.text.replace('__THEME__:', '').trim();
@@ -872,6 +925,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           if (row.music_title !== undefined) {
             setMusicTitle(sanitizeText(String(row.music_title || ''), 100));
           }
+          if (row.pk_state !== undefined) {
+            const parsedPk = parsePkStateFromRow(row);
+            if (parsedPk?.active) {
+              setPkState(parsedPk);
+            } else if (parsedPk && !parsedPk.active && parsedPk.endedAtMs) {
+              finalizePkBattle(
+                { s1: parsedPk.seat1Score, s2: parsedPk.seat2Score },
+                false
+              );
+            }
+          }
         }
       )
       .subscribe();
@@ -894,6 +958,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           seenIds.has(m.id) ||
           m.text.startsWith('__PK_START__:') ||
           m.text.startsWith('__PK_SCORE__:') ||
+          m.text.startsWith('__PK_END__:') ||
           m.text.startsWith('__THEME__:') ||
           m.text.startsWith('__MUSIC__:') ||
           m.text.startsWith('__JOIN__:')
@@ -990,16 +1055,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     const controlId = `pk_start_${startMs}`;
     processedControlIdsRef.current.add(controlId);
     pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
+    if (pkResultHideTimerRef.current) {
+      window.clearTimeout(pkResultHideTimerRef.current);
+    }
     setPkComboBanner(null);
     setPkWinnerBanner(null);
-    setPkState({
+
+    const hasVideoParticipant =
+      isCameraOn || Boolean(seat1?.isCameraOn || seat2?.isCameraOn);
+    const mode: 'voice' | 'video' = hasVideoParticipant ? 'video' : 'voice';
+
+    const nextPk: PkBattleState = {
       active: true,
+      mode,
       startedAtMs: startMs,
       durationSec: PK_DURATION_SEC,
       seat1Score: 0,
       seat2Score: 0,
-    });
+      leftName: seat1?.occupantName || room.ownerName || '1-ci Yer',
+      rightName: seat2?.occupantName || '2-ci Yer',
+      leftAvatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+      rightAvatar: seat2?.occupantAvatarUrl || '',
+    };
+
+    setPkState(nextPk);
     setSelectedGiftTargetId('red');
+    onUpdateRoomPkState?.(room.id, nextPk);
 
     if (isSupabaseConfigured) {
       void syncInsertRoomMessage({
@@ -1008,7 +1089,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         sender_id: currentUser.id,
         sender_name: currentUser.fullName,
         msg_type: 'system',
-        text: `__PK_START__:${startMs}`,
+        text: `__PK_START__:${startMs}:${mode}`,
       });
       void syncInsertRoomMessage({
         id: `pk_ann_${startMs}`,
@@ -1016,9 +1097,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         sender_id: currentUser.id,
         sender_name: 'PK Yarışı',
         msg_type: 'system',
-        text: '⚔️ 1v1 PK Yarışı başladı! 1-ci və 2-ci yerə hədiyyə göndərərək xal qazandırın!',
+        text: '⚔️ 1v1 PK Yarışı başladı! Sol və Sağ Komandaya hədiyyə göndərərək xal qazandırın!',
       });
     }
+  };
+
+  const handleEndPkEarly = () => {
+    if (!isRoomHost || !pkState?.active) return;
+    finalizePkBattle(undefined, true);
   };
 
   const handleChangeTheme = (themeKey: VoiceRoomTheme) => {
@@ -1159,13 +1245,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         .toString(36)
         .slice(2, 5)}`;
       processedControlIdsRef.current.add(scoreMsgId);
-      setPkState((prev) =>
-        prev
-          ? side === 'red'
-            ? { ...prev, seat1Score: prev.seat1Score + gift.cost }
-            : { ...prev, seat2Score: prev.seat2Score + gift.cost }
-          : null
-      );
+      const nextPk: PkBattleState =
+        side === 'red'
+          ? { ...pkState, seat1Score: pkState.seat1Score + gift.cost }
+          : { ...pkState, seat2Score: pkState.seat2Score + gift.cost };
+      setPkState(nextPk);
+      onUpdateRoomPkState?.(room.id, nextPk);
       triggerPkCombo(side, currentUser.fullName, gift.emoji);
       if (isSupabaseConfigured) {
         void syncInsertRoomMessage({
@@ -1189,16 +1274,13 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const chestMins = String(Math.floor(chestRemainingSec / 60)).padStart(2, '0');
   const chestSecs = String(chestRemainingSec % 60).padStart(2, '0');
 
-  const pkTotal = (pkState?.seat1Score || 0) + (pkState?.seat2Score || 0);
-  const pkRedPct =
-    pkTotal === 0
-      ? 50
-      : Math.min(
-          88,
-          Math.max(12, Math.round(((pkState?.seat1Score || 0) / pkTotal) * 100))
-        );
-  const pkMins = String(Math.floor(pkRemainingSec / 60)).padStart(2, '0');
-  const pkSecs = String(pkRemainingSec % 60).padStart(2, '0');
+  const isVideoPkStage = Boolean(
+    pkState?.active &&
+      (pkState.mode === 'video' ||
+        isCameraOn ||
+        seat1?.isCameraOn ||
+        seat2?.isCameraOn)
+  );
 
   const isMusicActivelySpinning =
     Boolean(musicUrl) && !isMusicMutedLocal && !musicAutoplayBlocked && !musicStreamError;
@@ -1206,7 +1288,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const renderSeatMedia = (
     seat: (typeof safeSeats)[number],
     sizeClass: string,
-    isSelf: boolean
+    isSelf: boolean,
+    shape: 'circle' | 'rect' = 'circle'
   ) => {
     const remoteStream =
       !isSelf && seat.occupantId
@@ -1226,6 +1309,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           stream={localCameraStream}
           label={seat.occupantName || 'Sən'}
           mirrored={true}
+          shape={shape}
         />
       );
     }
@@ -1234,7 +1318,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         <SimulatedCameraFeed
           avatarUrl={currentUser.avatarUrl}
           name={currentUser.fullName}
-          variant="circular"
+          variant={shape === 'rect' ? 'fullscreen' : 'circular'}
         />
       );
     }
@@ -1245,6 +1329,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           stream={remoteStream}
           label={seat.occupantName || 'İştirakçı'}
           mirrored={false}
+          shape={shape}
         />
       );
     }
@@ -1253,8 +1338,22 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         <SimulatedCameraFeed
           avatarUrl={seat.occupantAvatarUrl || ''}
           name={seat.occupantName || 'İştirakçı'}
-          variant="circular"
+          variant={shape === 'rect' ? 'fullscreen' : 'circular'}
         />
+      );
+    }
+    if (shape === 'rect') {
+      return seat.occupantAvatarUrl ? (
+        <img
+          src={seat.occupantAvatarUrl}
+          alt={seat.occupantName || 'İştirakçı'}
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full bg-gradient-to-br from-slate-800 via-purple-900/70 to-slate-950 flex items-center justify-center font-display font-bold text-white text-3xl">
+          {(seat.occupantName || 'P').slice(0, 1).toUpperCase()}
+        </div>
       );
     }
     return seat.occupantAvatarUrl ? (
@@ -1406,7 +1505,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               </button>
             )}
 
-            {!pkState?.active && (
+            {!pkState?.active ? (
               <button
                 type="button"
                 onClick={handleStartPk}
@@ -1415,6 +1514,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 <Swords className="w-3.5 h-3.5" />
                 <span>PK Başlat</span>
               </button>
+            ) : (
+              isRoomHost && (
+                <button
+                  type="button"
+                  onClick={handleEndPkEarly}
+                  className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>PK-nı Sonlandır</span>
+                </button>
+              )
             )}
 
             {audioBlocked && (
@@ -1627,333 +1737,581 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </div>
 
             {pkState?.active && (
-              <div className="relative rounded-2xl border border-white/20 bg-black/55 backdrop-blur-2xl p-3 space-y-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.6)] overflow-visible">
-                {/* Floating 🔥 COMBO x2, x3... Effect */}
-                {pkComboBanner && (
-                  <div
-                    key={pkComboBanner.id}
-                    className="pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 z-30 animate-pk-combo-pop"
-                  >
-                    <div
-                      className={`px-4 py-1.5 rounded-full border-2 font-display text-xs sm:text-sm font-black tracking-wide text-white shadow-[0_0_26px_rgba(251,146,60,0.85)] flex items-center gap-1.5 whitespace-nowrap ${
-                        pkComboBanner.side === 'red'
-                          ? 'bg-gradient-to-r from-rose-600 via-orange-500 to-amber-400 border-amber-200'
-                          : 'bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 border-cyan-200'
-                      }`}
-                    >
-                      <span>🔥 COMBO x{pkComboBanner.count}</span>
-                      <span>{pkComboBanner.emoji}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Contenders + Electric Neon VS Flame + Fiery Timer */}
-                <div className="flex items-center justify-between gap-2">
-                  {/* Left Red-Pink Contender */}
-                  <div className="flex-1 min-w-0 flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-rose-500 to-pink-400 shadow-[0_0_10px_rgba(244,63,94,0.9)] shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold text-rose-200 truncate">
-                        {seat1?.occupantName || room.ownerName || '1-ci Yer'}
-                      </p>
-                      <p className="font-mono-num text-sm font-black text-rose-400 leading-none">
-                        {pkState.seat1Score}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Center Electric Neon VS Flame & Countdown Timer */}
-                  <div className="flex flex-col items-center shrink-0">
-                    <div className="flex items-center gap-1 animate-pk-vs-flame">
-                      <Flame className="w-4 h-4 text-orange-400" />
-                      <span className="font-display text-base sm:text-lg font-black italic tracking-tight bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
-                        VS
-                      </span>
-                      <Zap className="w-3.5 h-3.5 text-cyan-300" />
-                    </div>
-                    <span
-                      className={`mt-0.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono-num font-black inline-flex items-center gap-1 transition-colors ${
-                        pkRemainingSec > 0 && pkRemainingSec <= 15
-                          ? 'bg-rose-600 border-rose-200 text-white animate-pk-urgent-pulse'
-                          : 'bg-gradient-to-r from-amber-500/25 via-orange-500/25 to-rose-500/25 border-amber-300/60 text-amber-200 shadow-[0_0_14px_rgba(251,146,60,0.45)]'
-                      }`}
-                    >
-                      <Flame className="w-3 h-3" />
-                      <span>
-                        {pkMins}:{pkSecs}
-                      </span>
-                    </span>
-                  </div>
-
-                  {/* Right Cyan-Blue Contender */}
-                  <div className="flex-1 min-w-0 flex items-center justify-end gap-2 text-right">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold text-cyan-200 truncate">
-                        {seat2?.occupantName || '2-ci Yer'}
-                      </p>
-                      <p className="font-mono-num text-sm font-black text-cyan-300 leading-none">
-                        {pkState.seat2Score}
-                      </p>
-                    </div>
-                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-sky-500 to-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.9)] shrink-0" />
-                  </div>
-                </div>
-
-                {/* Neon Energy Progress Bar (Red-Pink vs Sky-Cyan with Glowing Clash Spark) */}
-                <div className="relative h-4 w-full rounded-full overflow-hidden bg-gradient-to-r from-sky-500 via-cyan-400 to-blue-600 border border-white/25 shadow-inner flex">
-                  <div
-                    style={{ width: `${pkRedPct}%` }}
-                    className="relative h-full bg-gradient-to-r from-rose-600 via-pink-500 to-rose-400 transition-all duration-500 shadow-[0_0_18px_rgba(244,63,94,0.85)]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="absolute right-0 top-0 bottom-0 w-1.5 bg-white shadow-[0_0_14px_4px_rgba(253,224,71,0.95)]"
-                    />
-                  </div>
-                </div>
-              </div>
+              <PkArenaHud
+                leftName={seat1?.occupantName || room.ownerName || '1-ci Yer'}
+                rightName={seat2?.occupantName || '2-ci Yer'}
+                leftScore={pkState.seat1Score}
+                rightScore={pkState.seat2Score}
+                remainingSec={pkRemainingSec}
+                comboBanner={pkComboBanner}
+              />
             )}
           </div>
 
-          {/* KRAL TAXTI (HOST) + 7 VIP NEON SEATS PAVILION */}
+          {/* KRAL TAXTI / PK ARENA STAGE */}
           <section className="px-3.5 lg:px-0 py-2.5 lg:py-3 shrink-0">
             <div
               className={`rounded-3xl border p-3.5 sm:p-5 shadow-2xl ${theme.glassPanel}`}
             >
-              {/* TOP CENTER: KRAL TAXTI (Seat 1) with Golden Wings & Crown */}
-              {throneSeat && (
-                <div className="flex flex-col items-center mb-3 sm:mb-4">
-                  <div className="relative flex items-center justify-center">
-                    {/* Left Golden Royal Wing SVG */}
-                    <svg
-                      viewBox="0 0 64 56"
-                      className="w-12 h-11 sm:w-14 sm:h-12 -mr-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] pointer-events-none"
-                      aria-hidden="true"
-                    >
-                      <path
-                        fill="currentColor"
-                        d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
-                      />
-                    </svg>
-
-                    {/* Throne Avatar + 3-Layer Sound Wave */}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleSeatClick(
-                          throneSeat.seatNumber,
-                          throneSeat.occupantId,
-                          throneSeat.occupantName
-                        )
-                      }
-                      aria-label={
-                        throneSeat.occupantId
-                          ? `${throneSeat.occupantName} (Kral Taxtı)`
-                          : 'Kral Taxtına əyləş'
-                      }
-                      className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center cursor-pointer animate-throne-3d active:scale-95 transition-transform"
-                    >
-                      {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
-                      {throneSeat.occupantId && !throneSeat.isMuted && (
-                        <>
-                          <span
-                            aria-hidden="true"
-                            className="absolute -inset-1.5 rounded-full border-2 border-amber-300/90 animate-voice-wave-1"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="absolute -inset-3 rounded-full border-2 border-amber-400/65 animate-voice-wave-2"
-                          />
-                          <span
-                            aria-hidden="true"
-                            className="absolute -inset-4 rounded-full border border-yellow-200/45 animate-voice-wave-3"
-                          />
-                        </>
-                      )}
-
-                      {/* Crown Above Throne */}
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.8)] border border-white/60 flex items-center gap-0.5"
-                      >
-                        <Crown className="w-3.5 h-3.5" />
-                      </span>
-
-                      {throneSeat.occupantId ? (
-                        <div
-                          className={`relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr ${
-                            pkState?.active
-                              ? 'from-rose-500 via-amber-300 to-rose-600 shadow-[0_0_24px_rgba(244,63,94,0.5)]'
-                              : `${theme.throneRing} shadow-[0_0_26px_rgba(251,191,36,0.5)]`
+              {pkState?.active && isVideoPkStage ? (
+                /* VIDEO PK MODE: 2 Equal Side-by-Side HD Video Panels + Electric VS Lightning + Seats 3..8 Below */
+                <div className="space-y-3.5">
+                  <div className="relative grid grid-cols-2 gap-1.5 sm:gap-2 rounded-2xl overflow-hidden">
+                    {[
+                      { seat: seat1, side: 'red' as const, teamLabel: 'Sol Komanda' },
+                      { seat: seat2, side: 'blue' as const, teamLabel: 'Sağ Komanda' },
+                    ].map(({ seat, side, teamLabel }) => {
+                      const isOccupied = Boolean(seat?.occupantId);
+                      const isSelf = seat?.occupantId === currentUser.id;
+                      const isRed = side === 'red';
+                      return (
+                        <button
+                          key={side}
+                          type="button"
+                          onClick={() =>
+                            seat &&
+                            handleSeatClick(
+                              seat.seatNumber,
+                              seat.occupantId,
+                              seat.occupantName
+                            )
+                          }
+                          className={`relative aspect-[3/4] sm:aspect-[4/4.3] w-full rounded-2xl overflow-hidden border-2 cursor-pointer text-left transition-all ${
+                            isRed
+                              ? 'border-rose-500/85 shadow-[0_0_24px_rgba(244,63,94,0.45)]'
+                              : 'border-cyan-400/85 shadow-[0_0_24px_rgba(34,211,238,0.45)]'
                           }`}
                         >
-                          {renderSeatMedia(
-                            throneSeat,
-                            'w-full h-full',
-                            throneSeat.occupantId === currentUser.id
-                          )}
-
-                          <span
-                            className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
-                              throneSeat.isMuted
-                                ? 'bg-rose-500 text-white'
-                                : 'bg-emerald-500 text-white'
-                            }`}
-                          >
-                            {throneSeat.isMuted ? (
-                              <MicOff className="w-3 h-3" />
-                            ) : (
-                              <Mic className="w-3 h-3" />
-                            )}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="w-full h-full rounded-full border-2 border-dashed border-amber-300/65 bg-amber-400/10 hover:bg-amber-400/20 flex flex-col items-center justify-center transition-colors shadow-[0_0_22px_rgba(251,191,36,0.28)]">
-                          <Plus className="w-5 h-5 text-amber-200" />
-                          <span className="text-[10px] font-extrabold text-amber-200 mt-0.5">
-                            Əyləş
-                          </span>
-                        </div>
-                      )}
-                    </button>
-
-                    {/* Right Golden Royal Wing SVG */}
-                    <svg
-                      viewBox="0 0 64 56"
-                      className="w-12 h-11 sm:w-14 sm:h-12 -ml-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] -scale-x-100 pointer-events-none"
-                      aria-hidden="true"
-                    >
-                      <path
-                        fill="currentColor"
-                        d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
-                      />
-                    </svg>
-                  </div>
-
-                  {/* Luminous Throne Pedestal Ring */}
-                  <div
-                    aria-hidden="true"
-                    className={`w-24 h-2.5 -mt-1 rounded-full border ${theme.seatFloorGlow} bg-amber-300/15`}
-                  />
-
-                  <span className="mt-1 text-xs font-extrabold text-amber-200 truncate max-w-[160px] text-center">
-                    {throneSeat.occupantId
-                      ? throneSeat.occupantId === currentUser.id
-                        ? 'Sən · Kral Taxtı'
-                        : throneSeat.occupantName
-                      : 'Kral Taxtı · + Əyləş'}
-                  </span>
-                </div>
-              )}
-
-              {/* VIP SEATS (Seats 2–8): 4 + 3 Symmetric Layout with Neon Floor Rings */}
-              <div className="flex flex-wrap items-start justify-center gap-x-3 sm:gap-x-5 gap-y-3">
-                {vipSeats.map((seat) => {
-                  const isOccupied = Boolean(seat.occupantId);
-                  const isSelf = seat.occupantId === currentUser.id;
-                  const isSpeaking = isOccupied && !seat.isMuted;
-                  const isPkBlue = pkState?.active && seat.seatNumber === 2;
-                  const isOwnerHere =
-                    Boolean(seat.occupantId) && seat.occupantId === room.ownerId;
-
-                  return (
-                    <div
-                      key={seat.seatNumber}
-                      className="w-[68px] sm:w-[78px] flex flex-col items-center"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSeatClick(
-                            seat.seatNumber,
-                            seat.occupantId,
-                            seat.occupantName
-                          )
-                        }
-                        aria-label={
-                          isOccupied
-                            ? `${seat.occupantName} (${seat.seatNumber}-ci yer)`
-                            : `${seat.seatNumber}-ci boş yerə otur`
-                        }
-                        className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
-                      >
-                        {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
-                        {isSpeaking && (
-                          <>
-                            <span
-                              aria-hidden="true"
-                              className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
-                            />
-                            <span
-                              aria-hidden="true"
-                              className="absolute -inset-2 rounded-full border border-amber-300/65 animate-voice-wave-2"
-                            />
-                            <span
-                              aria-hidden="true"
-                              className="absolute -inset-3 rounded-full border border-white/40 animate-voice-wave-3"
-                            />
-                          </>
-                        )}
-
-                        {isOccupied ? (
-                          <div
-                            className={`relative w-full h-full rounded-full p-0.5 bg-gradient-to-tr ${
-                              isPkBlue
-                                ? 'from-sky-400 to-indigo-500 shadow-lg shadow-sky-500/40'
-                                : isSelf
-                                ? 'from-emerald-400 to-amber-300'
-                                : theme.seatRing
-                            }`}
-                          >
-                            {renderSeatMedia(seat, 'w-full h-full', isSelf)}
-
-                            {isOwnerHere && (
-                              <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-amber-300 text-slate-950 shadow">
-                                <Crown className="w-2.5 h-2.5" />
-                              </span>
-                            )}
-
-                            <span
-                              className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
-                                seat.isMuted
-                                  ? 'bg-rose-500 text-white'
-                                  : 'bg-emerald-500 text-white'
+                          {seat && isOccupied ? (
+                            renderSeatMedia(seat, 'w-full h-full', isSelf, 'rect')
+                          ) : (
+                            <div
+                              className={`w-full h-full flex flex-col items-center justify-center gap-1.5 ${
+                                isRed
+                                  ? 'bg-gradient-to-b from-rose-950/90 to-slate-950'
+                                  : 'bg-gradient-to-b from-sky-950/90 to-slate-950'
                               }`}
                             >
-                              {seat.isMuted ? (
-                                <MicOff className="w-2.5 h-2.5" />
-                              ) : (
-                                <Mic className="w-2.5 h-2.5" />
-                              )}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 hover:bg-white/15 hover:border-amber-300/75 flex flex-col items-center justify-center transition-colors">
-                            <Plus className="w-4 h-4 text-amber-200" />
-                            <span className="text-[9px] text-white/80 font-bold leading-none mt-0.5">
-                              + Əyləş
-                            </span>
-                          </div>
-                        )}
-                      </button>
+                              <Plus className="w-7 h-7 text-amber-300" />
+                              <span className="text-xs font-extrabold text-white">
+                                + Əyləş
+                              </span>
+                            </div>
+                          )}
 
-                      {/* Neon Floor Ring Underneath Each VIP Seat */}
+                          <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
+
+                          {/* Top Team Tag */}
+                          <span
+                            className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white border backdrop-blur-md ${
+                              isRed
+                                ? 'bg-rose-600/80 border-rose-300/70'
+                                : 'bg-sky-600/80 border-cyan-300/70'
+                            }`}
+                          >
+                            {teamLabel}
+                          </span>
+
+                          {/* Bottom Name + Score + Mic */}
+                          <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-1.5">
+                            <span className="text-[11px] font-bold text-white truncate">
+                              {isOccupied
+                                ? isSelf
+                                  ? 'Sən'
+                                  : seat?.occupantName
+                                : `${seat?.seatNumber || (isRed ? 1 : 2)}-ci yer`}
+                            </span>
+                            {seat && isOccupied && (
+                              <span
+                                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                                  seat.isMuted
+                                    ? 'bg-rose-500 text-white'
+                                    : 'bg-emerald-500 text-white'
+                                }`}
+                              >
+                                {seat.isMuted ? (
+                                  <MicOff className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Mic className="w-2.5 h-2.5" />
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {/* Centered Electric Neon VS Lightning Seam */}
+                    <div className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 flex items-center justify-center z-20">
+                      <div className="px-2.5 py-1.5 rounded-full bg-black/80 border-2 border-amber-300/80 shadow-[0_0_26px_rgba(251,191,36,0.9)] flex items-center gap-0.5 animate-pk-lightning">
+                        <Zap className="w-3.5 h-3.5 text-rose-400" />
+                        <span className="font-display text-sm sm:text-base font-black italic bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
+                          VS
+                        </span>
+                        <Zap className="w-3.5 h-3.5 text-cyan-300" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Remaining Seats 3..8 below Video PK panels */}
+                  <div className="flex flex-wrap items-start justify-center gap-x-2.5 sm:gap-x-4 gap-y-2.5 pt-1">
+                    {safeSeats.slice(2, 8).map((seat) => {
+                      const isOccupied = Boolean(seat.occupantId);
+                      const isSelf = seat.occupantId === currentUser.id;
+                      const isSpeaking = isOccupied && !seat.isMuted;
+                      return (
+                        <div
+                          key={seat.seatNumber}
+                          className="w-[54px] sm:w-[64px] flex flex-col items-center"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSeatClick(
+                                seat.seatNumber,
+                                seat.occupantId,
+                                seat.occupantName
+                              )
+                            }
+                            className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center cursor-pointer active:scale-95"
+                          >
+                            {isSpeaking && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                              />
+                            )}
+                            {isOccupied ? (
+                              <div className={`relative w-full h-full rounded-full p-0.5 bg-gradient-to-tr ${theme.seatRing}`}>
+                                {renderSeatMedia(seat, 'w-full h-full', isSelf)}
+                              </div>
+                            ) : (
+                              <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 flex items-center justify-center">
+                                <Plus className="w-3.5 h-3.5 text-amber-200" />
+                              </div>
+                            )}
+                          </button>
+                          <span className="mt-1 text-[10px] font-semibold text-slate-200 truncate max-w-[58px]">
+                            {isOccupied
+                              ? isSelf
+                                ? 'Sən'
+                                : seat.occupantName
+                              : `${seat.seatNumber}-ci`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : pkState?.active ? (
+                /* VOICE PK MODE: Seat 1 (Sol Komanda) vs Seat 2 (Sağ Komanda) Neon Frames + Seats 3..8 Below */
+                <div className="space-y-4">
+                  <div className="relative grid grid-cols-2 gap-3 items-center">
+                    {[
+                      { seat: seat1, side: 'red' as const, label: '🔴 Sol Komanda' },
+                      { seat: seat2, side: 'blue' as const, label: '🔵 Sağ Komanda' },
+                    ].map(({ seat, side, label }) => {
+                      const isOccupied = Boolean(seat?.occupantId);
+                      const isSelf = seat?.occupantId === currentUser.id;
+                      const isSpeaking = isOccupied && !seat?.isMuted;
+                      const isRed = side === 'red';
+                      return (
+                        <div
+                          key={side}
+                          className={`rounded-2xl border-2 p-3 flex flex-col items-center gap-2 transition-all ${
+                            isRed
+                              ? 'border-rose-500/80 bg-gradient-to-b from-rose-500/20 to-black/40 shadow-[0_0_26px_rgba(244,63,94,0.35)]'
+                              : 'border-cyan-400/80 bg-gradient-to-b from-sky-500/20 to-black/40 shadow-[0_0_26px_rgba(34,211,238,0.35)]'
+                          }`}
+                        >
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                              isRed
+                                ? 'bg-rose-500/30 text-rose-200 border border-rose-400/50'
+                                : 'bg-cyan-500/30 text-cyan-200 border border-cyan-400/50'
+                            }`}
+                          >
+                            {label}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              seat &&
+                              handleSeatClick(
+                                seat.seatNumber,
+                                seat.occupantId,
+                                seat.occupantName
+                              )
+                            }
+                            className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center cursor-pointer active:scale-95"
+                          >
+                            {isSpeaking && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute -inset-1.5 rounded-full border-2 animate-voice-wave-1 ${
+                                    isRed ? 'border-rose-400/90' : 'border-cyan-300/90'
+                                  }`}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className={`absolute -inset-3 rounded-full border animate-voice-wave-2 ${
+                                    isRed ? 'border-amber-300/65' : 'border-sky-400/65'
+                                  }`}
+                                />
+                              </>
+                            )}
+                            {seat && isOccupied ? (
+                              <div
+                                className={`relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr ${
+                                  isRed
+                                    ? 'from-rose-500 via-pink-400 to-amber-300'
+                                    : 'from-sky-400 via-cyan-300 to-indigo-500'
+                                }`}
+                              >
+                                {renderSeatMedia(seat, 'w-full h-full', isSelf)}
+                                <span
+                                  className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
+                                    seat.isMuted
+                                      ? 'bg-rose-500 text-white'
+                                      : 'bg-emerald-500 text-white'
+                                  }`}
+                                >
+                                  {seat.isMuted ? (
+                                    <MicOff className="w-2.5 h-2.5" />
+                                  ) : (
+                                    <Mic className="w-2.5 h-2.5" />
+                                  )}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="w-full h-full rounded-full border-2 border-dashed border-white/40 bg-white/10 flex flex-col items-center justify-center">
+                                <Plus className="w-5 h-5 text-amber-200" />
+                                <span className="text-[9px] font-bold text-white/80">
+                                  Əyləş
+                                </span>
+                              </div>
+                            )}
+                          </button>
+
+                          <p className="text-xs font-extrabold text-white truncate max-w-full">
+                            {seat && isOccupied
+                              ? isSelf
+                                ? 'Sən'
+                                : seat.occupantName
+                              : `${seat?.seatNumber || (isRed ? 1 : 2)}-ci yer`}
+                          </p>
+                        </div>
+                      );
+                    })}
+
+                    {/* Center Electric Neon VS Clash */}
+                    <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
+                      <div className="px-2.5 py-1.5 rounded-full bg-black/85 border-2 border-amber-300/80 shadow-[0_0_24px_rgba(251,191,36,0.9)] flex items-center gap-0.5 animate-pk-lightning">
+                        <Zap className="w-3.5 h-3.5 text-rose-400" />
+                        <span className="font-display text-sm font-black italic bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
+                          VS
+                        </span>
+                        <Zap className="w-3.5 h-3.5 text-cyan-300" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Remaining Seats 3..8 */}
+                  <div className="flex flex-wrap items-start justify-center gap-x-3 sm:gap-x-4 gap-y-2.5 pt-1">
+                    {safeSeats.slice(2, 8).map((seat) => {
+                      const isOccupied = Boolean(seat.occupantId);
+                      const isSelf = seat.occupantId === currentUser.id;
+                      const isSpeaking = isOccupied && !seat.isMuted;
+                      return (
+                        <div
+                          key={seat.seatNumber}
+                          className="w-[62px] sm:w-[70px] flex flex-col items-center"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSeatClick(
+                                seat.seatNumber,
+                                seat.occupantId,
+                                seat.occupantName
+                              )
+                            }
+                            className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                          >
+                            {isSpeaking && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                              />
+                            )}
+                            {isOccupied ? (
+                              <div className={`relative w-full h-full rounded-full p-0.5 bg-gradient-to-tr ${theme.seatRing}`}>
+                                {renderSeatMedia(seat, 'w-full h-full', isSelf)}
+                                <span
+                                  className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-[#0B0613] flex items-center justify-center ${
+                                    seat.isMuted ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white'
+                                  }`}
+                                >
+                                  {seat.isMuted ? (
+                                    <MicOff className="w-2.5 h-2.5" />
+                                  ) : (
+                                    <Mic className="w-2.5 h-2.5" />
+                                  )}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 hover:bg-white/15 flex flex-col items-center justify-center">
+                                <Plus className="w-3.5 h-3.5 text-amber-200" />
+                              </div>
+                            )}
+                          </button>
+                          <div
+                            aria-hidden="true"
+                            className={`w-10 h-1 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-white/10`}
+                          />
+                          <span className="mt-1 text-[10px] font-semibold text-slate-100 truncate max-w-[66px] text-center">
+                            {isOccupied
+                              ? isSelf
+                                ? 'Sən'
+                                : seat.occupantName
+                              : `${seat.seatNumber}-ci yer`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* TOP CENTER: KRAL TAXTI (Seat 1) with Golden Wings & Crown */}
+                  {throneSeat && (
+                    <div className="flex flex-col items-center mb-3 sm:mb-4">
+                      <div className="relative flex items-center justify-center">
+                        {/* Left Golden Royal Wing SVG */}
+                        <svg
+                          viewBox="0 0 64 56"
+                          className="w-12 h-11 sm:w-14 sm:h-12 -mr-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fill="currentColor"
+                            d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
+                          />
+                        </svg>
+
+                        {/* Throne Avatar + 3-Layer Sound Wave */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSeatClick(
+                              throneSeat.seatNumber,
+                              throneSeat.occupantId,
+                              throneSeat.occupantName
+                            )
+                          }
+                          aria-label={
+                            throneSeat.occupantId
+                              ? `${throneSeat.occupantName} (Kral Taxtı)`
+                              : 'Kral Taxtına əyləş'
+                          }
+                          className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center cursor-pointer animate-throne-3d active:scale-95 transition-transform"
+                        >
+                          {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
+                          {throneSeat.occupantId && !throneSeat.isMuted && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="absolute -inset-1.5 rounded-full border-2 border-amber-300/90 animate-voice-wave-1"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="absolute -inset-3 rounded-full border-2 border-amber-400/65 animate-voice-wave-2"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="absolute -inset-4 rounded-full border border-yellow-200/45 animate-voice-wave-3"
+                              />
+                            </>
+                          )}
+
+                          {/* Crown Above Throne */}
+                          <span
+                            aria-hidden="true"
+                            className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.8)] border border-white/60 flex items-center gap-0.5"
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                          </span>
+
+                          {throneSeat.occupantId ? (
+                            <div
+                              className={`relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr ${theme.throneRing} shadow-[0_0_26px_rgba(251,191,36,0.5)]`}
+                            >
+                              {renderSeatMedia(
+                                throneSeat,
+                                'w-full h-full',
+                                throneSeat.occupantId === currentUser.id
+                              )}
+
+                              <span
+                                className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
+                                  throneSeat.isMuted
+                                    ? 'bg-rose-500 text-white'
+                                    : 'bg-emerald-500 text-white'
+                                }`}
+                              >
+                                {throneSeat.isMuted ? (
+                                  <MicOff className="w-3 h-3" />
+                                ) : (
+                                  <Mic className="w-3 h-3" />
+                                )}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="w-full h-full rounded-full border-2 border-dashed border-amber-300/65 bg-amber-400/10 hover:bg-amber-400/20 flex flex-col items-center justify-center transition-colors shadow-[0_0_22px_rgba(251,191,36,0.28)]">
+                              <Plus className="w-5 h-5 text-amber-200" />
+                              <span className="text-[10px] font-extrabold text-amber-200 mt-0.5">
+                                Əyləş
+                              </span>
+                            </div>
+                          )}
+                        </button>
+
+                        {/* Right Golden Royal Wing SVG */}
+                        <svg
+                          viewBox="0 0 64 56"
+                          className="w-12 h-11 sm:w-14 sm:h-12 -ml-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] -scale-x-100 pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fill="currentColor"
+                            d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
+                          />
+                        </svg>
+                      </div>
+
+                      {/* Luminous Throne Pedestal Ring */}
                       <div
                         aria-hidden="true"
-                        className={`w-12 h-1.5 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-white/10`}
+                        className={`w-24 h-2.5 -mt-1 rounded-full border ${theme.seatFloorGlow} bg-amber-300/15`}
                       />
 
-                      <span className="mt-1 text-[11px] font-semibold text-slate-100 truncate max-w-[74px] text-center">
-                        {isOccupied
-                          ? isSelf
-                            ? 'Sən'
-                            : seat.occupantName
-                          : `${seat.seatNumber}-ci yer`}
+                      <span className="mt-1 text-xs font-extrabold text-amber-200 truncate max-w-[160px] text-center">
+                        {throneSeat.occupantId
+                          ? throneSeat.occupantId === currentUser.id
+                            ? 'Sən · Kral Taxtı'
+                            : throneSeat.occupantName
+                          : 'Kral Taxtı · + Əyləş'}
                       </span>
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+
+                  {/* VIP SEATS (Seats 2–8): 4 + 3 Symmetric Layout with Neon Floor Rings */}
+                  <div className="flex flex-wrap items-start justify-center gap-x-3 sm:gap-x-5 gap-y-3">
+                    {vipSeats.map((seat) => {
+                      const isOccupied = Boolean(seat.occupantId);
+                      const isSelf = seat.occupantId === currentUser.id;
+                      const isSpeaking = isOccupied && !seat.isMuted;
+                      const isOwnerHere =
+                        Boolean(seat.occupantId) && seat.occupantId === room.ownerId;
+
+                      return (
+                        <div
+                          key={seat.seatNumber}
+                          className="w-[68px] sm:w-[78px] flex flex-col items-center"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSeatClick(
+                                seat.seatNumber,
+                                seat.occupantId,
+                                seat.occupantName
+                              )
+                            }
+                            aria-label={
+                              isOccupied
+                                ? `${seat.occupantName} (${seat.seatNumber}-ci yer)`
+                                : `${seat.seatNumber}-ci boş yerə otur`
+                            }
+                            className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                          >
+                            {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
+                            {isSpeaking && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute -inset-2 rounded-full border border-amber-300/65 animate-voice-wave-2"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute -inset-3 rounded-full border border-white/40 animate-voice-wave-3"
+                                />
+                              </>
+                            )}
+
+                            {isOccupied ? (
+                              <div
+                                className={`relative w-full h-full rounded-full p-0.5 bg-gradient-to-tr ${
+                                  isSelf ? 'from-emerald-400 to-amber-300' : theme.seatRing
+                                }`}
+                              >
+                                {renderSeatMedia(seat, 'w-full h-full', isSelf)}
+
+                                {isOwnerHere && (
+                                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-amber-300 text-slate-950 shadow">
+                                    <Crown className="w-2.5 h-2.5" />
+                                  </span>
+                                )}
+
+                                <span
+                                  className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
+                                    seat.isMuted
+                                      ? 'bg-rose-500 text-white'
+                                      : 'bg-emerald-500 text-white'
+                                  }`}
+                                >
+                                  {seat.isMuted ? (
+                                    <MicOff className="w-2.5 h-2.5" />
+                                  ) : (
+                                    <Mic className="w-2.5 h-2.5" />
+                                  )}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 hover:bg-white/15 hover:border-amber-300/75 flex flex-col items-center justify-center transition-colors">
+                                <Plus className="w-4 h-4 text-amber-200" />
+                                <span className="text-[9px] text-white/80 font-bold leading-none mt-0.5">
+                                  + Əyləş
+                                </span>
+                              </div>
+                            )}
+                          </button>
+
+                          {/* Neon Floor Ring Underneath Each VIP Seat */}
+                          <div
+                            aria-hidden="true"
+                            className={`w-12 h-1.5 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-white/10`}
+                          />
+
+                          <span className="mt-1 text-[11px] font-semibold text-slate-100 truncate max-w-[74px] text-center">
+                            {isOccupied
+                              ? isSelf
+                                ? 'Sən'
+                                : seat.occupantName
+                              : `${seat.seatNumber}-ci yer`}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
 
               {/* Camera Toggle Control */}
               <div className="mt-3 flex flex-col items-center gap-1">
@@ -2261,129 +2619,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         }}
       />
 
-      {/* 5-Second PK Victory / Defeat Result Overlay */}
-      {pkWinnerBanner && (
-        <div
-          onClick={() => setPkWinnerBanner(null)}
-          className="fixed inset-0 z-[135] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div className="max-w-md w-full rounded-3xl border border-amber-400/50 bg-[#0D071A]/95 p-5 shadow-[0_0_60px_rgba(251,191,36,0.35)] space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              {/* Left Side (Red Contender) */}
-              <div
-                className={`rounded-2xl border p-4 text-center space-y-2 transition-all ${
-                  pkWinnerBanner.winnerSide === 'red'
-                    ? 'border-amber-300 bg-gradient-to-b from-amber-400/25 via-rose-500/20 to-black/40 shadow-[0_0_32px_rgba(251,191,36,0.45)]'
-                    : pkWinnerBanner.winnerSide === 'blue'
-                    ? 'border-white/10 bg-white/5 opacity-75'
-                    : 'border-amber-300/40 bg-white/10'
-                }`}
-              >
-                {pkWinnerBanner.winnerSide === 'red' ? (
-                  <div className="inline-flex flex-col items-center animate-pk-victory-crown">
-                    <span className="text-3xl">👑</span>
-                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[11px] font-black tracking-wide">
-                      👑 QALİB (VICTORY)
-                    </span>
-                  </div>
-                ) : pkWinnerBanner.winnerSide === 'blue' ? (
-                  <div className="inline-flex flex-col items-center">
-                    <span className="text-3xl">💔</span>
-                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-950/80 border border-rose-500/45 text-rose-300 text-[11px] font-black">
-                      💔 MƏĞLUB
-                    </span>
-                  </div>
-                ) : (
-                  <div className="inline-flex flex-col items-center">
-                    <Trophy className="w-7 h-7 text-amber-300" />
-                    <span className="mt-1 text-[11px] font-black text-amber-200">
-                      BƏRABƏRLİK
-                    </span>
-                  </div>
-                )}
-
-                <div className="mx-auto w-14 h-14 rounded-full p-0.5 bg-gradient-to-tr from-rose-500 to-amber-300">
-                  {pkWinnerBanner.seat1Avatar ? (
-                    <img
-                      src={pkWinnerBanner.seat1Avatar}
-                      alt={pkWinnerBanner.seat1Name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full rounded-full object-cover border-2 border-[#0D071A]"
-                    />
-                  ) : (
-                    <div className="w-full h-full rounded-full bg-rose-900/60 border-2 border-[#0D071A] flex items-center justify-center font-bold text-white">
-                      {pkWinnerBanner.seat1Name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-
-                <p className="text-xs font-bold text-white truncate">
-                  {pkWinnerBanner.seat1Name}
-                </p>
-                <p className="font-mono-num text-lg font-black text-rose-300">
-                  {pkWinnerBanner.seat1Score}
-                </p>
-              </div>
-
-              {/* Right Side (Blue Contender) */}
-              <div
-                className={`rounded-2xl border p-4 text-center space-y-2 transition-all ${
-                  pkWinnerBanner.winnerSide === 'blue'
-                    ? 'border-amber-300 bg-gradient-to-b from-amber-400/25 via-cyan-500/20 to-black/40 shadow-[0_0_32px_rgba(251,191,36,0.45)]'
-                    : pkWinnerBanner.winnerSide === 'red'
-                    ? 'border-white/10 bg-white/5 opacity-75'
-                    : 'border-amber-300/40 bg-white/10'
-                }`}
-              >
-                {pkWinnerBanner.winnerSide === 'blue' ? (
-                  <div className="inline-flex flex-col items-center animate-pk-victory-crown">
-                    <span className="text-3xl">👑</span>
-                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[11px] font-black tracking-wide">
-                      👑 QALİB (VICTORY)
-                    </span>
-                  </div>
-                ) : pkWinnerBanner.winnerSide === 'red' ? (
-                  <div className="inline-flex flex-col items-center">
-                    <span className="text-3xl">💔</span>
-                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-950/80 border border-rose-500/45 text-rose-300 text-[11px] font-black">
-                      💔 MƏĞLUB
-                    </span>
-                  </div>
-                ) : (
-                  <div className="inline-flex flex-col items-center">
-                    <Trophy className="w-7 h-7 text-amber-300" />
-                    <span className="mt-1 text-[11px] font-black text-amber-200">
-                      BƏRABƏRLİK
-                    </span>
-                  </div>
-                )}
-
-                <div className="mx-auto w-14 h-14 rounded-full p-0.5 bg-gradient-to-tr from-sky-500 to-cyan-300">
-                  {pkWinnerBanner.seat2Avatar ? (
-                    <img
-                      src={pkWinnerBanner.seat2Avatar}
-                      alt={pkWinnerBanner.seat2Name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full rounded-full object-cover border-2 border-[#0D071A]"
-                    />
-                  ) : (
-                    <div className="w-full h-full rounded-full bg-sky-900/60 border-2 border-[#0D071A] flex items-center justify-center font-bold text-white">
-                      {pkWinnerBanner.seat2Name.slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                </div>
-
-                <p className="text-xs font-bold text-white truncate">
-                  {pkWinnerBanner.seat2Name}
-                </p>
-                <p className="font-mono-num text-lg font-black text-cyan-300">
-                  {pkWinnerBanner.seat2Score}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <PkResultModal
+        result={pkWinnerBanner}
+        onClose={() => setPkWinnerBanner(null)}
+      />
     </div>
   );
 };
@@ -2392,7 +2631,8 @@ const SeatCircularVideo: React.FC<{
   stream: MediaStream;
   label: string;
   mirrored?: boolean;
-}> = ({ stream, label, mirrored = false }) => {
+  shape?: 'circle' | 'rect';
+}> = ({ stream, label, mirrored = false, shape = 'circle' }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -2412,9 +2652,9 @@ const SeatCircularVideo: React.FC<{
         void e.currentTarget.play().catch(() => {});
       }}
       aria-label={label}
-      className={`w-full h-full rounded-full object-cover border-2 border-[#0B0613] ${
-        mirrored ? 'scale-x-[-1]' : ''
-      }`}
+      className={`w-full h-full object-cover ${
+        shape === 'circle' ? 'rounded-full border-2 border-[#0B0613]' : ''
+      } ${mirrored ? 'scale-x-[-1]' : ''}`}
     />
   );
 };

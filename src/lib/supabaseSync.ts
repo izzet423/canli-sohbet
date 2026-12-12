@@ -7,6 +7,7 @@ import type {
   InboxNotification,
   LiveStreamRoom,
   PaymentReceiptRequest,
+  PkBattleState,
   RoomChatMessage,
   StoryItem,
   UserProfile,
@@ -190,6 +191,34 @@ export function normalizeVoiceRoomTheme(raw: unknown): VoiceRoomTheme {
   return 'gold_palace';
 }
 
+export function parsePkStateFromRow(row: Record<string, unknown>): PkBattleState | undefined {
+  const raw = row.pk_state;
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.startedAtMs === 'number') {
+      return {
+        active: Boolean(obj.active),
+        mode: obj.mode === 'video' ? 'video' : 'voice',
+        startedAtMs: Number(obj.startedAtMs),
+        durationSec: Number(obj.durationSec || 180),
+        seat1Score: Number(obj.seat1Score || 0),
+        seat2Score: Number(obj.seat2Score || 0),
+        leftName: obj.leftName ? String(obj.leftName) : undefined,
+        rightName: obj.rightName ? String(obj.rightName) : undefined,
+        leftAvatar: obj.leftAvatar ? String(obj.leftAvatar) : undefined,
+        rightAvatar: obj.rightAvatar ? String(obj.rightAvatar) : undefined,
+        winnerSide:
+          obj.winnerSide === 'red' || obj.winnerSide === 'blue' || obj.winnerSide === 'draw'
+            ? obj.winnerSide
+            : undefined,
+        winnerName: obj.winnerName ? String(obj.winnerName) : undefined,
+        endedAtMs: typeof obj.endedAtMs === 'number' ? obj.endedAtMs : undefined,
+      };
+    }
+  }
+  return undefined;
+}
+
 export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
   const seats = Array.isArray(row.seats) ? (row.seats as VoiceSeat[]) : [];
   const messages = Array.isArray(row.messages)
@@ -210,6 +239,7 @@ export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
     theme: normalizeVoiceRoomTheme(row.room_theme),
     musicUrl: musicUrl || undefined,
     musicTitle: row.music_title ? sanitizeText(String(row.music_title), 100) : undefined,
+    pkState: parsePkStateFromRow(row),
     seats:
       seats.length === 8
         ? seats
@@ -269,6 +299,7 @@ export function mapLiveStreamFromRow(
     totalDiamonds: Number(row.total_diamonds ?? 0),
     isHostSelf: hostId === currentUserId,
     messages,
+    pkState: parsePkStateFromRow(row),
   };
 }
 
@@ -525,6 +556,33 @@ export async function syncUpdateLiveRoomSettings(
       return;
     }
     reportSupabaseError(error, 'live_rooms.update_settings');
+  }
+}
+
+export async function syncUpdateLiveRoomPkState(
+  roomId: string,
+  pkState: PkBattleState | null
+) {
+  if (!supabase || !roomId) return;
+  const { error } = await supabase
+    .from('live_rooms')
+    .update({
+      pk_state: pkState,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', roomId);
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (
+      msg.includes('column') ||
+      msg.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      return;
+    }
+    reportSupabaseError(error, 'live_rooms.update_pk_state');
   }
 }
 
