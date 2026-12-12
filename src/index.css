@@ -461,6 +461,72 @@
   animation: gift-3d-pedestal 4s linear infinite;
 }
 
+@keyframes pk-vs-flame {
+  0%, 100% {
+    transform: scale(1) rotate(-3deg);
+    filter: drop-shadow(0 0 10px rgba(251, 146, 60, 0.85));
+  }
+  50% {
+    transform: scale(1.14) rotate(3deg);
+    filter: drop-shadow(0 0 22px rgba(244, 63, 94, 0.95));
+  }
+}
+
+.animate-pk-vs-flame {
+  animation: pk-vs-flame 1.35s ease-in-out infinite;
+}
+
+@keyframes pk-urgent-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.85);
+  }
+  50% {
+    transform: scale(1.1);
+    box-shadow: 0 0 24px 6px rgba(244, 63, 94, 0.65);
+  }
+}
+
+.animate-pk-urgent-pulse {
+  animation: pk-urgent-pulse 0.75s ease-in-out infinite;
+}
+
+@keyframes pk-combo-pop {
+  0% {
+    transform: scale(0.45) translateY(14px);
+    opacity: 0;
+  }
+  30% {
+    transform: scale(1.18) translateY(-4px);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(0.98) translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-pk-combo-pop {
+  animation: pk-combo-pop 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes pk-victory-crown {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.08);
+  }
+}
+
+.animate-pk-victory-crown {
+  animation: pk-victory-crown 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

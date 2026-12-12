@@ -6,6 +6,7 @@ import {
   Check,
   Coins,
   Crown,
+  Flame,
   Gift,
   Mic,
   MicOff,
@@ -17,12 +18,12 @@ import {
   Smile,
   Sparkles,
   Swords,
-  Timer,
   Trophy,
   Users,
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
 import { sanitizeSafeUrl, sanitizeText } from '../lib/security';
@@ -309,8 +310,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [musicStreamError, setMusicStreamError] = useState('');
   const [isMusicModalOpen, setIsMusicModalOpen] = useState(false);
   const [musicLangTab, setMusicLangTab] = useState<'az' | 'tr' | 'ru'>('az');
-  const [customStreamUrl, setCustomStreamUrl] = useState('');
-  const [customStreamTitle, setCustomStreamTitle] = useState('');
 
   // VIP Entrance Ribbon State
   const [vipEntranceBanner, setVipEntranceBanner] = useState<{
@@ -324,9 +323,20 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     room.pkState || null
   );
   const [pkNowMs, setPkNowMs] = useState(() => Date.now());
+  const [pkComboBanner, setPkComboBanner] = useState<{
+    id: string;
+    count: number;
+    side: 'red' | 'blue';
+    senderName: string;
+    emoji: string;
+  } | null>(null);
   const [pkWinnerBanner, setPkWinnerBanner] = useState<{
     winnerName: string;
     winnerSide: 'red' | 'blue' | 'draw';
+    seat1Name: string;
+    seat2Name: string;
+    seat1Avatar: string;
+    seat2Avatar: string;
     seat1Score: number;
     seat2Score: number;
   } | null>(null);
@@ -340,6 +350,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const stardustCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const entranceTimerRef = useRef<number | null>(null);
+  const pkComboTrackerRef = useRef<{
+    side: 'red' | 'blue' | null;
+    count: number;
+    lastAtMs: number;
+  }>({ side: null, count: 0, lastAtMs: 0 });
+  const pkComboHideTimerRef = useRef<number | null>(null);
 
   const isRoomHost = currentUser.id === room.ownerId;
   const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
@@ -509,12 +525,40 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     return Math.max(0, pkState.durationSec - elapsed);
   }, [pkState, pkNowMs]);
 
+  const triggerPkCombo = (
+    side: 'red' | 'blue',
+    senderName: string,
+    emoji = '🎁'
+  ) => {
+    const now = Date.now();
+    const prev = pkComboTrackerRef.current;
+    const withinStreak = prev.side === side && now - prev.lastAtMs <= 12000;
+    const nextCount = withinStreak ? prev.count + 1 : 1;
+    pkComboTrackerRef.current = { side, count: nextCount, lastAtMs: now };
+
+    if (nextCount >= 2) {
+      if (pkComboHideTimerRef.current) {
+        window.clearTimeout(pkComboHideTimerRef.current);
+      }
+      setPkComboBanner({
+        id: `combo_${now}_${nextCount}`,
+        count: nextCount,
+        side,
+        senderName,
+        emoji,
+      });
+      pkComboHideTimerRef.current = window.setTimeout(() => {
+        setPkComboBanner(null);
+      }, 2800);
+    }
+  };
+
   useEffect(() => {
     if (!pkState?.active || pkRemainingSec > 0) return;
     const s1 = pkState.seat1Score;
     const s2 = pkState.seat2Score;
-    const seat1Label = seat1?.occupantName || '1-ci Yer (Qırmızı)';
-    const seat2Label = seat2?.occupantName || '2-ci Yer (Mavi)';
+    const seat1Label = seat1?.occupantName || room.ownerName || '1-ci Yer';
+    const seat2Label = seat2?.occupantName || '2-ci Yer';
     const winnerSide: 'red' | 'blue' | 'draw' =
       s1 > s2 ? 'red' : s2 > s1 ? 'blue' : 'draw';
     const winnerName =
@@ -535,17 +579,31 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           }
         : null
     );
+    setPkComboBanner(null);
     setPkWinnerBanner({
       winnerName,
       winnerSide,
+      seat1Name: seat1Label,
+      seat2Name: seat2Label,
+      seat1Avatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+      seat2Avatar: seat2?.occupantAvatarUrl || '',
       seat1Score: s1,
       seat2Score: s2,
     });
     const hideTimer = window.setTimeout(() => {
       setPkWinnerBanner(null);
-    }, 6000);
+    }, 5000);
     return () => window.clearTimeout(hideTimer);
-  }, [pkState, pkRemainingSec, seat1?.occupantName, seat2?.occupantName]);
+  }, [
+    pkState,
+    pkRemainingSec,
+    seat1?.occupantName,
+    seat1?.occupantAvatarUrl,
+    seat2?.occupantName,
+    seat2?.occupantAvatarUrl,
+    room.ownerName,
+    room.ownerAvatarUrl,
+  ]);
 
   const onSyncRoomSeatsRef = useRef(onSyncRoomSeats);
   onSyncRoomSeatsRef.current = onSyncRoomSeats;
@@ -570,6 +628,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       if (entranceTimerRef.current) {
         window.clearTimeout(entranceTimerRef.current);
       }
+      if (pkComboHideTimerRef.current) {
+        window.clearTimeout(pkComboHideTimerRef.current);
+      }
     };
   }, []);
 
@@ -585,6 +646,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         const parts = m.text.split(':');
         const startedAtMs = Number(parts[1]) || Date.now();
         if (Date.now() - startedAtMs < PK_DURATION_SEC * 1000) {
+          pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
+          setPkComboBanner(null);
+          setPkWinnerBanner(null);
           setPkState({
             active: true,
             startedAtMs,
@@ -597,8 +661,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         if (processedControlIdsRef.current.has(m.id)) continue;
         processedControlIdsRef.current.add(m.id);
         const parts = m.text.split(':');
-        const side = parts[1];
+        const side = parts[1] === 'blue' ? 'blue' : 'red';
         const pts = Number(parts[2]) || 0;
+        const emoji = parts[3] ? decodeURIComponent(parts[3]) : '🎁';
         if (pts > 0) {
           setPkState((prev) => {
             if (!prev || !prev.active) return prev;
@@ -606,6 +671,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               ? { ...prev, seat1Score: prev.seat1Score + pts }
               : { ...prev, seat2Score: prev.seat2Score + pts };
           });
+          if (!isInitialBatch) {
+            triggerPkCombo(side, m.senderName || 'VIP', emoji);
+          }
         }
       } else if (m.text.startsWith('__THEME__:')) {
         const rawTheme = m.text.replace('__THEME__:', '').trim();
@@ -921,6 +989,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     const startMs = Date.now();
     const controlId = `pk_start_${startMs}`;
     processedControlIdsRef.current.add(controlId);
+    pkComboTrackerRef.current = { side: null, count: 0, lastAtMs: 0 };
+    setPkComboBanner(null);
     setPkWinnerBanner(null);
     setPkState({
       active: true,
@@ -1096,6 +1166,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             : { ...prev, seat2Score: prev.seat2Score + gift.cost }
           : null
       );
+      triggerPkCombo(side, currentUser.fullName, gift.emoji);
       if (isSupabaseConfigured) {
         void syncInsertRoomMessage({
           id: scoreMsgId,
@@ -1103,7 +1174,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           sender_id: currentUser.id,
           sender_name: currentUser.fullName,
           msg_type: 'system',
-          text: `__PK_SCORE__:${side}:${gift.cost}`,
+          text: `__PK_SCORE__:${side}:${gift.cost}:${encodeURIComponent(
+            gift.emoji || '🎁'
+          )}`,
         });
       }
     }
@@ -1554,27 +1627,89 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </div>
 
             {pkState?.active && (
-              <div
-                className={`rounded-2xl border p-2.5 space-y-1.5 shadow-xl ${theme.glassPanel}`}
-              >
-                <div className="flex items-center justify-between text-[11px] font-extrabold">
-                  <span className="text-rose-300 truncate max-w-[36%]">
-                    🔴 {seat1?.occupantName || '1-ci Yer'} ({pkState.seat1Score})
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-black/50 border border-amber-400/40 text-amber-300 font-mono-num inline-flex items-center gap-1">
-                    <Timer className="w-3 h-3" />
-                    {pkMins}:{pkSecs}
-                  </span>
-                  <span className="text-sky-300 truncate max-w-[36%] text-right">
-                    ({pkState.seat2Score}) {seat2?.occupantName || '2-ci Yer'} 🔵
-                  </span>
+              <div className="relative rounded-2xl border border-white/20 bg-black/55 backdrop-blur-2xl p-3 space-y-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.6)] overflow-visible">
+                {/* Floating 🔥 COMBO x2, x3... Effect */}
+                {pkComboBanner && (
+                  <div
+                    key={pkComboBanner.id}
+                    className="pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 z-30 animate-pk-combo-pop"
+                  >
+                    <div
+                      className={`px-4 py-1.5 rounded-full border-2 font-display text-xs sm:text-sm font-black tracking-wide text-white shadow-[0_0_26px_rgba(251,146,60,0.85)] flex items-center gap-1.5 whitespace-nowrap ${
+                        pkComboBanner.side === 'red'
+                          ? 'bg-gradient-to-r from-rose-600 via-orange-500 to-amber-400 border-amber-200'
+                          : 'bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 border-cyan-200'
+                      }`}
+                    >
+                      <span>🔥 COMBO x{pkComboBanner.count}</span>
+                      <span>{pkComboBanner.emoji}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Contenders + Electric Neon VS Flame + Fiery Timer */}
+                <div className="flex items-center justify-between gap-2">
+                  {/* Left Red-Pink Contender */}
+                  <div className="flex-1 min-w-0 flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-rose-500 to-pink-400 shadow-[0_0_10px_rgba(244,63,94,0.9)] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold text-rose-200 truncate">
+                        {seat1?.occupantName || room.ownerName || '1-ci Yer'}
+                      </p>
+                      <p className="font-mono-num text-sm font-black text-rose-400 leading-none">
+                        {pkState.seat1Score}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Center Electric Neon VS Flame & Countdown Timer */}
+                  <div className="flex flex-col items-center shrink-0">
+                    <div className="flex items-center gap-1 animate-pk-vs-flame">
+                      <Flame className="w-4 h-4 text-orange-400" />
+                      <span className="font-display text-base sm:text-lg font-black italic tracking-tight bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
+                        VS
+                      </span>
+                      <Zap className="w-3.5 h-3.5 text-cyan-300" />
+                    </div>
+                    <span
+                      className={`mt-0.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono-num font-black inline-flex items-center gap-1 transition-colors ${
+                        pkRemainingSec > 0 && pkRemainingSec <= 15
+                          ? 'bg-rose-600 border-rose-200 text-white animate-pk-urgent-pulse'
+                          : 'bg-gradient-to-r from-amber-500/25 via-orange-500/25 to-rose-500/25 border-amber-300/60 text-amber-200 shadow-[0_0_14px_rgba(251,146,60,0.45)]'
+                      }`}
+                    >
+                      <Flame className="w-3 h-3" />
+                      <span>
+                        {pkMins}:{pkSecs}
+                      </span>
+                    </span>
+                  </div>
+
+                  {/* Right Cyan-Blue Contender */}
+                  <div className="flex-1 min-w-0 flex items-center justify-end gap-2 text-right">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold text-cyan-200 truncate">
+                        {seat2?.occupantName || '2-ci Yer'}
+                      </p>
+                      <p className="font-mono-num text-sm font-black text-cyan-300 leading-none">
+                        {pkState.seat2Score}
+                      </p>
+                    </div>
+                    <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-sky-500 to-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.9)] shrink-0" />
+                  </div>
                 </div>
 
-                <div className="h-3 w-full rounded-full overflow-hidden bg-sky-500 flex border border-white/20">
+                {/* Neon Energy Progress Bar (Red-Pink vs Sky-Cyan with Glowing Clash Spark) */}
+                <div className="relative h-4 w-full rounded-full overflow-hidden bg-gradient-to-r from-sky-500 via-cyan-400 to-blue-600 border border-white/25 shadow-inner flex">
                   <div
                     style={{ width: `${pkRedPct}%` }}
-                    className="h-full bg-gradient-to-r from-rose-600 to-rose-400 transition-all duration-500"
-                  />
+                    className="relative h-full bg-gradient-to-r from-rose-600 via-pink-500 to-rose-400 transition-all duration-500 shadow-[0_0_18px_rgba(244,63,94,0.85)]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-0 top-0 bottom-0 w-1.5 bg-white shadow-[0_0_14px_4px_rgba(253,224,71,0.95)]"
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -2091,42 +2226,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               )}
             </div>
 
-            {/* Custom Stream URL */}
-            <div className="pt-2 border-t border-white/10 space-y-2">
-              <p className="text-xs font-bold text-amber-200">
-                Öz Stream Linkin (HTTPS MP3/AAC)
-              </p>
-              <input
-                type="text"
-                value={customStreamTitle}
-                onChange={(e) => setCustomStreamTitle(e.target.value)}
-                placeholder="Kanal adı (məs. Bakı Mix)"
-                className="w-full min-h-[42px] rounded-xl bg-white/8 border border-white/15 px-3 text-xs text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
-              />
-              <div className="flex items-center gap-2">
-                <input
-                  type="url"
-                  value={customStreamUrl}
-                  onChange={(e) => setCustomStreamUrl(e.target.value)}
-                  placeholder="https://.../stream.mp3"
-                  className="flex-1 min-h-[42px] rounded-xl bg-white/8 border border-white/15 px-3 text-xs text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleHostApplyMusic(
-                      customStreamUrl.trim(),
-                      customStreamTitle.trim() || 'Özəl Musiqi Yayımı'
-                    )
-                  }
-                  disabled={!customStreamUrl.trim()}
-                  className="min-h-[42px] px-4 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-40 cursor-pointer shrink-0"
-                >
-                  Qoş
-                </button>
-              </div>
-            </div>
-
             {musicUrl && (
               <button
                 type="button"
@@ -2162,25 +2261,126 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         }}
       />
 
-      {/* PK Winner Victory Overlay */}
+      {/* 5-Second PK Victory / Defeat Result Overlay */}
       {pkWinnerBanner && (
         <div
           onClick={() => setPkWinnerBanner(null)}
-          className="fixed inset-0 z-[135] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[135] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="rounded-3xl border border-amber-400/60 bg-gradient-to-br from-[#2C1542] via-[#1B102E] to-[#0D0A1B] p-6 max-w-xs w-full text-center space-y-3 shadow-2xl animate-bounce">
-            <div className="w-16 h-16 rounded-full bg-amber-400/20 border-2 border-amber-400 text-amber-300 flex items-center justify-center mx-auto">
-              <Trophy className="w-9 h-9" />
+          <div className="max-w-md w-full rounded-3xl border border-amber-400/50 bg-[#0D071A]/95 p-5 shadow-[0_0_60px_rgba(251,191,36,0.35)] space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              {/* Left Side (Red Contender) */}
+              <div
+                className={`rounded-2xl border p-4 text-center space-y-2 transition-all ${
+                  pkWinnerBanner.winnerSide === 'red'
+                    ? 'border-amber-300 bg-gradient-to-b from-amber-400/25 via-rose-500/20 to-black/40 shadow-[0_0_32px_rgba(251,191,36,0.45)]'
+                    : pkWinnerBanner.winnerSide === 'blue'
+                    ? 'border-white/10 bg-white/5 opacity-75'
+                    : 'border-amber-300/40 bg-white/10'
+                }`}
+              >
+                {pkWinnerBanner.winnerSide === 'red' ? (
+                  <div className="inline-flex flex-col items-center animate-pk-victory-crown">
+                    <span className="text-3xl">👑</span>
+                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[11px] font-black tracking-wide">
+                      👑 QALİB (VICTORY)
+                    </span>
+                  </div>
+                ) : pkWinnerBanner.winnerSide === 'blue' ? (
+                  <div className="inline-flex flex-col items-center">
+                    <span className="text-3xl">💔</span>
+                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-950/80 border border-rose-500/45 text-rose-300 text-[11px] font-black">
+                      💔 MƏĞLUB
+                    </span>
+                  </div>
+                ) : (
+                  <div className="inline-flex flex-col items-center">
+                    <Trophy className="w-7 h-7 text-amber-300" />
+                    <span className="mt-1 text-[11px] font-black text-amber-200">
+                      BƏRABƏRLİK
+                    </span>
+                  </div>
+                )}
+
+                <div className="mx-auto w-14 h-14 rounded-full p-0.5 bg-gradient-to-tr from-rose-500 to-amber-300">
+                  {pkWinnerBanner.seat1Avatar ? (
+                    <img
+                      src={pkWinnerBanner.seat1Avatar}
+                      alt={pkWinnerBanner.seat1Name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover border-2 border-[#0D071A]"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-full bg-rose-900/60 border-2 border-[#0D071A] flex items-center justify-center font-bold text-white">
+                      {pkWinnerBanner.seat1Name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs font-bold text-white truncate">
+                  {pkWinnerBanner.seat1Name}
+                </p>
+                <p className="font-mono-num text-lg font-black text-rose-300">
+                  {pkWinnerBanner.seat1Score}
+                </p>
+              </div>
+
+              {/* Right Side (Blue Contender) */}
+              <div
+                className={`rounded-2xl border p-4 text-center space-y-2 transition-all ${
+                  pkWinnerBanner.winnerSide === 'blue'
+                    ? 'border-amber-300 bg-gradient-to-b from-amber-400/25 via-cyan-500/20 to-black/40 shadow-[0_0_32px_rgba(251,191,36,0.45)]'
+                    : pkWinnerBanner.winnerSide === 'red'
+                    ? 'border-white/10 bg-white/5 opacity-75'
+                    : 'border-amber-300/40 bg-white/10'
+                }`}
+              >
+                {pkWinnerBanner.winnerSide === 'blue' ? (
+                  <div className="inline-flex flex-col items-center animate-pk-victory-crown">
+                    <span className="text-3xl">👑</span>
+                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 text-[11px] font-black tracking-wide">
+                      👑 QALİB (VICTORY)
+                    </span>
+                  </div>
+                ) : pkWinnerBanner.winnerSide === 'red' ? (
+                  <div className="inline-flex flex-col items-center">
+                    <span className="text-3xl">💔</span>
+                    <span className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-950/80 border border-rose-500/45 text-rose-300 text-[11px] font-black">
+                      💔 MƏĞLUB
+                    </span>
+                  </div>
+                ) : (
+                  <div className="inline-flex flex-col items-center">
+                    <Trophy className="w-7 h-7 text-amber-300" />
+                    <span className="mt-1 text-[11px] font-black text-amber-200">
+                      BƏRABƏRLİK
+                    </span>
+                  </div>
+                )}
+
+                <div className="mx-auto w-14 h-14 rounded-full p-0.5 bg-gradient-to-tr from-sky-500 to-cyan-300">
+                  {pkWinnerBanner.seat2Avatar ? (
+                    <img
+                      src={pkWinnerBanner.seat2Avatar}
+                      alt={pkWinnerBanner.seat2Name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full rounded-full object-cover border-2 border-[#0D071A]"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-full bg-sky-900/60 border-2 border-[#0D071A] flex items-center justify-center font-bold text-white">
+                      {pkWinnerBanner.seat2Name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs font-bold text-white truncate">
+                  {pkWinnerBanner.seat2Name}
+                </p>
+                <p className="font-mono-num text-lg font-black text-cyan-300">
+                  {pkWinnerBanner.seat2Score}
+                </p>
+              </div>
             </div>
-            <h3 className="font-display text-2xl font-extrabold text-amber-300">
-              {pkWinnerBanner.winnerSide === 'draw' ? 'BƏRABƏRLİK!' : 'QALİB!'}
-            </h3>
-            <p className="text-base font-bold text-white">
-              {pkWinnerBanner.winnerName}
-            </p>
-            <p className="text-xs font-mono-num text-slate-300">
-              🔴 {pkWinnerBanner.seat1Score} — {pkWinnerBanner.seat2Score} 🔵
-            </p>
           </div>
         </div>
       )}
