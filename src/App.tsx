@@ -276,6 +276,52 @@ function buildThreadsFromDmRows(
   }));
 }
 
+function mergeServerThreadsWithLocalPending(
+  serverThreads: ChatThread[],
+  prevThreads: ChatThread[],
+  currentUserId: string
+): ChatThread[] {
+  const now = Date.now();
+  const byPeer = new Map<string, ChatThread>();
+
+  for (const thread of serverThreads) {
+    byPeer.set(thread.friendId, {
+      ...thread,
+      messages: [...thread.messages],
+    });
+  }
+
+  for (const prevThread of prevThreads) {
+    const recentPending = prevThread.messages.filter((m) => {
+      if (m.senderId !== currentUserId) return false;
+      const tsMatch = /^dm_(\d+)/.exec(m.id);
+      if (!tsMatch) return false;
+      const createdMs = Number(tsMatch[1]);
+      return Number.isFinite(createdMs) && now - createdMs < 60_000;
+    });
+    if (recentPending.length === 0) continue;
+
+    const target = byPeer.get(prevThread.friendId);
+    if (!target) {
+      byPeer.set(prevThread.friendId, {
+        friendId: prevThread.friendId,
+        unreadCount: 0,
+        messages: recentPending,
+      });
+      continue;
+    }
+
+    const existingIds = new Set(target.messages.map((m) => m.id));
+    for (const pendingMsg of recentPending) {
+      if (!existingIds.has(pendingMsg.id)) {
+        target.messages.push(pendingMsg);
+      }
+    }
+  }
+
+  return Array.from(byPeer.values());
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [focusPostId, setFocusPostId] = useState<string | null>(null);
@@ -948,11 +994,16 @@ export default function App() {
           setLiveStreams(data.liveStreams);
         }
         if (currentUserId && Array.isArray(data.dmMessages)) {
-          setThreads(
-            buildThreadsFromDmRows(
-              data.dmMessages,
-              currentUserId,
-              activeChatFriendIdRef.current
+          const serverThreads = buildThreadsFromDmRows(
+            data.dmMessages,
+            currentUserId,
+            activeChatFriendIdRef.current
+          );
+          setThreads((prevThreads) =>
+            mergeServerThreadsWithLocalPending(
+              serverThreads,
+              prevThreads,
+              currentUserId
             )
           );
         }
@@ -1131,21 +1182,33 @@ export default function App() {
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
-            .order('created_at', { ascending: true })
-            .limit(150);
+            .order('created_at', { ascending: false })
+            .limit(200);
           if (error) {
             reportSupabaseError(error, 'direct_messages.realtime_select');
             return;
           }
           if (!active || !Array.isArray(data)) return;
-          const rows = data.map((r) =>
-            mapDmFromRow(r as Record<string, unknown>)
-          );
+          const rows = data
+            .slice()
+            .reverse()
+            .map((r) => mapDmFromRow(r as Record<string, unknown>));
           const openFriend =
             activeTabRef.current === 'inbox'
               ? activeChatFriendIdRef.current
               : null;
-          setThreads(buildThreadsFromDmRows(rows, currentUserId, openFriend));
+          const serverThreads = buildThreadsFromDmRows(
+            rows,
+            currentUserId,
+            openFriend
+          );
+          setThreads((prevThreads) =>
+            mergeServerThreadsWithLocalPending(
+              serverThreads,
+              prevThreads,
+              currentUserId
+            )
+          );
 
           if (
             payload.eventType === 'INSERT' &&
@@ -1379,6 +1442,37 @@ export default function App() {
         }
       } catch {
         // Ignore transient call poll error
+      }
+
+      if (activeTabRef.current === 'inbox') {
+        try {
+          const { data: dmData } = await client
+            .from('direct_messages')
+            .select('*')
+            .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+            .order('created_at', { ascending: false })
+            .limit(200);
+          if (active && Array.isArray(dmData)) {
+            const rows = dmData
+              .slice()
+              .reverse()
+              .map((r) => mapDmFromRow(r as Record<string, unknown>));
+            const serverThreads = buildThreadsFromDmRows(
+              rows,
+              currentUserId,
+              activeChatFriendIdRef.current
+            );
+            setThreads((prevThreads) =>
+              mergeServerThreadsWithLocalPending(
+                serverThreads,
+                prevThreads,
+                currentUserId
+              )
+            );
+          }
+        } catch {
+          // Ignore transient inbox poll error
+        }
       }
     };
 
@@ -3248,9 +3342,9 @@ export default function App() {
       if (!checked) return false;
       finalText = checked;
     } else {
-      const rl = checkRateLimit('dm_send', 2000);
+      const rl = checkRateLimit('dm_send', 500);
       if (!rl.allowed) {
-        notify(`Ardıcıl spamın qarşısını almaq üçün ${rl.waitSec} saniyə gözləyin.`, 'info');
+        notify(`Zəhmət olmasa bir an gözləyin.`, 'info');
         return false;
       }
     }
@@ -3261,7 +3355,7 @@ export default function App() {
     });
 
     const newMsg: DirectChatMessage = {
-      id: `dm_${Date.now()}`,
+      id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       senderId: profile.id,
       text: finalText,
       mediaType: payload.mediaType,
@@ -3285,6 +3379,10 @@ export default function App() {
     void syncInsertDmMessage(newMsg, friendId, {
       name: profile.fullName,
       avatarUrl: profile.avatarUrl,
+    }).then((ok) => {
+      if (!ok && isSupabaseConfigured) {
+        notify('Mesaj serverə yazılarkən xəta baş verdi.', 'error');
+      }
     });
 
     // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer

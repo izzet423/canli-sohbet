@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   Radio,
+  RefreshCw,
   Send,
   Smile,
   Sparkles,
@@ -297,6 +298,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [dbRoomMessages, setDbRoomMessages] = useState<RoomChatMessage[]>([]);
 
@@ -397,6 +399,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     isSeated,
     isMicActive,
     isCameraOn,
+    cameraFacing,
   });
 
   useEffect(() => {
@@ -1308,7 +1311,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           key={localCameraStream.id}
           stream={localCameraStream}
           label={seat.occupantName || 'Sən'}
-          mirrored={true}
+          mirrored={cameraFacing === 'user'}
           shape={shape}
         />
       );
@@ -2313,29 +2316,48 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 </>
               )}
 
-              {/* Camera Toggle Control */}
-              <div className="mt-3 flex flex-col items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleToggleSeatCamera}
-                  className={`min-h-[38px] px-4 rounded-full border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all shadow ${
-                    isSeated && isCameraOn
-                      ? 'bg-sky-500/25 border-sky-400 text-sky-200'
-                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-100'
-                  }`}
-                >
-                  {isSeated && isCameraOn ? (
-                    <>
-                      <Camera className="w-4 h-4 text-sky-300" />
-                      <span>Kameranı Bağla</span>
-                    </>
-                  ) : (
-                    <>
-                      <CameraOff className="w-4 h-4 text-amber-300" />
-                      <span>Kamera (Dairəvi Video)</span>
-                    </>
+              {/* Camera Toggle & Flip Controls */}
+              <div className="mt-3 flex flex-col items-center gap-1.5">
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleSeatCamera}
+                    className={`min-h-[38px] px-4 rounded-full border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all shadow ${
+                      isSeated && isCameraOn
+                        ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                        : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-100'
+                    }`}
+                  >
+                    {isSeated && isCameraOn ? (
+                      <>
+                        <Camera className="w-4 h-4 text-sky-300" />
+                        <span>Kameranı Bağla</span>
+                      </>
+                    ) : (
+                      <>
+                        <CameraOff className="w-4 h-4 text-amber-300" />
+                        <span>Kamera (Dairəvi Video)</span>
+                      </>
+                    )}
+                  </button>
+
+                  {isSeated && isCameraOn && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCameraFacing((prev) =>
+                          prev === 'user' ? 'environment' : 'user'
+                        )
+                      }
+                      aria-label="Kameranı çevir"
+                      title="Kameranı çevir"
+                      className="min-h-[38px] px-3 rounded-full border border-white/20 bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all shadow"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Çevir</span>
+                    </button>
                   )}
-                </button>
+                </div>
 
                 {isSeated && isCameraOn && isSimulatedCam && (
                   <p className="text-[10px] text-sky-200/90 text-center px-3">

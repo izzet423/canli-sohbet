@@ -772,8 +772,8 @@ export async function syncInsertDmMessage(
   msg: DirectChatMessage,
   recipientId: string,
   senderMeta?: { name?: string; avatarUrl?: string }
-) {
-  if (!supabase) return;
+): Promise<boolean> {
+  if (!supabase) return false;
   const safeMediaUrl = sanitizeSafeUrl(msg.mediaUrl) || null;
   const cleanText = sanitizeText(msg.text, 1000);
   const payloadText =
@@ -810,7 +810,7 @@ export async function syncInsertDmMessage(
   );
   if (error) {
     reportSupabaseError(error, 'direct_messages.upsert');
-    return;
+    return false;
   }
 
   const origin =
@@ -849,6 +849,7 @@ export async function syncInsertDmMessage(
     },
     isCall: false,
   });
+  return true;
 }
 
 export async function syncUpdateDmMessage(msgId: string, newText: string) {
@@ -1051,9 +1052,18 @@ export async function uploadMediaToSupabaseStorage(
   }
   const fileName = 'name' in file && typeof file.name === 'string' ? file.name : '';
   const rawExt = fileName.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
-  const fallbackExt = file.type.startsWith('video/')
+  const baseMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const fallbackExt = baseMime.startsWith('video/')
     ? 'mp4'
-    : file.type.startsWith('audio/')
+    : baseMime === 'audio/mp4' || baseMime === 'audio/x-m4a' || baseMime === 'audio/aac'
+    ? 'm4a'
+    : baseMime === 'audio/mpeg'
+    ? 'mp3'
+    : baseMime === 'audio/ogg'
+    ? 'ogg'
+    : baseMime === 'audio/wav'
+    ? 'wav'
+    : baseMime.startsWith('audio/')
     ? 'webm'
     : 'jpg';
   const ext = rawExt || fallbackExt;
@@ -1064,7 +1074,7 @@ export async function uploadMediaToSupabaseStorage(
     .upload(filePath, file, {
       cacheControl: '3600',
       upsert: true,
-      contentType: file.type || undefined,
+      contentType: baseMime || undefined,
     });
 
   if (uploadError) {
@@ -1532,8 +1542,8 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
-            .order('created_at', { ascending: true })
-            .limit(150),
+            .order('created_at', { ascending: false })
+            .limit(200),
           supabase
             .from('coin_orders')
             .select('*')
@@ -1630,7 +1640,10 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
         ? liveRows.map((r) => mapLiveStreamFromRow(r, uid))
         : null,
       dmMessages: dmRes && Array.isArray(dmRes.data)
-        ? dmRes.data.map((r) => mapDmFromRow(r as Record<string, unknown>))
+        ? dmRes.data
+            .slice()
+            .reverse()
+            .map((r) => mapDmFromRow(r as Record<string, unknown>))
         : null,
       coinOrders: ordersRes && Array.isArray(ordersRes.data)
         ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))

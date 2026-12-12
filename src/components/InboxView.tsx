@@ -138,6 +138,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordStartMsRef = useRef<number>(0);
+  const cancelVoiceRecordRef = useRef<boolean>(false);
 
   const safeFriends = Array.isArray(friends) ? friends : [];
   const safeThreads = Array.isArray(threads) ? threads : [];
@@ -172,6 +173,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   useEffect(() => {
     return () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        cancelVoiceRecordRef.current = true;
         try {
           mediaRecorderRef.current.stop();
         } catch {
@@ -196,82 +198,99 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const handleToggleVoiceRecord = async () => {
     if (!activeFriend) return;
     if (!isRecordingVoice) {
-      audioChunksRef.current = [];
-      recordStartMsRef.current = Date.now();
-      setIsRecordingVoice(true);
+      if (
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder === 'undefined'
+      ) {
+        onNotify?.('Bu brauzerdə səsli mesaj yazma dəstəklənmir.', 'error');
+        return;
+      }
 
-      if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : '';
-          const recorder = mimeType
-            ? new MediaRecorder(stream, { mimeType })
-            : new MediaRecorder(stream);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const supportedTypes = [
+          'audio/mp4',
+          'audio/webm;codecs=opus',
+          'audio/webm',
+          'audio/ogg;codecs=opus',
+        ];
+        const mimeType =
+          supportedTypes.find((type) => MediaRecorder.isTypeSupported(type)) ||
+          '';
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
 
-          recorder.ondataavailable = (ev) => {
-            if (ev.data && ev.data.size > 0) {
-              audioChunksRef.current.push(ev.data);
-            }
-          };
+        audioChunksRef.current = [];
+        cancelVoiceRecordRef.current = false;
+        recordStartMsRef.current = Date.now();
+        const targetFriendId = activeFriend.id;
 
-          recorder.onstop = async () => {
-            stream.getTracks().forEach((t) => t.stop());
-            const duration = Math.max(
-              1,
-              Math.round((Date.now() - recordStartMsRef.current) / 1000)
-            );
-            const blob = new Blob(audioChunksRef.current, {
-              type: recorder.mimeType || 'audio/webm',
-            });
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            audioChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const wasCancelled = cancelVoiceRecordRef.current;
+          cancelVoiceRecordRef.current = false;
+          if (wasCancelled) {
             audioChunksRef.current = [];
-            if (blob.size < 200) {
-              onSendMessage(activeFriend.id, {
-                text: 'Səsli mesaj',
-                mediaType: 'audio',
-                audioDurationSec: duration,
-              });
-              return;
-            }
-            if (isSupabaseConfigured) {
-              setIsUploadingMedia(true);
-              try {
-                const audioUrl = await uploadMediaToSupabaseStorage(
-                  blob,
-                  'direct_messages'
-                );
-                onSendMessage(activeFriend.id, {
-                  text: 'Səsli mesaj',
-                  mediaType: 'audio',
-                  mediaUrl: audioUrl,
-                  audioDurationSec: duration,
-                });
-              } catch {
-                onSendMessage(activeFriend.id, {
-                  text: 'Səsli mesaj',
-                  mediaType: 'audio',
-                  audioDurationSec: duration,
-                });
-              } finally {
-                setIsUploadingMedia(false);
-              }
-            } else {
-              const localUrl = URL.createObjectURL(blob);
-              onSendMessage(activeFriend.id, {
-                text: 'Səsli mesaj',
-                mediaType: 'audio',
-                mediaUrl: localUrl,
-                audioDurationSec: duration,
-              });
-            }
-          };
+            return;
+          }
 
-          mediaRecorderRef.current = recorder;
-          recorder.start();
-        } catch {
-          mediaRecorderRef.current = null;
-        }
+          const duration = Math.max(
+            1,
+            Math.round((Date.now() - recordStartMsRef.current) / 1000)
+          );
+          const blob = new Blob(audioChunksRef.current, {
+            type: recorder.mimeType || mimeType || 'audio/webm',
+          });
+          audioChunksRef.current = [];
+
+          if (blob.size < 100) {
+            onNotify?.('Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.', 'error');
+            return;
+          }
+
+          if (isSupabaseConfigured) {
+            setIsUploadingMedia(true);
+            try {
+              const audioUrl = await uploadMediaToSupabaseStorage(
+                blob,
+                'direct_messages'
+              );
+              onSendMessage(targetFriendId, {
+                text: 'Səsli mesaj',
+                mediaType: 'audio',
+                mediaUrl: audioUrl,
+                audioDurationSec: duration,
+              });
+            } catch {
+              onNotify?.('Səsli mesaj yüklənə bilmədi. Yenidən cəhd edin.', 'error');
+            } finally {
+              setIsUploadingMedia(false);
+            }
+          } else {
+            const localUrl = URL.createObjectURL(blob);
+            onSendMessage(targetFriendId, {
+              text: 'Səsli mesaj',
+              mediaType: 'audio',
+              mediaUrl: localUrl,
+              audioDurationSec: duration,
+            });
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        recorder.start(250);
+        setIsRecordingVoice(true);
+      } catch {
+        mediaRecorderRef.current = null;
+        setIsRecordingVoice(false);
+        onNotify?.('Səsli mesaj üçün mikrofon icazəsi tələb olunur.', 'error');
       }
       return;
     }
@@ -281,13 +300,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
     if (activeRecorder && activeRecorder.state !== 'inactive') {
       mediaRecorderRef.current = null;
       activeRecorder.stop();
-    } else {
-      const duration = Math.max(2, recordSeconds);
-      onSendMessage(activeFriend.id, {
-        text: 'Səsli mesaj',
-        mediaType: 'audio',
-        audioDurationSec: duration,
-      });
     }
   };
 
@@ -398,6 +410,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (
+                  mediaRecorderRef.current &&
+                  mediaRecorderRef.current.state !== 'inactive'
+                ) {
+                  cancelVoiceRecordRef.current = true;
+                  mediaRecorderRef.current.stop();
+                  mediaRecorderRef.current = null;
+                }
                 setIsRecordingVoice(false);
                 onSelectFriend(null);
               }}
@@ -569,7 +589,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   ) : msg.mediaType === 'audio' ? (
                     msg.mediaUrl ? (
                       <div
-                        className={`rounded-2xl px-2.5 py-2 flex items-center gap-2 ${
+                        className={`rounded-2xl px-3 py-2 flex flex-col gap-1 ${
                           isMine
                             ? 'bg-gradient-to-r from-violet-600 to-indigo-600'
                             : 'bg-[#171E31] border border-white/10'
@@ -579,8 +599,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
                           controls
                           src={msg.mediaUrl}
                           preload="metadata"
-                          className="w-52 sm:w-60 h-9"
+                          className="w-52 sm:w-64 h-9"
                         />
+                        {msg.audioDurationSec ? (
+                          <span className="text-[10px] text-white/75 font-mono-num px-1">
+                            🎤 Səsli mesaj · 0:{String(msg.audioDurationSec).padStart(2, '0')}
+                          </span>
+                        ) : null}
                       </div>
                     ) : (
                       <button

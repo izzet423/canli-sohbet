@@ -12,7 +12,9 @@ import {
   MicOff,
   Plus,
   Radio,
+  RefreshCw,
   Send,
+  Sparkles,
   Swords,
   Users,
   Video,
@@ -43,6 +45,65 @@ import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 const LIVE_PK_DURATION_SEC = 180;
+
+type LiveBeautyEffectId =
+  | 'none'
+  | 'natural_glow'
+  | 'golden_sun'
+  | 'neon_night'
+  | 'bw'
+  | 'heart_crown';
+
+const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
+  id: LiveBeautyEffectId;
+  label: string;
+  badge: string;
+  filterClass: string;
+  swatchClass: string;
+}> = [
+  {
+    id: 'none',
+    label: 'Normal',
+    badge: '○',
+    filterClass: '',
+    swatchClass: 'from-slate-600 to-slate-800',
+  },
+  {
+    id: 'natural_glow',
+    label: 'Təbii Parıltı',
+    badge: '✨',
+    filterClass: 'brightness-110 contrast-[1.03] saturate-110',
+    swatchClass: 'from-rose-300 via-amber-200 to-pink-300',
+  },
+  {
+    id: 'golden_sun',
+    label: 'Qızılı Günəş',
+    badge: '☀️',
+    filterClass: 'brightness-110 sepia-[0.26] saturate-150 contrast-105',
+    swatchClass: 'from-amber-400 via-orange-400 to-yellow-300',
+  },
+  {
+    id: 'neon_night',
+    label: 'Neon Gecə',
+    badge: '⚡',
+    filterClass: 'brightness-105 contrast-125 saturate-150 -hue-rotate-15',
+    swatchClass: 'from-fuchsia-500 via-violet-500 to-cyan-400',
+  },
+  {
+    id: 'bw',
+    label: 'Ağ-Qara',
+    badge: '🎞️',
+    filterClass: 'grayscale contrast-125 brightness-105',
+    swatchClass: 'from-zinc-200 via-zinc-500 to-zinc-900',
+  },
+  {
+    id: 'heart_crown',
+    label: 'Ürək/Tac',
+    badge: '👑',
+    filterClass: 'brightness-110 saturate-115',
+    swatchClass: 'from-pink-500 via-rose-400 to-amber-300',
+  },
+];
 
 interface LiveStreamScreenProps {
   stream: LiveStreamRoom;
@@ -95,8 +156,15 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [chatText, setChatText] = useState('');
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
-  const [cameraOn, setCameraOn] = useState(Boolean(stream.isHostSelf));
-  const [micOn, setMicOn] = useState(Boolean(stream.isHostSelf));
+  const isInitialHost = Boolean(
+    stream.isHostSelf || stream.hostId === currentUser.id
+  );
+  const [cameraOn, setCameraOn] = useState(isInitialHost);
+  const [micOn, setMicOn] = useState(isInitialHost);
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
+  const [activeBeautyEffect, setActiveBeautyEffect] =
+    useState<LiveBeautyEffectId>('none');
+  const [isEffectsMenuOpen, setIsEffectsMenuOpen] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [isSimulatedCam, setIsSimulatedCam] = useState(false);
   const [zegoFailed, setZegoFailed] = useState(false);
@@ -123,6 +191,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const challengerStreamRef = useRef<MediaStream | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const micOnRef = useRef(micOn);
+  micOnRef.current = micOn;
 
   const pkComboTrackerRef = useRef<{
     side: 'red' | 'blue' | null;
@@ -376,6 +446,14 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         } else {
           setPkState(null);
         }
+      } else if (m.text.startsWith('__LIVE_EFFECT__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        const rawEffect = m.text.replace('__LIVE_EFFECT__:', '').trim();
+        const matched = LIVE_BEAUTY_EFFECTS.find((ef) => ef.id === rawEffect);
+        if (matched) {
+          setActiveBeautyEffect(matched.id);
+        }
       }
     }
   };
@@ -539,7 +617,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     };
   }, [useZegoLive, canToggleBroadcastCam]);
 
-  // Start fallback camera preview only when ZegoPrebuiltStage is unavailable
+  // Start fallback camera + mic preview when ZegoPrebuiltStage is unavailable
   useEffect(() => {
     if (useZegoLive || !canToggleBroadcastCam || !cameraOn) {
       if (mediaStreamRef.current) {
@@ -552,19 +630,26 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     }
 
     let cancelled = false;
-    const isMobileDevice =
-      typeof navigator !== 'undefined' &&
-      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
     if (navigator.mediaDevices?.getUserMedia) {
       const acquireStream = async () => {
         try {
           return await navigator.mediaDevices.getUserMedia({
-            video: isMobileDevice ? { facingMode: 'user' } : true,
-            audio: micOn,
+            video: { facingMode: cameraFacing },
+            audio: true,
           });
         } catch {
-          return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          try {
+            return await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: true,
+            });
+          } catch {
+            return navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: false,
+            });
+          }
         }
       };
 
@@ -574,6 +659,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             media.getTracks().forEach((t) => t.stop());
             return;
           }
+          media.getAudioTracks().forEach((t) => {
+            t.enabled = micOnRef.current;
+          });
           mediaStreamRef.current = media;
           if (videoRef.current) {
             videoRef.current.srcObject = media;
@@ -600,7 +688,15 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         mediaStreamRef.current = null;
       }
     };
-  }, [useZegoLive, canToggleBroadcastCam, cameraOn, micOn]);
+  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraFacing]);
+
+  // Toggle fallback microphone audio track cleanly without restarting camera
+  useEffect(() => {
+    if (!mediaStreamRef.current) return;
+    mediaStreamRef.current.getAudioTracks().forEach((track) => {
+      track.enabled = micOn;
+    });
+  }, [micOn]);
 
   useEffect(() => {
     if (useZegoLive || !canToggleBroadcastCam || !cameraOn || !cameraReady) return;
@@ -667,7 +763,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           m.text.startsWith('__PK_START__:') ||
           m.text.startsWith('__PK_SCORE__:') ||
           m.text.startsWith('__PK_END__:') ||
-          m.text.startsWith('__PK_CHALLENGER__:')
+          m.text.startsWith('__PK_CHALLENGER__:') ||
+          m.text.startsWith('__LIVE_EFFECT__:')
         ) {
           continue;
         }
@@ -886,63 +983,133 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     return true;
   };
 
+  const activeEffectMeta =
+    LIVE_BEAUTY_EFFECTS.find((ef) => ef.id === activeBeautyEffect) ||
+    LIVE_BEAUTY_EFFECTS[0];
+
+  const handleSelectBeautyEffect = (effectId: LiveBeautyEffectId) => {
+    setActiveBeautyEffect(effectId);
+    if (isSupabaseConfigured && canToggleBroadcastCam) {
+      const ctrlId = `lef_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      processedControlIdsRef.current.add(ctrlId);
+      void syncInsertRoomMessage({
+        id: ctrlId,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        msg_type: 'system',
+        text: `__LIVE_EFFECT__:${effectId}`,
+      });
+    }
+  };
+
+  const renderBeautyFrameOverlay = () => {
+    if (activeBeautyEffect === 'natural_glow') {
+      return (
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-rose-300/12 via-amber-100/8 to-transparent shadow-[inset_0_0_70px_rgba(255,228,230,0.18)]" />
+      );
+    }
+    if (activeBeautyEffect === 'golden_sun') {
+      return (
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.28),transparent_62%)] shadow-[inset_0_0_80px_rgba(245,158,11,0.22)]" />
+      );
+    }
+    if (activeBeautyEffect === 'neon_night') {
+      return (
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-fuchsia-600/20 via-transparent to-cyan-400/25 shadow-[inset_0_0_65px_rgba(34,211,238,0.25)]" />
+      );
+    }
+    if (activeBeautyEffect === 'heart_crown') {
+      return (
+        <div className="pointer-events-none absolute inset-0 border-[3px] border-amber-300/60 shadow-[inset_0_0_60px_rgba(244,63,94,0.35)] overflow-hidden">
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/75 via-amber-400/80 to-rose-500/75 border border-amber-200/80 text-white text-[11px] font-black shadow-lg">
+            <span>👑</span>
+            <span>VIP KRALİÇƏ / KRAL</span>
+            <span>💖</span>
+          </div>
+          <span className="absolute top-24 left-5 text-2xl animate-bounce">💖</span>
+          <span className="absolute top-28 right-6 text-2xl animate-pulse">✨</span>
+          <span className="absolute bottom-32 left-6 text-xl animate-pulse">💘</span>
+          <span className="absolute bottom-36 right-7 text-2xl animate-bounce">👑</span>
+        </div>
+      );
+    }
+    return null;
+  };
+
   const renderLeftBroadcasterMedia = () => {
-    if (useZegoLive) {
-      return zegoHostProbeDone ? (
-        <ZegoPrebuiltStage
-          mode="live"
-          roomId={stream.id}
-          userId={currentUser.id}
-          userName={currentUser.fullName}
-          userAvatarUrl={currentUser.avatarUrl}
-          isHost={canToggleBroadcastCam}
-          initialMicOn={canToggleBroadcastCam}
-          initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
-          showBottomControls={canToggleBroadcastCam}
-          onLeaveRoom={onExit}
-          onFallback={() => setZegoFailed(true)}
-        />
-      ) : (
+    const mediaElement = (() => {
+      if (useZegoLive) {
+        return zegoHostProbeDone ? (
+          <ZegoPrebuiltStage
+            mode="live"
+            roomId={stream.id}
+            userId={currentUser.id}
+            userName={currentUser.fullName}
+            userAvatarUrl={currentUser.avatarUrl}
+            isHost={canToggleBroadcastCam}
+            initialMicOn={canToggleBroadcastCam}
+            initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
+            cameraFacing={cameraFacing}
+            showBottomControls={canToggleBroadcastCam}
+            onLeaveRoom={onExit}
+            onFallback={() => setZegoFailed(true)}
+          />
+        ) : (
+          <img
+            src={stream.coverUrl}
+            alt={stream.title}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover opacity-50"
+          />
+        );
+      }
+
+      if (canToggleBroadcastCam && cameraOn && cameraReady) {
+        return (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`w-full h-full object-cover ${
+              cameraFacing === 'user' ? 'scale-x-[-1]' : ''
+            }`}
+          />
+        );
+      }
+
+      if (canToggleBroadcastCam && cameraOn && isSimulatedCam) {
+        return (
+          <SimulatedCameraFeed
+            avatarUrl={
+              stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl
+            }
+            name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
+            variant="fullscreen"
+          />
+        );
+      }
+
+      return (
         <img
           src={stream.coverUrl}
           alt={stream.title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-50"
+          className="w-full h-full object-cover"
         />
       );
-    }
-
-    if (canToggleBroadcastCam && cameraOn && cameraReady) {
-      return (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="w-full h-full object-cover scale-x-[-1]"
-        />
-      );
-    }
-
-    if (canToggleBroadcastCam && cameraOn && isSimulatedCam) {
-      return (
-        <SimulatedCameraFeed
-          avatarUrl={
-            stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl
-          }
-          name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
-          variant="fullscreen"
-        />
-      );
-    }
+    })();
 
     return (
-      <img
-        src={stream.coverUrl}
-        alt={stream.title}
-        referrerPolicy="no-referrer"
-        className="w-full h-full object-cover"
-      />
+      <div className="relative w-full h-full overflow-hidden">
+        <div
+          className={`w-full h-full transition-all duration-300 ${activeEffectMeta.filterClass}`}
+        >
+          {mediaElement}
+        </div>
+        {renderBeautyFrameOverlay()}
+      </div>
     );
   };
 
@@ -1259,8 +1426,52 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           <div ref={chatEndRef} />
         </div>
 
-        {/* Bottom Controls Row: Chat Input + Host Camera/Mic + Heart + Gift */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        {/* Real-time Beauty & Visual Effects Selector Bar (Host Only) */}
+        {canToggleBroadcastCam && isEffectsMenuOpen && (
+          <div className="pointer-events-auto rounded-2xl bg-black/75 backdrop-blur-xl border border-amber-300/35 p-2.5 shadow-2xl">
+            <div className="flex items-center justify-between mb-2 px-1">
+              <span className="text-[11px] font-extrabold text-amber-200 inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>Gözəllik və Vizual Effektlər</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsEffectsMenuOpen(false)}
+                aria-label="Effektləri bağla"
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {LIVE_BEAUTY_EFFECTS.map((ef) => {
+                const isSelected = activeBeautyEffect === ef.id;
+                return (
+                  <button
+                    key={ef.id}
+                    type="button"
+                    onClick={() => handleSelectBeautyEffect(ef.id)}
+                    className={`shrink-0 flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold cursor-pointer transition-all ${
+                      isSelected
+                        ? 'bg-amber-400/20 border-amber-400 text-amber-200 shadow'
+                        : 'bg-white/8 border-white/12 text-slate-200 hover:bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-full bg-gradient-to-tr ${ef.swatchClass} flex items-center justify-center text-xs shadow-inner border border-white/30`}
+                    >
+                      {ef.badge}
+                    </span>
+                    <span className="whitespace-nowrap">{ef.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Controls Row: Chat Input + Host Camera/Mic/Flip/Effects + Heart + Gift */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
           <form onSubmit={handleChatSubmit} className="flex-1 flex items-center gap-1.5">
             <input
               type="text"
@@ -1279,6 +1490,38 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               </button>
             )}
           </form>
+
+          {canToggleBroadcastCam && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  setCameraFacing((prev) =>
+                    prev === 'user' ? 'environment' : 'user'
+                  )
+                }
+                aria-label="Kameranı çevir"
+                title="Kameranı çevir"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-black/55 backdrop-blur-md border border-white/20 hover:border-amber-300/60 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-4 h-4 text-amber-300" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsEffectsMenuOpen((prev) => !prev)}
+                aria-label="Effektlər"
+                title="Effektlər"
+                className={`min-w-[44px] min-h-[44px] rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
+                  isEffectsMenuOpen || activeBeautyEffect !== 'none'
+                    ? 'bg-amber-400/25 border-amber-400 text-amber-200'
+                    : 'bg-black/55 border-white/20 text-white'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+            </>
+          )}
 
           {!useZegoLive && canToggleBroadcastCam && (
             <>

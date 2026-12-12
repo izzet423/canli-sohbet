@@ -16,6 +16,7 @@ interface UseZegoVoiceRoomParams {
   isSeated: boolean;
   isMicActive: boolean;
   isCameraOn: boolean;
+  cameraFacing?: 'user' | 'environment';
 }
 
 interface RemoteStreamEntry {
@@ -39,6 +40,7 @@ export function useZegoVoiceRoom({
   isSeated,
   isMicActive,
   isCameraOn,
+  cameraFacing = 'user',
 }: UseZegoVoiceRoomParams): UseZegoVoiceRoomResult {
   const [roomReady, setRoomReady] = useState(false);
   const [zegoFailed, setZegoFailed] = useState(false);
@@ -55,6 +57,8 @@ export function useZegoVoiceRoom({
   const sessionSaltRef = useRef(Math.random().toString(36).slice(2, 6));
   const isMicActiveRef = useRef(isMicActive);
   isMicActiveRef.current = isMicActive;
+  const cameraFacingRef = useRef(cameraFacing);
+  cameraFacingRef.current = cameraFacing;
 
   const cleanRoom = cleanZegoRoomId(roomId);
   const cleanUser = cleanZegoUserId(userId);
@@ -294,12 +298,13 @@ export function useZegoVoiceRoom({
               ? {
                   audio: true,
                   video: true,
-                  facingMode: 'user' as const,
+                  facingMode: cameraFacingRef.current,
                   videoQuality: 2 as const,
                 }
               : {
                   audio: true,
                   video: true,
+                  facingMode: cameraFacingRef.current,
                 }
             : {
                 audio: true,
@@ -314,7 +319,7 @@ export function useZegoVoiceRoom({
           if (isCameraOn && navigator.mediaDevices?.getUserMedia) {
             try {
               captured = await navigator.mediaDevices.getUserMedia({
-                video: true,
+                video: { facingMode: cameraFacingRef.current },
                 audio: true,
               });
             } catch {
@@ -328,15 +333,47 @@ export function useZegoVoiceRoom({
               }
             }
           }
-          if (!captured && isCameraOn) {
-            simulatedFallback = true;
+          if (!captured) {
+            simulatedFallback = isCameraOn;
             try {
               captured = await zg.createStream({
                 camera: { audio: true, video: false },
               });
             } catch {
-              captured = null;
+              if (navigator.mediaDevices?.getUserMedia) {
+                try {
+                  captured = await navigator.mediaDevices.getUserMedia({
+                    audio: true,
+                    video: false,
+                  });
+                } catch {
+                  captured = null;
+                }
+              } else {
+                captured = null;
+              }
             }
+          }
+        }
+
+        // Guarantee local audio track is attached if mic is active
+        if (
+          !cancelled &&
+          captured &&
+          captured.getAudioTracks().length === 0 &&
+          isMicActiveRef.current &&
+          navigator.mediaDevices?.getUserMedia
+        ) {
+          try {
+            const audioExtra = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+              video: false,
+            });
+            audioExtra.getAudioTracks().forEach((track) => {
+              captured?.addTrack(track);
+            });
+          } catch {
+            // Audio permission unavailable
           }
         }
 
@@ -360,11 +397,13 @@ export function useZegoVoiceRoom({
           pubSeqRef.current += 1;
           const streamID = `p_${cleanUser.slice(0, 14)}_${sessionSaltRef.current}_${pubSeqRef.current}`;
           try {
+            zg.muteMicrophone(!isMicActiveRef.current);
             const started = zg.startPublishingStream(streamID, captured);
             if (started) {
               activePublishIdRef.current = streamID;
             }
             zg.muteMicrophone(!isMicActiveRef.current);
+            zg.mutePublishStreamAudio(captured, !isMicActiveRef.current);
           } catch (err) {
             console.warn('[ZegoVoiceRoom] startPublishingStream error:', err);
           }
@@ -400,7 +439,7 @@ export function useZegoVoiceRoom({
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: isMicActiveRef.current,
-            video: isCameraOn ? (isMobileDevice ? { facingMode: 'user' } : true) : false,
+            video: isCameraOn ? { facingMode: cameraFacingRef.current } : false,
           });
         } catch {
           if (!isCameraOn) throw new Error('Audio unavailable');
@@ -413,6 +452,9 @@ export function useZegoVoiceRoom({
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = isMicActiveRef.current;
+        });
         localStreamRef.current = stream;
         if (isCameraOn && stream.getVideoTracks().length > 0) {
           setLocalCameraStream(stream);
@@ -443,6 +485,9 @@ export function useZegoVoiceRoom({
     if (zg && roomReady) {
       try {
         zg.muteMicrophone(!isMicActive);
+        if (localStreamRef.current) {
+          zg.mutePublishStreamAudio(localStreamRef.current, !isMicActive);
+        }
       } catch {
         // Ignore
       }
@@ -453,6 +498,18 @@ export function useZegoVoiceRoom({
       });
     }
   }, [isMicActive, roomReady]);
+
+  // 4. Switch front/back camera dynamically while seated with camera active
+  useEffect(() => {
+    if (!isCameraOn || !localStreamRef.current) return;
+    const zg = zgRef.current;
+    const stream = localStreamRef.current;
+    if (zg && roomReady && !zegoFailed && stream.getVideoTracks().length > 0) {
+      void zg.useFrontCamera(stream, cameraFacing === 'user').catch(() => {
+        // Ignore if device has only one camera
+      });
+    }
+  }, [cameraFacing, isCameraOn, roomReady, zegoFailed]);
 
   const remoteStreamsByUserId: Record<string, MediaStream> = {};
   for (const entry of remoteEntries) {

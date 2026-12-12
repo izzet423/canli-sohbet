@@ -6,6 +6,7 @@ import {
   MicOff,
   PhoneOff,
   Radio,
+  RefreshCw,
   Video,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
@@ -42,6 +43,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 }) => {
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(callMode === 'video');
+  const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [hasCameraStream, setHasCameraStream] = useState(false);
   const [isSimulatedMode, setIsSimulatedMode] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
@@ -52,6 +54,10 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const micOnRef = useRef(micOn);
+  const camOnRef = useRef(camOn);
+  micOnRef.current = micOn;
+  camOnRef.current = camOn;
 
   const useZegoRealCall = isZegoCloudConfigured() && !zegoFailed;
 
@@ -122,92 +128,120 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
     };
   }, [isOpen, friend, callMode, useZegoRealCall]);
 
+  // Call duration timer & state reset on open/close
   useEffect(() => {
     if (!isOpen || !friend) {
+      setCallSeconds(0);
+      setZegoFailed(false);
+      setCameraFacing('user');
+      return;
+    }
+
+    setMicOn(true);
+    setCamOn(callMode === 'video');
+    setCallSeconds(0);
+
+    const timer = window.setInterval(() => {
+      setCallSeconds((prev) => prev + 1);
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isOpen, friend, callMode]);
+
+  // Fallback local getUserMedia stream (supports front/back camera flip without resetting timer)
+  useEffect(() => {
+    if (!isOpen || !friend || useZegoRealCall) {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
       setHasCameraStream(false);
       setIsSimulatedMode(false);
-      setCallSeconds(0);
-      setZegoFailed(false);
       return;
     }
 
     let cancelled = false;
-    setMicOn(true);
-    setCamOn(callMode === 'video');
-    setCallSeconds(0);
     setIsSimulatedMode(false);
 
-    const timer = window.setInterval(() => {
-      setCallSeconds((prev) => prev + 1);
-    }, 1000);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
 
-    // Only run manual local getUserMedia when ZegoUIKitPrebuilt is not driving the call
-    if (!useZegoRealCall) {
-      const isMobileDevice =
-        typeof navigator !== 'undefined' &&
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-      const constraints: MediaStreamConstraints =
-        callMode === 'audio'
-          ? { audio: true, video: false }
-          : { video: isMobileDevice ? { facingMode: 'user' } : true, audio: true };
+    const constraints: MediaStreamConstraints =
+      callMode === 'audio'
+        ? { audio: true, video: false }
+        : { video: { facingMode: cameraFacing }, audio: true };
 
-      if (navigator.mediaDevices?.getUserMedia) {
-        const acquireMedia = async () => {
-          try {
-            return await navigator.mediaDevices.getUserMedia(constraints);
-          } catch {
-            if (callMode === 'video') {
-              try {
-                return await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
-              } catch {
-                throw new Error('Audio permission denied');
-              }
+    if (navigator.mediaDevices?.getUserMedia) {
+      const acquireMedia = async () => {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch {
+          if (callMode === 'video') {
+            try {
+              return await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: true,
+              });
+            } catch {
+              return await navigator.mediaDevices.getUserMedia({
+                video: false,
+                audio: true,
+              });
             }
-            throw new Error('Audio permission denied');
           }
-        };
+          throw new Error('Audio permission denied');
+        }
+      };
 
-        acquireMedia()
-          .then((media) => {
-            if (cancelled) {
-              media.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            streamRef.current = media;
-            if (callMode === 'video' && localVideoRef.current && media.getVideoTracks().length > 0) {
-              localVideoRef.current.srcObject = media;
-              void localVideoRef.current.play().catch(() => {});
-            }
-            setHasCameraStream(
-              callMode === 'video' && media.getVideoTracks().length > 0
-            );
-            setIsSimulatedMode(false);
-          })
-          .catch(() => {
-            if (!cancelled) {
-              setHasCameraStream(false);
-              setIsSimulatedMode(callMode === 'video');
-            }
+      acquireMedia()
+        .then((media) => {
+          if (cancelled) {
+            media.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          media.getAudioTracks().forEach((t) => {
+            t.enabled = micOnRef.current;
           });
-      } else {
-        setHasCameraStream(false);
-        setIsSimulatedMode(callMode === 'video');
-      }
+          media.getVideoTracks().forEach((t) => {
+            t.enabled = camOnRef.current;
+          });
+          streamRef.current = media;
+          if (
+            callMode === 'video' &&
+            localVideoRef.current &&
+            media.getVideoTracks().length > 0
+          ) {
+            localVideoRef.current.srcObject = media;
+            void localVideoRef.current.play().catch(() => {});
+          }
+          setHasCameraStream(
+            callMode === 'video' && media.getVideoTracks().length > 0
+          );
+          setIsSimulatedMode(false);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setHasCameraStream(false);
+            setIsSimulatedMode(callMode === 'video');
+          }
+        });
+    } else {
+      setHasCameraStream(false);
+      setIsSimulatedMode(callMode === 'video');
     }
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
     };
-  }, [isOpen, friend, callMode, useZegoRealCall]);
+  }, [isOpen, friend, callMode, useZegoRealCall, cameraFacing]);
 
   useEffect(() => {
     if (!isOpen || useZegoRealCall || !camOn || !hasCameraStream) return;
@@ -240,6 +274,10 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   const mins = String(Math.floor(callSeconds / 60)).padStart(2, '0');
   const secs = String(callSeconds % 60).padStart(2, '0');
   const sharedRoomId = roomId || buildOneOnOneCallRoomId(currentUserId, friend.id);
+
+  const toggleCameraFacing = () => {
+    setCameraFacing((prev) => (prev === 'user' ? 'environment' : 'user'));
+  };
 
   if (useZegoRealCall) {
     return (
@@ -275,15 +313,30 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Zəngi bitir"
-            className="min-h-[40px] px-3.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
-          >
-            <PhoneOff className="w-4 h-4" />
-            <span>Bitir</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {callMode === 'video' && probedHasCam && (
+              <button
+                type="button"
+                onClick={toggleCameraFacing}
+                aria-label="Kameranı çevir"
+                title="Kameranı çevir"
+                className="min-h-[40px] px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">Kameranı çevir</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Zəngi bitir"
+              className="min-h-[40px] px-3.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
+            >
+              <PhoneOff className="w-4 h-4" />
+              <span>Bitir</span>
+            </button>
+          </div>
         </header>
 
         <div className="flex-1 min-h-0 relative">
@@ -296,6 +349,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
               userAvatarUrl={currentUserAvatarUrl}
               initialMicOn={probedHasMic}
               initialCameraOn={callMode === 'video' && probedHasCam}
+              cameraFacing={cameraFacing}
               showBottomControls={true}
               onLeaveRoom={onClose}
               onFallback={() => setZegoFailed(true)}
@@ -376,7 +430,9 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
                 autoPlay
                 playsInline
                 muted
-                className="w-full h-full object-cover scale-x-[-1]"
+                className={`w-full h-full object-cover ${
+                  cameraFacing === 'user' ? 'scale-x-[-1]' : ''
+                }`}
               />
             ) : camOn && isSimulatedMode ? (
               <SimulatedCameraFeed
@@ -394,13 +450,13 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
         )}
       </div>
 
-      {/* Bottom Controls: Mic, Camera, Red Hang Up */}
-      <footer className="relative z-20 px-6 pt-4 pb-[max(24px,env(safe-area-inset-bottom))] bg-black/75 backdrop-blur-lg border-t border-white/10 flex items-center justify-center gap-5">
+      {/* Bottom Controls: Mic, Hang Up, Camera, Camera Flip */}
+      <footer className="relative z-20 px-6 pt-4 pb-[max(24px,env(safe-area-inset-bottom))] bg-black/75 backdrop-blur-lg border-t border-white/10 flex items-center justify-center gap-4 sm:gap-5">
         <button
           type="button"
           onClick={() => setMicOn((prev) => !prev)}
           aria-label={micOn ? 'Mikrofonu bağla' : 'Mikrofonu aç'}
-          className={`w-14 h-14 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+          className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
             micOn
               ? 'bg-white/15 hover:bg-white/25 text-white'
               : 'bg-white text-slate-950'
@@ -422,7 +478,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
           type="button"
           onClick={() => setCamOn((prev) => !prev)}
           aria-label={camOn ? 'Kameranı bağla' : 'Kameranı aç'}
-          className={`w-14 h-14 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+          className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
             camOn
               ? 'bg-white/15 hover:bg-white/25 text-white'
               : 'bg-white text-slate-950'
@@ -430,6 +486,18 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
         >
           {camOn ? <Camera className="w-6 h-6" /> : <CameraOff className="w-6 h-6" />}
         </button>
+
+        {callMode === 'video' && (
+          <button
+            type="button"
+            onClick={toggleCameraFacing}
+            aria-label="Kameranı çevir"
+            title="Kameranı çevir"
+            className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-white/15 hover:bg-white/25 text-amber-300 flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <RefreshCw className="w-5 h-5" />
+          </button>
+        )}
       </footer>
     </div>
   );
