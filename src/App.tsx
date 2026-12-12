@@ -108,6 +108,7 @@ import {
   syncUpsertRoomSeat,
   syncUpsertStory,
   syncUpsertVoiceRoom,
+  fetchUserFollowConnections,
   type DmMessageRow,
   type RoomSeatRow,
 } from './lib/supabaseSync';
@@ -3116,6 +3117,20 @@ export default function App() {
     };
     setPosts((prev) => [newPost, ...prev]);
     void syncUpsertPost(newPost);
+    void fetchUserFollowConnections(profile.id).then(({ followerIds }) => {
+      followerIds.forEach((followerId) => {
+        void syncInsertNotification({
+          userId: followerId,
+          actorId: profile.id,
+          actorName: profile.fullName,
+          actorAvatarUrl: profile.avatarUrl,
+          type: 'system',
+          title: `${profile.fullName} yeni paylaşım etdi!`,
+          body: cleanCaption.slice(0, 90) || 'Yeni şəkil və ya video paylaşımı',
+          postId: newPost.id,
+        });
+      });
+    });
     setFocusPostId(newPost.id);
     setActiveTab('home');
     notify('Yeni paylaşım əlavə edildi!', 'success');
@@ -3215,6 +3230,19 @@ export default function App() {
 
     setLiveStreams((prev) => [newStream, ...prev]);
     void syncUpsertLiveStream(newStream);
+    void fetchUserFollowConnections(profile.id).then(({ followerIds }) => {
+      followerIds.forEach((followerId) => {
+        void syncInsertNotification({
+          userId: followerId,
+          actorId: profile.id,
+          actorName: profile.fullName,
+          actorAvatarUrl: profile.avatarUrl,
+          type: 'system',
+          title: `🔴 ${profile.fullName} canlı yayım başlatdı!`,
+          body: newStream.title,
+        });
+      });
+    });
     setActiveTab('rooms');
     setActiveLiveStreamId(streamId);
     notify('Canlı yayım başladı!', 'success');
@@ -3925,6 +3953,7 @@ export default function App() {
               if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
               setIsWalletOpen(true);
             }}
+            onNotify={notify}
           />
         </ErrorBoundary>
       )}

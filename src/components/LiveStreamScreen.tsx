@@ -68,7 +68,14 @@ type LiveBeautyEffectId =
   | 'golden_sun'
   | 'neon_night'
   | 'bw'
-  | 'heart_crown';
+  | 'heart_crown'
+  | 'rose_rain'
+  | 'cyber_fire'
+  | 'star_dust'
+  | 'cyber_gold'
+  | 'emerald_magic'
+  | 'cosmic_aurora'
+  | 'galaxy_neon';
 
 const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
   id: LiveBeautyEffectId;
@@ -100,7 +107,7 @@ const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
   },
   {
     id: 'neon_night',
-    label: 'Neon Gecə',
+    label: 'Neon Kiber',
     badge: '⚡',
     filterClass: 'brightness-105 contrast-125 saturate-150 -hue-rotate-15',
     swatchClass: 'from-fuchsia-500 via-violet-500 to-cyan-400',
@@ -114,10 +121,52 @@ const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
   },
   {
     id: 'heart_crown',
-    label: 'Ürək/Tac',
+    label: 'Qızılı Tac',
     badge: '👑',
     filterClass: 'brightness-110 saturate-115',
     swatchClass: 'from-pink-500 via-rose-400 to-amber-300',
+  },
+  {
+    id: 'rose_rain',
+    label: 'Ürək Yağışı',
+    badge: '💖',
+    filterClass: 'brightness-112 saturate-125 contrast-105',
+    swatchClass: 'from-rose-500 via-pink-400 to-red-500',
+  },
+  {
+    id: 'cyber_fire',
+    label: 'Alov Efekti',
+    badge: '🔥',
+    filterClass: 'brightness-110 saturate-140 sepia-[0.15]',
+    swatchClass: 'from-orange-500 via-amber-500 to-red-600',
+  },
+  {
+    id: 'star_dust',
+    label: 'Ulduz Tozu',
+    badge: '🌟',
+    filterClass: 'brightness-115 contrast-110 saturate-110',
+    swatchClass: 'from-yellow-300 via-amber-200 to-sky-300',
+  },
+  {
+    id: 'cyber_gold',
+    label: 'Kiber Qızıl',
+    badge: '🪙',
+    filterClass: 'brightness-108 sepia-[0.35] saturate-160 contrast-110',
+    swatchClass: 'from-amber-300 via-yellow-500 to-amber-700',
+  },
+  {
+    id: 'emerald_magic',
+    label: 'Zümrüd Sehr',
+    badge: '🌿',
+    filterClass: 'brightness-108 hue-rotate-[35deg] saturate-140',
+    swatchClass: 'from-emerald-400 via-teal-500 to-cyan-600',
+  },
+  {
+    id: 'cosmic_aurora',
+    label: 'Kosmik Şəfəq',
+    badge: '🌌',
+    filterClass: 'brightness-105 hue-rotate-[210deg] saturate-150 contrast-115',
+    swatchClass: 'from-indigo-600 via-purple-500 to-pink-500',
   },
 ];
 
@@ -149,6 +198,7 @@ interface LiveStreamScreenProps {
     text: string;
   }) => void;
   onOpenWallet: () => void;
+  onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 interface FloatingHeart {
@@ -168,6 +218,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   onUpdateStreamPkState,
   onRemoteGiftReceived,
   onOpenWallet,
+  onNotify,
 }) => {
   const [chatText, setChatText] = useState('');
   const [isGiftOpen, setIsGiftOpen] = useState(false);
@@ -1023,27 +1074,27 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   };
 
   const renderBeautyFrameOverlay = () => {
-    if (activeBeautyEffect === 'natural_glow') {
+    if (activeBeautyEffect === 'natural_glow' || activeBeautyEffect === 'star_dust') {
       return (
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-rose-300/12 via-amber-100/8 to-transparent shadow-[inset_0_0_70px_rgba(255,228,230,0.18)]" />
       );
     }
-    if (activeBeautyEffect === 'golden_sun') {
+    if (activeBeautyEffect === 'golden_sun' || activeBeautyEffect === 'cyber_gold') {
       return (
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.28),transparent_62%)] shadow-[inset_0_0_80px_rgba(245,158,11,0.22)]" />
       );
     }
-    if (activeBeautyEffect === 'neon_night') {
+    if (activeBeautyEffect === 'neon_night' || activeBeautyEffect === 'cyber_fire' || activeBeautyEffect === 'galaxy_neon') {
       return (
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-fuchsia-600/20 via-transparent to-cyan-400/25 shadow-[inset_0_0_65px_rgba(34,211,238,0.25)]" />
       );
     }
-    if (activeBeautyEffect === 'heart_crown') {
+    if (activeBeautyEffect === 'heart_crown' || activeBeautyEffect === 'rose_rain') {
       return (
         <div className="pointer-events-none absolute inset-0 border-[3px] border-amber-300/60 shadow-[inset_0_0_60px_rgba(244,63,94,0.35)] overflow-hidden">
           <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/75 via-amber-400/80 to-rose-500/75 border border-amber-200/80 text-white text-[11px] font-black shadow-lg">
             <span>👑</span>
-            <span>VIP KRALİÇƏ / KRAL</span>
+            <span>VIP 2026 LIVE STREAM</span>
             <span>💖</span>
           </div>
           <span className="absolute top-24 left-5 text-2xl animate-bounce">💖</span>
@@ -1051,6 +1102,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           <span className="absolute bottom-32 left-6 text-xl animate-pulse">💘</span>
           <span className="absolute bottom-36 right-7 text-2xl animate-bounce">👑</span>
         </div>
+      );
+    }
+    if (activeBeautyEffect === 'emerald_magic' || activeBeautyEffect === 'cosmic_aurora') {
+      return (
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-emerald-500/15 via-transparent to-indigo-500/15 shadow-[inset_0_0_80px_rgba(16,185,129,0.25)]" />
       );
     }
     return null;
@@ -1192,6 +1248,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     { id: 's4', label: '4-cü yer', avatar: '', active: false },
     { id: 's5', label: '5-ci yer', avatar: '', active: false },
     { id: 's6', label: '6-cı yer', avatar: '', active: false },
+    { id: 's7', label: '7-ci yer', avatar: '', active: false },
+    { id: 's8', label: '8-ci yer', avatar: '', active: false },
+    { id: 's9', label: '9-cu yer', avatar: '', active: false },
   ];
 
   return (
@@ -1276,6 +1335,21 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               </button>
             )
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (navigator.clipboard) {
+                navigator.clipboard.writeText(window.location.href).catch(() => {});
+              }
+              onNotify?.('Canlı yayım dəvət linki kopyalandı! Dostlarınızı dəvət edin.', 'success');
+            }}
+            aria-label="Dostları dəvət et"
+            className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <Users className="w-3.5 h-3.5 text-amber-300" />
+            <span>Dəvət Et</span>
+          </button>
 
           <button
             type="button"
