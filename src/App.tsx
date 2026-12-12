@@ -2227,7 +2227,10 @@ export default function App() {
           : t
       );
     });
-    void syncInsertDmMessage(shareMsg, friendId);
+    void syncInsertDmMessage(shareMsg, friendId, {
+      name: profile.fullName,
+      avatarUrl: profile.avatarUrl,
+    });
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== post.id) return p;
@@ -2930,7 +2933,10 @@ export default function App() {
           : t
       );
     });
-    void syncInsertDmMessage(newMsg, friendId);
+    void syncInsertDmMessage(newMsg, friendId, {
+      name: profile.fullName,
+      avatarUrl: profile.avatarUrl,
+    });
 
     // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer
     const isStarterBot =
@@ -3042,7 +3048,10 @@ export default function App() {
           : t
       );
     });
-    void syncInsertDmMessage(giftMsg, friendId);
+    void syncInsertDmMessage(giftMsg, friendId, {
+      name: profile.fullName,
+      avatarUrl: profile.avatarUrl,
+    });
     void syncInsertNotification({
       userId: friendId,
       actorId: profile.id,

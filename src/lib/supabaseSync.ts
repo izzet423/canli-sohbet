@@ -13,6 +13,7 @@ import type {
   VoiceRoom,
   VoiceSeat,
 } from '../types/pultok';
+import { sendOneSignalPushNotification } from './oneSignal';
 import { supabase } from './supabase';
 
 type SupabaseErrorListener = (message: string) => void;
@@ -520,7 +521,8 @@ export async function syncDeleteLiveStream(streamId: string) {
 
 export async function syncInsertDmMessage(
   msg: DirectChatMessage,
-  recipientId: string
+  recipientId: string,
+  senderMeta?: { name?: string; avatarUrl?: string }
 ) {
   if (!supabase) return;
   const safeMediaUrl =
@@ -557,7 +559,47 @@ export async function syncInsertDmMessage(
     },
     { onConflict: 'id' }
   );
-  if (error) reportSupabaseError(error, 'direct_messages.upsert');
+  if (error) {
+    reportSupabaseError(error, 'direct_messages.upsert');
+    return;
+  }
+
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://pultok.com';
+  const senderLabel = senderMeta?.name || 'Yeni Mesaj';
+  const previewBody =
+    msg.mediaType === 'audio'
+      ? '🎤 Səsli mesaj göndərdi'
+      : msg.mediaType === 'video'
+      ? '🎥 Video göndərdi'
+      : msg.mediaType === 'image'
+      ? '🖼️ Şəkil göndərdi'
+      : msg.mediaType === 'gift'
+      ? `${msg.giftEmoji || '🎁'} ${msg.giftName || 'Hədiyyə'} göndərdi`
+      : msg.mediaType === 'post_share'
+      ? '📲 Paylaşım göndərdi'
+      : msg.text || 'Sizə yeni mesaj göndərdi';
+
+  const chatUrl = `${origin}/?pultokAction=open_chat&friendId=${encodeURIComponent(
+    msg.senderId
+  )}`;
+
+  void sendOneSignalPushNotification({
+    receiverId: recipientId,
+    title: `💬 ${senderLabel}`,
+    message: previewBody.slice(0, 140),
+    url: chatUrl,
+    icon: senderMeta?.avatarUrl || undefined,
+    data: {
+      type: 'direct_message',
+      actionType: 'direct_message',
+      friendId: msg.senderId,
+      senderName: senderLabel,
+    },
+    isCall: false,
+  });
 }
 
 export async function syncUpdateDmMessage(msgId: string, newText: string) {
@@ -615,7 +657,49 @@ export interface CallRow {
 export async function syncCreateCall(call: Omit<CallRow, 'created_at'>) {
   if (!supabase) return;
   const { error } = await supabase.from('calls').upsert(call, { onConflict: 'id' });
-  if (error) reportSupabaseError(error, 'calls.upsert');
+  if (error) {
+    reportSupabaseError(error, 'calls.upsert');
+    return;
+  }
+
+  if (call.status === 'ringing' && call.receiver_id) {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://pultok.com';
+    const qs = new URLSearchParams({
+      pultokAction: 'answer_call',
+      callId: call.id,
+      callType: call.call_type,
+      roomId: call.room_id,
+      callerId: call.caller_id,
+      callerName: call.caller_name,
+      callerAvatarUrl: call.caller_avatar || '',
+    });
+    const callTitle =
+      call.call_type === 'video'
+        ? `📹 Gələn Video Zəng: ${call.caller_name}`
+        : `📞 Gələn Səsli Zəng: ${call.caller_name}`;
+
+    void sendOneSignalPushNotification({
+      receiverId: call.receiver_id,
+      title: callTitle,
+      message: 'Cavab vermək və ya rədd etmək üçün toxunun.',
+      url: `${origin}/?${qs.toString()}`,
+      icon: call.caller_avatar || undefined,
+      data: {
+        type: 'incoming_call',
+        actionType: 'incoming_call',
+        callId: call.id,
+        callType: call.call_type,
+        roomId: call.room_id,
+        callerId: call.caller_id,
+        callerName: call.caller_name,
+        callerAvatarUrl: call.caller_avatar || '',
+      },
+      isCall: true,
+    });
+  }
 }
 
 export async function syncUpdateCallStatus(

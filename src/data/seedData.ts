@@ -727,6 +727,6 @@ export const INITIAL_INTEGRATIONS_CONFIG = {
   nativeSponsorTitle: 'PulTok VIP Tərəfdaş',
   nativeSponsorUrl: '',
   nativeSponsorActive: false,
-  oneSignalAppId: '',
+  oneSignalAppId: '39a35042-3239-4991-8541-bc868ab45c0c',
 };
 
