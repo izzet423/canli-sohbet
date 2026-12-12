@@ -18,7 +18,7 @@ interface GiftDrawerSheetProps {
   coins: number;
   gifts?: GiftDefinition[];
   onClose: () => void;
-  onSendGift: (gift: GiftDefinition) => boolean;
+  onSendGift: (gift: GiftDefinition) => boolean | Promise<boolean>;
   onOpenWallet: () => void;
 }
 
@@ -36,6 +36,7 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
 }) => {
   const activeGifts = gifts.length > 0 ? gifts : GIFT_CATALOG;
   const [selectedGiftId, setSelectedGiftId] = useState<string>(activeGifts[0].id);
+  const [isSending, setIsSending] = useState(false);
 
   if (!isOpen) return null;
 
@@ -43,10 +44,16 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
     activeGifts.find((g) => g.id === selectedGiftId) || activeGifts[0];
   const canAfford = coins >= selectedGift.cost;
 
-  const handleSend = () => {
-    const ok = onSendGift(selectedGift);
-    if (ok) {
-      onClose();
+  const handleSend = async () => {
+    if (isSending) return;
+    setIsSending(true);
+    try {
+      const ok = await onSendGift(selectedGift);
+      if (ok) {
+        onClose();
+      }
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -153,13 +160,15 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
 
           <button
             type="button"
-            onClick={handleSend}
-            disabled={!canAfford}
+            onClick={() => void handleSend()}
+            disabled={!canAfford || isSending}
             className="flex-1 min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 text-xs sm:text-sm font-extrabold disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20"
           >
             <Send className="w-4 h-4" />
             <span>
-              {canAfford
+              {isSending
+                ? 'Göndərilir...'
+                : canAfford
                 ? `Göndər (${selectedGift.cost} Sikkə)`
                 : 'Sikkə Çatışmır'}
             </span>

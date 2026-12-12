@@ -14,6 +14,7 @@ import type {
   VoiceSeat,
 } from '../types/pultok';
 import { sendOneSignalPushNotification } from './oneSignal';
+import { sanitizeSafeUrl, sanitizeText } from './security';
 import { supabase } from './supabase';
 
 type SupabaseErrorListener = (message: string) => void;
@@ -79,10 +80,10 @@ export function mapProfileToRow(p: UserProfile) {
   return {
     id: p.id,
     email: p.email,
-    full_name: p.fullName,
-    username: p.username,
-    bio: p.bio,
-    avatar_url: p.avatarUrl,
+    full_name: sanitizeText(p.fullName, 80) || 'İstifadəçi',
+    username: sanitizeText(p.username, 40) || 'istifadeci',
+    bio: sanitizeText(p.bio, 300),
+    avatar_url: sanitizeSafeUrl(p.avatarUrl) || ASSETS.vipAvatar,
     coins: p.coins,
     withdrawable_coins: p.withdrawableCoins,
     diamonds: p.diamonds,
@@ -133,19 +134,24 @@ export function mapPostToRow(post: FeedPost) {
   return {
     id: post.id,
     author_id: post.authorId,
-    author_name: post.authorName,
-    author_username: post.authorUsername,
-    author_avatar_url: post.authorAvatarUrl,
-    caption: post.caption,
+    author_name: sanitizeText(post.authorName, 80),
+    author_username: sanitizeText(post.authorUsername, 40),
+    author_avatar_url: sanitizeSafeUrl(post.authorAvatarUrl) || ASSETS.vipAvatar,
+    caption: sanitizeText(post.caption, 800),
     media_type: post.mediaType,
-    media_url: post.mediaUrl,
-    audio_title: post.audioTitle,
+    media_url: sanitizeSafeUrl(post.mediaUrl) || ASSETS.coverBaku,
+    audio_title: sanitizeText(post.audioTitle, 120) || 'Orijinal Səs',
     likes_count: post.likesCount,
     liked_by: post.likedByIds || [],
     comments_count: post.comments.length,
     bookmarks_count: post.bookmarksCount,
     shares_count: post.sharesCount,
-    comments: post.comments,
+    comments: post.comments.map((c) => ({
+      ...c,
+      authorName: sanitizeText(c.authorName, 80),
+      authorUsername: sanitizeText(c.authorUsername, 40),
+      text: sanitizeText(c.text, 500),
+    })),
     created_at_label: post.createdAt,
   };
 }
@@ -206,19 +212,23 @@ export function mapVoiceRoomToRow(room: VoiceRoom) {
   return {
     id: room.id,
     room_type: 'voice',
-    title: room.title,
-    cover_url: room.coverUrl,
+    title: sanitizeText(room.title, 100),
+    cover_url: sanitizeSafeUrl(room.coverUrl) || ASSETS.roomBakuNight,
     country_flag: room.countryFlag,
     country_name: room.countryName,
-    category: room.category,
+    category: sanitizeText(room.category, 40),
     owner_id: room.ownerId,
-    owner_name: room.ownerName,
+    owner_name: sanitizeText(room.ownerName, 80),
     owner_username: '',
-    owner_avatar_url: room.ownerAvatarUrl,
+    owner_avatar_url: sanitizeSafeUrl(room.ownerAvatarUrl) || ASSETS.vipAvatar,
     participant_count: room.participantCount,
     total_diamonds: 0,
     seats: room.seats,
-    messages: room.messages,
+    messages: room.messages.map((m) => ({
+      ...m,
+      senderName: sanitizeText(m.senderName, 80),
+      text: sanitizeText(m.text, 500),
+    })),
     updated_at: new Date().toISOString(),
   };
 }
@@ -252,19 +262,23 @@ export function mapLiveStreamToRow(stream: LiveStreamRoom) {
   return {
     id: stream.id,
     room_type: 'live',
-    title: stream.title,
-    cover_url: stream.coverUrl,
+    title: sanitizeText(stream.title, 100),
+    cover_url: sanitizeSafeUrl(stream.coverUrl) || ASSETS.coverBaku,
     country_flag: '🇦🇿',
     country_name: 'Azərbaycan',
     category: 'Canlı Yayım',
     owner_id: stream.hostId,
-    owner_name: stream.hostName,
-    owner_username: stream.hostUsername,
-    owner_avatar_url: stream.hostAvatarUrl,
+    owner_name: sanitizeText(stream.hostName, 80),
+    owner_username: sanitizeText(stream.hostUsername, 40),
+    owner_avatar_url: sanitizeSafeUrl(stream.hostAvatarUrl) || ASSETS.vipAvatar,
     participant_count: stream.viewerCount,
     total_diamonds: stream.totalDiamonds,
     seats: [],
-    messages: stream.messages,
+    messages: stream.messages.map((m) => ({
+      ...m,
+      senderName: sanitizeText(m.senderName, 80),
+      text: sanitizeText(m.text, 500),
+    })),
     updated_at: new Date().toISOString(),
   };
 }
@@ -433,11 +447,11 @@ export async function syncUpsertStory(story: StoryItem) {
     {
       id: story.id,
       user_id: story.userId,
-      user_name: story.userName,
-      username: story.username,
-      avatar_url: story.avatarUrl,
-      note_text: story.noteText,
-      media_url: story.mediaUrl || null,
+      user_name: sanitizeText(story.userName, 80),
+      username: sanitizeText(story.username, 40),
+      avatar_url: sanitizeSafeUrl(story.avatarUrl) || ASSETS.vipAvatar,
+      note_text: sanitizeText(story.noteText, 120),
+      media_url: sanitizeSafeUrl(story.mediaUrl) || null,
       is_online: story.isOnline,
     },
     { onConflict: 'id' }
@@ -525,17 +539,17 @@ export async function syncInsertDmMessage(
   senderMeta?: { name?: string; avatarUrl?: string }
 ) {
   if (!supabase) return;
-  const safeMediaUrl =
-    msg.mediaUrl && !msg.mediaUrl.startsWith('data:') ? msg.mediaUrl : null;
+  const safeMediaUrl = sanitizeSafeUrl(msg.mediaUrl) || null;
+  const cleanText = sanitizeText(msg.text, 1000);
   const payloadText =
     msg.mediaType === 'post_share' && msg.sharedPostPreview
       ? JSON.stringify({
           postId: msg.sharedPostId || '',
-          caption: msg.sharedPostPreview.caption,
-          authorName: msg.sharedPostPreview.authorName,
+          caption: sanitizeText(msg.sharedPostPreview.caption, 400),
+          authorName: sanitizeText(msg.sharedPostPreview.authorName, 80),
           mediaType: msg.sharedPostPreview.mediaType,
         })
-      : msg.text;
+      : cleanText;
   const { error } = await supabase.from('direct_messages').upsert(
     {
       id: msg.id,
@@ -606,7 +620,7 @@ export async function syncUpdateDmMessage(msgId: string, newText: string) {
   if (!supabase) return;
   const { error } = await supabase
     .from('direct_messages')
-    .update({ text: newText })
+    .update({ text: sanitizeText(newText, 1000) })
     .eq('id', msgId);
   if (error) reportSupabaseError(error, 'direct_messages.edit');
 }
@@ -893,11 +907,11 @@ export async function syncInsertRoomMessage(msg: RoomMessageInsert) {
       id: msg.id,
       room_id: msg.room_id,
       sender_id: msg.sender_id,
-      sender_name: msg.sender_name,
-      sender_avatar: msg.sender_avatar || '',
+      sender_name: sanitizeText(msg.sender_name, 80),
+      sender_avatar: sanitizeSafeUrl(msg.sender_avatar) || '',
       msg_type: msg.msg_type || 'chat',
       gift_emoji: msg.gift_emoji || null,
-      text: msg.text,
+      text: sanitizeText(msg.text, 500),
     },
     { onConflict: 'id' }
   );
@@ -1078,32 +1092,70 @@ export async function syncToggleBookmarkRow(
   }
 }
 
-// 40% Creator Gift Earnings Split (40% recipient withdrawable_coins & diamonds, 60% platform fee)
-export async function syncCreditProfileGiftEarnings(
-  recipientUserId: string,
+// Tamper-Proof Server-Side Gift Transfer via Supabase RPC (send_gift_secure)
+export async function syncSendGiftSecureRpc(
+  senderId: string,
+  receiverId: string,
   giftCost: number
-) {
-  if (!supabase || !recipientUserId || giftCost <= 0) return 0;
-  const creatorShare = Math.max(1, Math.floor(giftCost * 0.4));
-  const { data: row, error: selErr } = await supabase
-    .from('profiles')
-    .select('withdrawable_coins, diamonds')
-    .eq('id', recipientUserId)
-    .maybeSingle();
-  if (selErr || !row) return 0;
+): Promise<{
+  ok: boolean;
+  error?: string;
+  senderProfile?: UserProfile;
+  receiverProfile?: UserProfile;
+}> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+  }
+  if (!senderId || !receiverId || giftCost <= 0) {
+    return { ok: false, error: 'Etibarsız hədiyyə sorğusu.' };
+  }
 
-  const nextWithdrawable = Number(row.withdrawable_coins ?? 0) + creatorShare;
-  const nextDiamonds = Number(row.diamonds ?? 0) + creatorShare;
-  const { error: updErr } = await supabase
+  const { error: rpcError } = await supabase.rpc('send_gift_secure', {
+    p_sender_id: senderId,
+    p_receiver_id: receiverId,
+    p_gift_cost: giftCost,
+  });
+
+  if (rpcError) {
+    reportSupabaseError(rpcError, 'rpc.send_gift_secure');
+    return {
+      ok: false,
+      error: rpcError.message || 'Hədiyyə əməliyyatı təsdiqlənmədi.',
+    };
+  }
+
+  // Re-fetch authoritative sender & receiver profiles from Supabase
+  const ids = senderId === receiverId ? [senderId] : [senderId, receiverId];
+  const { data: refreshedRows } = await supabase
+    .from('profiles')
+    .select('*')
+    .in('id', ids);
+
+  let senderProfile: UserProfile | undefined;
+  let receiverProfile: UserProfile | undefined;
+  if (Array.isArray(refreshedRows)) {
+    for (const r of refreshedRows) {
+      const mapped = mapProfileFromRow(r as Record<string, unknown>);
+      if (mapped.id === senderId) senderProfile = mapped;
+      if (mapped.id === receiverId) receiverProfile = mapped;
+    }
+  }
+
+  return { ok: true, senderProfile, receiverProfile };
+}
+
+// Auto-ban user in Supabase profiles table
+export async function syncBanUserProfile(userId: string) {
+  if (!supabase || !userId) return;
+  const { error } = await supabase
     .from('profiles')
     .update({
-      withdrawable_coins: nextWithdrawable,
-      diamonds: nextDiamonds,
+      is_banned: true,
+      is_online: false,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', recipientUserId);
-  if (updErr) reportSupabaseError(updErr, 'profiles.gift_credit');
-  return creatorShare;
+    .eq('id', userId);
+  if (error) reportSupabaseError(error, 'profiles.auto_ban');
 }
 
 // Referral Bonus (+200 coins to referrer by username)

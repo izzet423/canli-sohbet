@@ -23,6 +23,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type {
@@ -74,17 +75,18 @@ interface InboxViewProps {
       mediaUrl?: string;
       audioDurationSec?: number;
     }
-  ) => void;
-  onEditMessage?: (friendId: string, msgId: string, newText: string) => void;
+  ) => boolean | void;
+  onEditMessage?: (friendId: string, msgId: string, newText: string) => boolean | void;
   onDeleteMessage?: (friendId: string, msgId: string) => void;
-  onSendChatGift: (friendId: string, gift: GiftDefinition) => boolean;
+  onSendChatGift: (friendId: string, gift: GiftDefinition) => boolean | Promise<boolean>;
   onOpenWallet: () => void;
   stories?: StoryItem[];
   onUpdateMyStory?: (payload: {
     noteText: string;
     mediaUrl?: string;
     mediaType?: 'image' | 'video';
-  }) => void;
+  }) => boolean | void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   giftCatalog?: GiftDefinition[];
   onStartCall?: (friendId: string, callMode: 'audio' | 'video') => void;
 }
@@ -106,6 +108,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onOpenWallet,
   stories = [],
   onUpdateMyStory,
+  onNotify,
   giftCatalog,
   onStartCall,
 }) => {
@@ -181,10 +184,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeFriend || !messageText.trim()) return;
-    onSendMessage(activeFriend.id, {
+    const allowed = onSendMessage(activeFriend.id, {
       text: messageText.trim(),
       mediaType: 'text',
     });
+    if (allowed === false) return;
     setMessageText('');
     setIsEmojiOpen(false);
   };
@@ -292,6 +296,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
     e.target.value = '';
     if (!file || !activeFriend) return;
 
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      onNotify?.(check.reason || '18+ və ya uyğunsuz fayl bloklandı.', 'error');
+      return;
+    }
+
     const isVideo = file.type.startsWith('video/');
     const mediaType: DirectChatMessage['mediaType'] = isVideo ? 'video' : 'image';
     const labelText = isVideo ? 'Video göndərdi' : 'Şəkil göndərdi';
@@ -321,10 +331,17 @@ export const InboxView: React.FC<InboxViewProps> = ({
     });
   };
 
-  const handleStoryMediaPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleStoryMediaPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      onNotify?.(check.reason || '18+ və ya uyğunsuz fayl bloklandı.', 'error');
+      return;
+    }
+
     const isVideo = file.type.startsWith('video/');
     setStoryMediaFile(file);
     setStoryMediaType(isVideo ? 'video' : 'image');
@@ -335,6 +352,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
     e.preventDefault();
     if ((!storyDraft.trim() && !storyMediaFile) || !onUpdateMyStory || uploadingStory) {
       return;
+    }
+
+    if (storyMediaFile) {
+      const check = await inspectMediaFileForNsfw(storyMediaFile);
+      if (!check.safe) {
+        onNotify?.(check.reason || '18+ və ya uyğunsuz fayl bloklandı.', 'error');
+        return;
+      }
     }
 
     let finalUrl = storyPreviewUrl;
@@ -349,11 +374,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
       setUploadingStory(false);
     }
 
-    onUpdateMyStory({
+    const allowed = onUpdateMyStory({
       noteText: storyDraft.trim() || (storyMediaType === 'video' ? 'Video status' : 'Şəkil status'),
       mediaUrl: storyMediaFile ? finalUrl : undefined,
       mediaType: storyMediaFile ? storyMediaType : undefined,
     });
+    if (allowed === false) return;
+
     setIsStoryEditorOpen(false);
     setStoryDraft('');
     setStoryMediaFile(null);
@@ -595,7 +622,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       onSubmit={(e) => {
                         e.preventDefault();
                         if (editingText.trim() && onEditMessage) {
-                          onEditMessage(activeFriend.id, msg.id, editingText.trim());
+                          const ok = onEditMessage(
+                            activeFriend.id,
+                            msg.id,
+                            editingText.trim()
+                          );
+                          if (ok === false) return;
                         }
                         setEditingMsgId(null);
                       }}

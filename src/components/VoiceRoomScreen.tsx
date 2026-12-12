@@ -85,12 +85,12 @@ interface VoiceRoomScreenProps {
   onLeaveSeat: (roomId: string) => void;
   onToggleSeatMute: (roomId: string) => void;
   onToggleSeatCamera?: (roomId: string, isCameraOn: boolean) => void;
-  onSendMessage: (roomId: string, text: string) => void;
+  onSendMessage: (roomId: string, text: string) => boolean | void;
   onSendGift: (
     roomId: string,
     gift: GiftDefinition,
     recipientOverride?: { userId?: string; userName: string }
-  ) => boolean;
+  ) => boolean | Promise<boolean>;
   onClaimTreasureChest?: () => void;
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onRemoteGiftReceived?: (payload: {
@@ -464,6 +464,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     e.preventDefault();
     const trimmed = chatInput.trim();
     if (!trimmed) return;
+    const allowed = onSendMessage(room.id, trimmed);
+    if (allowed === false) return;
+
     const msgId = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     if (isSupabaseConfigured) {
@@ -492,7 +495,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       });
     }
 
-    onSendMessage(room.id, trimmed);
     setChatInput('');
   };
 
@@ -588,7 +590,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const activeRecipientOption =
     giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
 
-  const handleRoomGiftSubmit = (gift: GiftDefinition): boolean => {
+  const handleRoomGiftSubmit = async (
+    gift: GiftDefinition
+  ): Promise<boolean> => {
     const side = activeRecipientOption?.side;
     const recipientOverride =
       side === 'red'
@@ -606,7 +610,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             userName: room.ownerName,
           };
 
-    const ok = onSendGift(room.id, gift, recipientOverride);
+    const ok = await onSendGift(room.id, gift, recipientOverride);
     if (!ok) return false;
 
     if (pkState?.active && (side === 'red' || side === 'blue')) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Camera, Loader2, LogOut, Save, X } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
+import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type { UserProfile } from '../types/pultok';
@@ -9,7 +10,7 @@ interface SimpleAuthModalProps {
   isOpen: boolean;
   profile: UserProfile;
   onClose: () => void;
-  onUpdateProfile: (updates: Partial<UserProfile>) => void;
+  onUpdateProfile: (updates: Partial<UserProfile>) => boolean | void;
   onSignOut: () => void;
 }
 
@@ -45,6 +46,12 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
     if (!file) return;
     setAvatarError('');
 
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      setAvatarError(check.reason || '18+ və ya uyğunsuz şəkil bloklandı.');
+      return;
+    }
+
     if (isSupabaseConfigured) {
       setUploadingAvatar(true);
       try {
@@ -72,13 +79,14 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (uploadingAvatar) return;
-    onUpdateProfile({
+    const ok = onUpdateProfile({
       fullName: fullName.trim() || profile.fullName,
       username:
         username.trim().replace(/[^a-zA-Z0-9_]/g, '') || profile.username,
       bio: bio.trim(),
       avatarUrl: avatarUrl || profile.avatarUrl,
     });
+    if (ok === false) return;
     onClose();
   };
 

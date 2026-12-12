@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { checkRateLimit, sanitizeText } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface AuthGateScreenProps {
@@ -42,6 +43,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
@@ -80,10 +82,58 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     }
   };
 
+  const handleForgotPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+
+    const rl = checkRateLimit('auth_forgot_password', 2000);
+    if (!rl.allowed) {
+      setErrorMsg(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`);
+      return;
+    }
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setErrorMsg('Zəhmət olmasa etibarlı Gmail / E-poçt ünvanı daxil edin.');
+      return;
+    }
+    if (!supabase || !isSupabaseConfigured) {
+      setErrorMsg('Şifrə bərpası üçün Supabase bağlantısı aktiv olmalıdır.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: 'https://pultok.com',
+      });
+      if (error) {
+        setErrorMsg(error.message);
+      } else {
+        setInfoMsg(
+          'Şifrə yeniləmə linki Gmail ünvanınıza göndərildi! E-poçt qutunuzu (və Spam qovluğunu) yoxlayın.'
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Bərpa linki göndərilərkən xəta baş verdi.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
+
+    const rl = checkRateLimit('auth_submit', 2000);
+    if (!rl.allowed) {
+      setErrorMsg(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`);
+      return;
+    }
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || password.length < 6) {
@@ -96,7 +146,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       trimmedEmail.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '') ||
       'istifadeci';
 
-    const resolvedName = fullName.trim() || cleanUsername;
+    const resolvedName = sanitizeText(fullName, 60) || cleanUsername;
 
     if (!supabase || !isSupabaseConfigured) {
       onLocalAuthSuccess({
@@ -251,140 +301,216 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         </div>
 
         {/* Login / Register Mode Switch */}
-        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#090D18] border border-white/10">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthTab('login');
-              setErrorMsg('');
-              setInfoMsg('');
-            }}
-            className={`min-h-[42px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              authTab === 'login'
-                ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Daxil Ol
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthTab('register');
-              setErrorMsg('');
-              setInfoMsg('');
-            }}
-            className={`min-h-[42px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              authTab === 'register'
-                ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Qeydiyyat
-          </button>
-        </div>
+        {!isForgotPassword && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#090D18] border border-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('login');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className={`min-h-[42px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                authTab === 'login'
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Daxil Ol
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('register');
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className={`min-h-[42px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                authTab === 'register'
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Qeydiyyat
+            </button>
+          </div>
+        )}
 
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {authTab === 'register' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Ad Soyad
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="İzzət Novruzov"
-                    className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  İstifadəçi adı
-                </label>
+        {isForgotPassword ? (
+          <form onSubmit={handleForgotPasswordSubmit} className="space-y-3">
+            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-100">
+              Gmail / E-poçt ünvanınızı daxil edin. Şifrəni yeniləmək üçün sizə rəsmi bərpa linki göndəriləcək.
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                Gmail / E-poçt ünvanı
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="izzet_baku"
-                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="email@gmail.com"
+                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
                 />
               </div>
             </div>
-          )}
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              E-poçt ünvanı
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="email@gmail.com"
-                className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-              Şifrə (minimum 6 simvol)
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {errorMsg && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {infoMsg && (
-            <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2.5 text-xs text-emerald-200">
-              {infoMsg}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading || googleLoading}
-            className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 hover:brightness-105 disabled:opacity-60 cursor-pointer transition-all"
-          >
-            {loading ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : authTab === 'login' ? (
-              <LogIn className="w-4 h-4" />
-            ) : (
-              <UserPlus className="w-4 h-4" />
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
             )}
-            <span>
-              {authTab === 'login'
-                ? 'Hesaba Daxil Ol'
-                : 'Qeydiyyatdan Keç (+1000 Sikkə)'}
-            </span>
-          </button>
-        </form>
+
+            {infoMsg && (
+              <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2.5 text-xs text-emerald-200">
+                {infoMsg}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || googleLoading}
+              className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg hover:brightness-105 disabled:opacity-60 cursor-pointer"
+            >
+              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Bərpa Linki Göndər</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsForgotPassword(false);
+                setErrorMsg('');
+                setInfoMsg('');
+              }}
+              className="w-full min-h-[38px] rounded-xl bg-white/6 hover:bg-white/10 text-xs font-bold text-slate-300 cursor-pointer"
+            >
+              Girişə qayıt
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-3">
+            {authTab === 'register' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Ad Soyad
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="İzzət Novruzov"
+                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    İstifadəçi adı
+                  </label>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="izzet_baku"
+                    className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                E-poçt ünvanı
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="email@gmail.com"
+                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-semibold text-slate-300">
+                  Şifrə (minimum 6 simvol)
+                </label>
+                {authTab === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsForgotPassword(true);
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="text-[11px] font-bold text-amber-300 hover:text-amber-200 hover:underline cursor-pointer"
+                  >
+                    Şifrəni unutmusan?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            {infoMsg && (
+              <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-2.5 text-xs text-emerald-200">
+                {infoMsg}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || googleLoading}
+              className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 hover:brightness-105 disabled:opacity-60 cursor-pointer transition-all"
+            >
+              {loading ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : authTab === 'login' ? (
+                <LogIn className="w-4 h-4" />
+              ) : (
+                <UserPlus className="w-4 h-4" />
+              )}
+              <span>
+                {authTab === 'login'
+                  ? 'Hesaba Daxil Ol'
+                  : 'Qeydiyyatdan Keç (+1000 Sikkə)'}
+              </span>
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );

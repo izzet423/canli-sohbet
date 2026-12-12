@@ -31,8 +31,8 @@ interface LiveStreamScreenProps {
   isFollowingHost: boolean;
   onExit: () => void;
   onToggleFollowHost: () => void;
-  onSendMessage: (streamId: string, text: string) => void;
-  onSendGift: (streamId: string, gift: GiftDefinition) => boolean;
+  onSendMessage: (streamId: string, text: string) => boolean | void;
+  onSendGift: (streamId: string, gift: GiftDefinition) => boolean | Promise<boolean>;
   onOpenWallet: () => void;
 }
 
@@ -202,7 +202,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatText.trim()) return;
-    onSendMessage(stream.id, chatText.trim());
+    const allowed = onSendMessage(stream.id, chatText.trim());
+    if (allowed === false) return;
     setChatText('');
   };
 

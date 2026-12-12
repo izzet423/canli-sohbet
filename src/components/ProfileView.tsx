@@ -18,6 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type { FeedPost, SiteSettings, UserProfile } from '../types/pultok';
@@ -91,6 +92,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !onUpdateAvatar) return;
+
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      onNotify?.(check.reason || '18+ və ya uyğunsuz şəkil bloklandı.', 'error');
+      return;
+    }
 
     if (isSupabaseConfigured) {
       setUploadingAvatar(true);

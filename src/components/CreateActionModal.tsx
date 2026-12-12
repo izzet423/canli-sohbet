@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
+import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 
@@ -38,6 +39,7 @@ interface CreateActionModalProps {
     title: string;
     coverUrl: string;
   }) => void;
+  onValidateText?: (text: string, contextLabel: string) => boolean;
   onError?: (message: string) => void;
 }
 
@@ -62,6 +64,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   onCreatePost,
   onCreateVoiceRoom,
   onStartLiveStream,
+  onValidateText,
   onError,
 }) => {
   const [step, setStep] = useState<CreateModalStep>(initialStep);
@@ -93,9 +96,19 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      const msg = check.reason || '18+ və ya uyğunsuz fayl bloklandı.';
+      setUploadError(msg);
+      onError?.(msg);
+      return;
+    }
+
     const isVideo = file.type.startsWith('video/');
     const previewUrl = URL.createObjectURL(file);
     setSelectedFile(file);
@@ -108,8 +121,20 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     e.preventDefault();
     if (!postCaption.trim() || isUploading) return;
 
+    if (onValidateText) {
+      if (!onValidateText(postCaption.trim(), 'Paylaşım açıqlaması')) return;
+      if (postAudio.trim() && !onValidateText(postAudio.trim(), 'Musiqi adı')) return;
+    }
+
     let finalMediaUrl = postMediaUrl;
     if (selectedFile) {
+      const nsfwCheck = await inspectMediaFileForNsfw(selectedFile);
+      if (!nsfwCheck.safe) {
+        const msg = nsfwCheck.reason || '18+ məzmunlu fayl bloklandı.';
+        setUploadError(msg);
+        onError?.(msg);
+        return;
+      }
       if (!isSupabaseConfigured) {
         const msg = 'Media yükləmək üçün Supabase bağlantısı aktiv olmalıdır.';
         setUploadError(msg);
@@ -148,9 +173,11 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
 
   const handleVoiceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const title = roomTitle.trim() || 'Yeni Səsli Otaq';
+    if (onValidateText && !onValidateText(title, 'Otaq adı')) return;
     const country = ROOM_COUNTRIES[roomCountryIdx] || ROOM_COUNTRIES[0];
     onCreateVoiceRoom({
-      title: roomTitle.trim() || 'Yeni Səsli Otaq',
+      title,
       countryFlag: country.flag,
       countryName: country.name,
       category: roomCategory,
@@ -161,8 +188,10 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
 
   const handleLiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const title = liveTitle.trim() || 'Canlı Yayım';
+    if (onValidateText && !onValidateText(title, 'Canlı yayım başlığı')) return;
     onStartLiveStream({
-      title: liveTitle.trim() || 'Canlı Yayım',
+      title,
       coverUrl: ASSETS.coverBaku,
     });
     onClose();

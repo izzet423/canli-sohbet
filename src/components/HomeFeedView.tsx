@@ -7,6 +7,7 @@ import {
   Copy,
   Disc3,
   ExternalLink,
+  Flag,
   Heart,
   LogIn,
   Megaphone,
@@ -40,9 +41,10 @@ interface HomeFeedViewProps {
   initialPostId?: string | null;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (postId: string) => void;
-  onAddComment: (postId: string, text: string) => void;
+  onAddComment: (postId: string, text: string) => boolean | void;
   onSharePost: (postId: string) => void;
   onSharePostToFriend?: (post: FeedPost, friendId: string) => void;
+  onReportPost?: (post: FeedPost, reason: string) => void;
   onToggleFollow: (authorId: string, authorName: string) => void;
   onOpenWallet: () => void;
   onOpenNotifications?: () => void;
@@ -85,6 +87,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onAddComment,
   onSharePost,
   onSharePostToFriend,
+  onReportPost,
   onToggleFollow,
   onOpenWallet,
   onOpenNotifications,
@@ -95,6 +98,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [feedFilter, setFeedFilter] = useState<'for_you' | 'following'>('for_you');
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
   const [shareMenuPost, setShareMenuPost] = useState<FeedPost | null>(null);
+  const [reportTargetPost, setReportTargetPost] = useState<FeedPost | null>(null);
   const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -154,7 +158,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCommentPost || !commentText.trim()) return;
-    onAddComment(activeCommentPost.id, commentText.trim());
+    const result = onAddComment(activeCommentPost.id, commentText.trim());
+    if (result === false) return;
     setCommentText('');
   };
 
@@ -516,6 +521,23 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         </span>
                       </button>
 
+                      {/* Şikayət (Report) */}
+                      {onReportPost && (
+                        <button
+                          type="button"
+                          onClick={() => setReportTargetPost(post)}
+                          aria-label="Paylaşımdan şikayət et"
+                          className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                        >
+                          <span className="w-10 h-10 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center hover:bg-rose-500/35 transition-colors">
+                            <Flag className="w-5 h-5 text-white/90" />
+                          </span>
+                          <span className="text-[10px] font-bold text-white/85 drop-shadow">
+                            Şikayət
+                          </span>
+                        </button>
+                      )}
+
                       {/* Spinning Music Disc Icon */}
                       <div className="mt-1 w-11 h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-700 to-zinc-900 border-2 border-white/25 flex items-center justify-center shadow-lg animate-[spin_5s_linear_infinite]">
                         <Disc3 className="w-6 h-6 text-amber-300" />
@@ -713,6 +735,74 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 <Share2 className="w-4 h-4" />
                 <span>Xarici Paylaş</span>
               </button>
+            </div>
+
+            {onReportPost && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shareMenuPost;
+                  setShareMenuPost(null);
+                  setReportTargetPost(target);
+                }}
+                className="w-full min-h-[42px] rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Flag className="w-4 h-4" />
+                <span>Bu Paylaşımdan Şikayət Et</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Report Post Modal (3 reports -> auto-hide) */}
+      {reportTargetPost && onReportPost && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-end md:items-center justify-center"
+          onClick={() => setReportTargetPost(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-sm rounded-t-3xl md:rounded-3xl bg-[#121728] border-t md:border border-white/15 p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 animate-sheet-up shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
+                <Flag className="w-4 h-4 text-rose-400" />
+                <span>Şikayət Səbəbini Seçin</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportTargetPost(null)}
+                aria-label="Bağla"
+                className="w-9 h-9 rounded-xl bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400">
+              3 şikayət toplayan paylaşımlar platformadan avtomatik gizlədilir.
+            </p>
+
+            <div className="space-y-2">
+              {[
+                '18+ / Açıq-saçıq məzmun',
+                'Söyüş və ya təhqir',
+                'Spam / Aldadıcı paylaşım',
+                'Zorakılıq və ya qanunsuz məzmun',
+              ].map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => {
+                    onReportPost(reportTargetPost, reason);
+                    setReportTargetPost(null);
+                  }}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-white/6 hover:bg-rose-500/20 border border-white/10 hover:border-rose-400/40 text-left text-xs sm:text-sm font-semibold text-white cursor-pointer transition-colors"
+                >
+                  {reason}
+                </button>
+              ))}
             </div>
           </div>
         </div>
