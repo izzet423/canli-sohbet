@@ -60,6 +60,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [cameraReady, setCameraReady] = useState(false);
   const [isSimulatedCam, setIsSimulatedCam] = useState(false);
   const [zegoFailed, setZegoFailed] = useState(false);
+  const [zegoHostProbeDone, setZegoHostProbeDone] = useState(false);
+  const [zegoHostHasCam, setZegoHostHasCam] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -73,6 +75,39 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       currentUser.role === 'admin'
   );
   const useZegoLive = isZegoCloudConfigured() && !zegoFailed;
+
+  useEffect(() => {
+    if (!useZegoLive || !canToggleBroadcastCam) {
+      setZegoHostHasCam(false);
+      setZegoHostProbeDone(true);
+      return;
+    }
+    let cancelled = false;
+    setZegoHostProbeDone(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setZegoHostHasCam(false);
+      setZegoHostProbeDone(true);
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ video: true, audio: true })
+      .then((media) => {
+        media.getTracks().forEach((t) => t.stop());
+        if (!cancelled) {
+          setZegoHostHasCam(true);
+          setZegoHostProbeDone(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setZegoHostHasCam(false);
+          setZegoHostProbeDone(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useZegoLive, canToggleBroadcastCam]);
 
   // Start fallback camera preview only when ZegoPrebuiltStage is unavailable
   useEffect(() => {
@@ -176,19 +211,28 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       {/* Full-Screen Live Video or Rich Broadcaster Stage Backdrop */}
       <div className="absolute inset-0 z-0">
         {useZegoLive ? (
-          <ZegoPrebuiltStage
-            mode="live"
-            roomId={stream.id}
-            userId={currentUser.id}
-            userName={currentUser.fullName}
-            userAvatarUrl={currentUser.avatarUrl}
-            isHost={canToggleBroadcastCam}
-            initialMicOn={canToggleBroadcastCam}
-            initialCameraOn={canToggleBroadcastCam}
-            showBottomControls={canToggleBroadcastCam}
-            onLeaveRoom={onExit}
-            onFallback={() => setZegoFailed(true)}
-          />
+          zegoHostProbeDone ? (
+            <ZegoPrebuiltStage
+              mode="live"
+              roomId={stream.id}
+              userId={currentUser.id}
+              userName={currentUser.fullName}
+              userAvatarUrl={currentUser.avatarUrl}
+              isHost={canToggleBroadcastCam}
+              initialMicOn={canToggleBroadcastCam}
+              initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
+              showBottomControls={canToggleBroadcastCam}
+              onLeaveRoom={onExit}
+              onFallback={() => setZegoFailed(true)}
+            />
+          ) : (
+            <img
+              src={stream.coverUrl}
+              alt={stream.title}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover opacity-50"
+            />
+          )
         ) : canToggleBroadcastCam && cameraOn && cameraReady ? (
           <video
             ref={videoRef}

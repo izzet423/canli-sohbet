@@ -3,9 +3,18 @@ import { Coins, Gift, Send, X } from 'lucide-react';
 import { GIFT_CATALOG } from '../data/seedData';
 import type { GiftDefinition } from '../types/pultok';
 
+export interface GiftRecipientOption {
+  id: string;
+  label: string;
+  side?: 'red' | 'blue' | 'host';
+}
+
 interface GiftDrawerSheetProps {
   isOpen: boolean;
   recipientName: string;
+  recipientOptions?: GiftRecipientOption[];
+  selectedRecipientId?: string;
+  onSelectRecipient?: (option: GiftRecipientOption) => void;
   coins: number;
   gifts?: GiftDefinition[];
   onClose: () => void;
@@ -16,6 +25,9 @@ interface GiftDrawerSheetProps {
 export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
   isOpen,
   recipientName,
+  recipientOptions,
+  selectedRecipientId,
+  onSelectRecipient,
   coins,
   gifts = GIFT_CATALOG,
   onClose,
@@ -45,7 +57,7 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-md rounded-t-3xl md:rounded-3xl bg-[#121728] border-t md:border border-white/15 p-4 pb-[max(16px,env(safe-area-inset-bottom))] space-y-4 animate-sheet-up shadow-2xl"
+        className="w-full md:max-w-md rounded-t-3xl md:rounded-3xl bg-[#121728] border-t md:border border-white/15 p-4 pb-[max(16px,env(safe-area-inset-bottom))] space-y-3.5 animate-sheet-up shadow-2xl"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -71,6 +83,32 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {recipientOptions && recipientOptions.length > 0 && onSelectRecipient && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {recipientOptions.map((opt) => {
+              const active = opt.id === selectedRecipientId;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSelectRecipient(opt)}
+                  className={`min-h-[34px] px-3 rounded-xl text-[11px] font-extrabold whitespace-nowrap border cursor-pointer transition-colors ${
+                    active
+                      ? opt.side === 'red'
+                        ? 'bg-rose-500 text-white border-rose-300'
+                        : opt.side === 'blue'
+                        ? 'bg-sky-500 text-white border-sky-300'
+                        : 'bg-amber-400 text-slate-950 border-amber-200'
+                      : 'bg-white/8 text-slate-300 border-white/10 hover:bg-white/12'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="grid grid-cols-4 gap-2 max-h-56 overflow-y-auto no-scrollbar">
           {activeGifts.map((gift) => {

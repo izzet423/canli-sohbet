@@ -1,18 +1,25 @@
 import React, { useState } from 'react';
 import {
   Bookmark,
+  Camera,
+  Check,
   Coins,
+  Copy,
   Edit3,
   FileText,
   Gem,
   Grid,
   Heart,
+  Loader2,
   Megaphone,
   Plus,
   ShieldCheck,
+  UserPlus,
   Wallet,
   X,
 } from 'lucide-react';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type { FeedPost, SiteSettings, UserProfile } from '../types/pultok';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -25,6 +32,8 @@ interface ProfileViewProps {
   onOpenWallet: () => void;
   onAddTestCoins: () => void;
   onOpenAuthModal: () => void;
+  onUpdateAvatar?: (avatarUrl: string) => void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   onSelectPost: (postId: string) => void;
   onOpenAdminPanel?: () => void;
 }
@@ -44,11 +53,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenWallet,
   onAddTestCoins,
   onOpenAuthModal,
+  onUpdateAvatar,
+  onNotify,
   onSelectPost,
   onOpenAdminPanel,
 }) => {
   const [contentTab, setContentTab] = useState<'mine' | 'bookmarked' | 'liked'>('mine');
   const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
+
   const isAdminRole =
     canAccessAdmin ??
     (profile.role === 'owner' ||
@@ -67,6 +81,50 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       : contentTab === 'bookmarked'
       ? bookmarkedPosts
       : likedPosts;
+
+  const referralLink =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?ref=${encodeURIComponent(profile.username)}`
+      : `https://pultok.com/?ref=${encodeURIComponent(profile.username)}`;
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateAvatar) return;
+
+    if (isSupabaseConfigured) {
+      setUploadingAvatar(true);
+      try {
+        const url = await uploadMediaToSupabaseStorage(file, 'avatars');
+        onUpdateAvatar(url);
+      } catch (err) {
+        onNotify?.(
+          err instanceof Error ? err.message : 'Profil şəkli yüklənmədi.',
+          'error'
+        );
+      } finally {
+        setUploadingAvatar(false);
+      }
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onUpdateAvatar(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCopyReferral = () => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(referralLink).catch(() => {});
+    }
+    setCopiedRef(true);
+    onNotify?.('Dəvət linki kopyalandı! (+200 Sikkə bonusu)', 'success');
+    window.setTimeout(() => setCopiedRef(false), 2500);
+  };
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-white pb-24 md:pb-8">
@@ -104,7 +162,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="max-w-3xl mx-auto px-4 pt-6 space-y-6">
         {/* Identity + Followers Stats */}
         <section className="flex flex-col items-center text-center space-y-3">
-          <div className="relative">
+          <label className="relative cursor-pointer group">
             <div className="w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500 shadow-lg shadow-amber-500/15">
               <img
                 src={profile.avatarUrl}
@@ -113,7 +171,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
               />
             </div>
-          </div>
+            {onUpdateAvatar && (
+              <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-amber-400 text-slate-950 border-2 border-[#0B0F19] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+                {uploadingAvatar ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
+              </span>
+            )}
+            {onUpdateAvatar && (
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+              />
+            )}
+          </label>
 
           <div>
             <h2 className="font-display text-xl font-extrabold text-white">
@@ -162,7 +237,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="h-8 w-px bg-white/10" />
 
               <div>
-                <p className="text-[11px] text-slate-400">Almaz</p>
+                <p className="text-[11px] text-slate-400">Almaz (Qazanc)</p>
                 <p className="font-mono-num text-xl font-extrabold text-cyan-300 flex items-center gap-1.5 mt-0.5">
                   <Gem className="w-5 h-5 text-cyan-400" />
                   <span>{profile.diamonds}</span>
@@ -200,6 +275,51 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span>Admin Panel</span>
               </button>
             )}
+          </div>
+        </section>
+
+        {/* Referral Invite Card (+200 Coins per Friend) */}
+        <section className="rounded-2xl border border-emerald-400/25 bg-gradient-to-r from-emerald-950/40 via-[#121728] to-violet-950/40 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
+                <UserPlus className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-xs font-extrabold text-white">
+                  Dostunu Dəvət Et, +200 Sikkə Qazan!
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Linkinlə qeydiyyatdan keçən hər dost üçün balansına +200 sikkə əlavə olunur
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              value={referralLink}
+              aria-label="Dəvət linki"
+              className="flex-1 min-h-[38px] rounded-xl bg-[#0A0E19] border border-white/10 px-3 text-[11px] text-amber-200 font-mono-num truncate focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleCopyReferral}
+              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              {copiedRef ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Kopyalandı</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Kopyala</span>
+                </>
+              )}
+            </button>
           </div>
         </section>
 

@@ -104,6 +104,7 @@ interface AdminPanelModalProps {
   onAddYouTubeTask: (payload: {
     title: string;
     url: string;
+    channelHandle?: string;
     rewardCoins: number;
   }) => void;
   onDeleteYouTubeTask: (taskId: string) => void;
@@ -256,7 +257,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [siteDraft, setSiteDraft] = useState<SiteSettings>(siteSettings);
   const [announcementText, setAnnouncementText] = useState('');
   const [ytTitle, setYtTitle] = useState('');
-  const [ytUrl, setYtUrl] = useState('https://youtube.com');
+  const [ytUrl, setYtUrl] = useState('https://www.youtube.com/@zenfluxai');
+  const [ytChannel, setYtChannel] = useState('@zenfluxai');
   const [ytCoins, setYtCoins] = useState('100');
   const [affTitle, setAffTitle] = useState('');
   const [affUrl, setAffUrl] = useState('https://');
@@ -1607,16 +1609,21 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5">
                   <h3 className="text-xs font-bold text-rose-300">
-                    YouTube Tapşırıqları ({youtubeTasks.length})
+                    YouTube Kanal / Video ({youtubeTasks.length})
                   </h3>
                   {youtubeTasks.map((t) => (
                     <div
                       key={t.id}
                       className="rounded-xl bg-[#121829] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
                     >
-                      <span className="truncate text-white">
-                        {t.title} (+{t.rewardCoins})
-                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-white font-semibold">
+                          {t.title} (+{t.rewardCoins})
+                        </p>
+                        <p className="truncate text-[10px] text-rose-300/80">
+                          {t.channelHandle || t.url}
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={() => onDeleteYouTubeTask(t.id)}
@@ -1631,7 +1638,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       type="text"
                       value={ytTitle}
                       onChange={(e) => setYtTitle(e.target.value)}
-                      placeholder="Tapşırıq adı"
+                      placeholder="Başlıq (məs. Zenflux AI rəsmi kanalı)"
+                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
+                    />
+                    <input
+                      type="text"
+                      value={ytChannel}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setYtChannel(val);
+                        if (val.trim().startsWith('@')) {
+                          setYtUrl(`https://www.youtube.com/${val.trim()}`);
+                        }
+                      }}
+                      placeholder="Kanal (@zenfluxai) və ya YouTube URL"
+                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
+                    />
+                    <input
+                      type="url"
+                      value={ytUrl}
+                      onChange={(e) => setYtUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/@zenfluxai"
                       className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
                     />
                     <div className="flex gap-1.5">
@@ -1644,10 +1671,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (!ytTitle.trim()) return;
+                          const handleTrim = ytChannel.trim();
+                          const resolvedUrl =
+                            ytUrl.trim() ||
+                            (handleTrim.startsWith('@')
+                              ? `https://www.youtube.com/${handleTrim}`
+                              : 'https://www.youtube.com/@zenfluxai');
+                          const resolvedTitle =
+                            ytTitle.trim() ||
+                            (handleTrim ? `${handleTrim} Rəsmi Kanal` : 'YouTube Abunə');
                           onAddYouTubeTask({
-                            title: ytTitle.trim(),
-                            url: ytUrl,
+                            title: resolvedTitle,
+                            url: resolvedUrl,
+                            channelHandle: handleTrim || undefined,
                             rewardCoins: Math.max(10, Number(ytCoins) || 50),
                           });
                           setYtTitle('');

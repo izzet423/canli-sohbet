@@ -4,8 +4,11 @@ import {
   Bookmark,
   Check,
   Coins,
+  Copy,
   Disc3,
+  ExternalLink,
   Heart,
+  LogIn,
   Megaphone,
   MessageCircle,
   Music2,
@@ -13,29 +16,38 @@ import {
   Plus,
   Send,
   Share2,
+  Sparkles,
   Volume2,
   VolumeX,
   X,
+  Youtube,
 } from 'lucide-react';
-import type { FeedPost } from '../types/pultok';
+import type { FeedPost, InboxFriend, YouTubeTaskItem } from '../types/pultok';
 import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface HomeFeedViewProps {
   posts: FeedPost[];
   followingIds: string[];
+  friends?: InboxFriend[];
   coins: number;
+  isGuest?: boolean;
   unreadNotificationsCount?: number;
   announcementBanner?: string;
   apkDownloadUrl?: string;
+  adSenseClientId?: string;
+  youtubeTasks?: YouTubeTaskItem[];
   hideAds?: boolean;
   initialPostId?: string | null;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (postId: string) => void;
   onAddComment: (postId: string, text: string) => void;
   onSharePost: (postId: string) => void;
+  onSharePostToFriend?: (post: FeedPost, friendId: string) => void;
   onToggleFollow: (authorId: string, authorName: string) => void;
   onOpenWallet: () => void;
   onOpenNotifications?: () => void;
+  onOpenAuthPrompt?: () => void;
+  onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onOpenCreatorChat: (authorId: string) => void;
 }
 
@@ -45,29 +57,49 @@ function formatCompactCount(num: number): string {
   return String(num);
 }
 
+function resolveYoutubeHref(item: YouTubeTaskItem): string {
+  const raw = (item.url || item.channelHandle || '').trim();
+  if (!raw) return 'https://www.youtube.com/@zenfluxai?sub_confirmation=1';
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    return raw;
+  }
+  const handle = raw.startsWith('@') ? raw : `@${raw}`;
+  return `https://www.youtube.com/${handle}?sub_confirmation=1`;
+}
+
 export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   posts,
   followingIds,
+  friends = [],
   coins,
+  isGuest = false,
   unreadNotificationsCount = 0,
   announcementBanner,
   apkDownloadUrl,
+  adSenseClientId = 'ca-pub-7306555788309091',
+  youtubeTasks = [],
   hideAds = false,
   initialPostId = null,
   onToggleLike,
   onToggleBookmark,
   onAddComment,
   onSharePost,
+  onSharePostToFriend,
   onToggleFollow,
   onOpenWallet,
   onOpenNotifications,
+  onOpenAuthPrompt,
+  onOpenPublicProfile,
   onOpenCreatorChat,
 }) => {
   const [feedFilter, setFeedFilter] = useState<'for_you' | 'following'>('for_you');
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
+  const [shareMenuPost, setShareMenuPost] = useState<FeedPost | null>(null);
+  const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
+  const [copiedLink, setCopiedLink] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [pausedPostIds, setPausedPostIds] = useState<Record<string, boolean>>({});
-  const [isMuted, setIsMuted] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
   const [expandedCaptionIds, setExpandedCaptionIds] = useState<Record<string, boolean>>({});
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -76,6 +108,10 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
+  const safeFriends = Array.isArray(friends) ? friends : [];
+  const activeYoutubeTasks = (Array.isArray(youtubeTasks) ? youtubeTasks : []).filter(
+    (t) => t && t.active !== false
+  );
 
   const visiblePosts =
     feedFilter === 'following'
@@ -122,12 +158,49 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     setCommentText('');
   };
 
+  const openCreatorProfile = (userId: string, fallbackName?: string) => {
+    if (onOpenPublicProfile) {
+      onOpenPublicProfile(userId, fallbackName);
+    } else {
+      onOpenCreatorChat(userId);
+    }
+  };
+
+  const handleCopyPostLink = (post: FeedPost) => {
+    const url = `${window.location.origin}/?post=${post.id}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setCopiedLink(true);
+    onSharePost(post.id);
+    window.setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleSystemShare = async (post: FeedPost) => {
+    const url = `${window.location.origin}/?post=${post.id}`;
+    onSharePost(post.id);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `PulTok · @${post.authorUsername}`,
+          text: post.caption,
+          url,
+        });
+      } catch {
+        // User canceled native share
+      }
+    } else if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setShareMenuPost(null);
+  };
+
   return (
     <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col items-center">
-      {/* Top Floating Feed Switcher + APK + Wallet Pill */}
+      {/* Top Floating Feed Switcher + APK + Wallet / Login Pill */}
       <div className="absolute top-0 left-0 right-0 z-20 pt-[max(12px,env(safe-area-inset-top))] px-3 sm:px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none">
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-          {onOpenNotifications && (
+          {onOpenNotifications && !isGuest && (
             <button
               type="button"
               onClick={onOpenNotifications}
@@ -175,14 +248,25 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenWallet}
-          className="pointer-events-auto min-h-[36px] px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
-        >
-          <Coins className="w-3.5 h-3.5 text-amber-400" />
-          <span>{coins}</span>
-        </button>
+        {isGuest && onOpenAuthPrompt ? (
+          <button
+            type="button"
+            onClick={onOpenAuthPrompt}
+            className="pointer-events-auto min-h-[36px] px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Daxil Ol</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenWallet}
+            className="pointer-events-auto min-h-[36px] px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
+          >
+            <Coins className="w-3.5 h-3.5 text-amber-400" />
+            <span>{coins}</span>
+          </button>
+        )}
       </div>
 
       {/* Slim Admin Announcement Strip (Hidden inside APK/standalone mode) */}
@@ -207,7 +291,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           {feedFilter === 'following' ? (
             <>
               <p className="font-display text-lg font-bold text-white">
-                Hələ izlədiyiniz yaradıcı yoxdur
+                {isGuest
+                  ? 'İzlədiklərini görmək üçün daxil ol'
+                  : 'Hələ izlədiyiniz yaradıcı yoxdur'}
               </p>
               <p className="text-xs text-slate-400 mt-1.5 max-w-xs">
                 "Sənin Üçün" bölməsində yaradıcıların profilindəki + işarəsinə toxunaraq onları izləyin.
@@ -236,227 +322,399 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           ref={containerRef}
           className="w-full h-[100dvh] overflow-y-scroll snap-y snap-mandatory no-scrollbar"
         >
-          {visiblePosts.map((post) => {
+          {visiblePosts.map((post, index) => {
             const isFollowing = safeFollowingIds.includes(post.authorId);
             const isPaused = Boolean(pausedPostIds[post.id]);
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
             const postComments = Array.isArray(post.comments) ? post.comments : [];
 
+            const showAdAfterThis = !hideAds && (index + 1) % 5 === 0;
+            const ytPromo =
+              activeYoutubeTasks.length > 0 && index > 0 && index % 4 === 2
+                ? activeYoutubeTasks[Math.floor(index / 4) % activeYoutubeTasks.length]
+                : null;
+
             return (
-              <article
-                key={post.id}
-                data-post-id={post.id}
-                className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden"
-              >
-                {/* Theatre container: full-screen on mobile, crisp 9:16 theatre frame on desktop */}
-                <div
-                  onClick={() => handleMediaTap(post)}
-                  className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-[#0D1322] cursor-pointer select-none shadow-2xl"
+              <React.Fragment key={post.id}>
+                <article
+                  data-post-id={post.id}
+                  className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden"
                 >
-                  {post.mediaType === 'video' ? (
-                    <VideoSlide
-                      src={post.mediaUrl}
-                      isPaused={isPaused}
-                      isMuted={isMuted}
-                    />
-                  ) : (
-                    <img
-                      src={post.mediaUrl}
-                      alt={post.caption}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  )}
-
-                  {/* Contrast Scrim */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/35 pointer-events-none" />
-
-                  {/* Play/Pause Center Indicator for Video */}
-                  {post.mediaType === 'video' && isPaused && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-md flex items-center justify-center text-white">
-                        <Play className="w-8 h-8 fill-white ml-1" />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Double-tap Heart Burst */}
-                  {heartBurstPostId === post.id && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
-                      <Heart className="w-24 h-24 text-rose-500 fill-rose-500 animate-ping" />
-                    </div>
-                  )}
-
-                  {/* Mute Toggle for Video */}
-                  {post.mediaType === 'video' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setIsMuted((prev) => !prev);
-                      }}
-                      aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
-                      className="absolute top-16 right-3 z-20 w-10 h-10 rounded-full bg-black/45 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      {isMuted ? (
-                        <VolumeX className="w-4 h-4" />
-                      ) : (
-                        <Volume2 className="w-4 h-4" />
-                      )}
-                    </button>
-                  )}
-
-                  {/* Right Vertical Action Bar */}
+                  {/* Theatre container */}
                   <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute right-3 bottom-[calc(88px+env(safe-area-inset-bottom))] md:bottom-8 z-20 flex flex-col items-center gap-4"
+                    onClick={() => handleMediaTap(post)}
+                    className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-[#0D1322] cursor-pointer select-none shadow-2xl"
                   >
-                    {/* Creator Avatar + Follow (+) */}
-                    <div className="relative mb-1">
+                    {post.mediaType === 'video' ? (
+                      <VideoSlide
+                        src={post.mediaUrl}
+                        isPaused={isPaused}
+                        isMuted={isMuted}
+                        onAutoplayMutedFallback={() => setIsMuted(true)}
+                      />
+                    ) : (
+                      <img
+                        src={post.mediaUrl}
+                        alt={post.caption}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+
+                    {/* Contrast Scrim */}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/35 pointer-events-none" />
+
+                    {/* Play/Pause Center Indicator for Video */}
+                    {post.mediaType === 'video' && isPaused && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-16 h-16 rounded-full bg-black/55 backdrop-blur-md flex items-center justify-center text-white">
+                          <Play className="w-8 h-8 fill-white ml-1" />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Double-tap Heart Burst */}
+                    {heartBurstPostId === post.id && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                        <Heart className="w-24 h-24 text-rose-500 fill-rose-500 animate-ping" />
+                      </div>
+                    )}
+
+                    {/* Sound Toggle Button for Video */}
+                    {post.mediaType === 'video' && (
                       <button
                         type="button"
-                        onClick={() => onOpenCreatorChat(post.authorId)}
-                        className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-rose-500 cursor-pointer block"
-                        aria-label={`${post.authorName} profilinə bax`}
-                      >
-                        <img
-                          src={post.authorAvatarUrl}
-                          alt={post.authorName}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full rounded-full object-cover border-2 border-black"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onToggleFollow(post.authorId, post.authorName)}
-                        aria-label={isFollowing ? 'İzlənilir' : 'İzlə'}
-                        className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center border-2 border-black shadow cursor-pointer transition-colors ${
-                          isFollowing
-                            ? 'bg-emerald-500 text-white'
-                            : 'bg-rose-500 text-white hover:bg-rose-400'
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsMuted((prev) => !prev);
+                        }}
+                        aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
+                        className={`absolute top-16 right-3 z-20 min-w-[40px] h-10 px-2.5 rounded-full backdrop-blur-md border text-white flex items-center justify-center gap-1.5 cursor-pointer ${
+                          isMuted
+                            ? 'bg-rose-500/80 border-rose-300/60 animate-pulse'
+                            : 'bg-black/45 border-white/15'
                         }`}
                       >
-                        {isFollowing ? (
-                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        {isMuted ? (
+                          <>
+                            <VolumeX className="w-4 h-4" />
+                            <span className="text-[10px] font-bold">Səsi aç</span>
+                          </>
                         ) : (
-                          <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                          <Volume2 className="w-4 h-4 text-emerald-300" />
                         )}
                       </button>
-                    </div>
+                    )}
 
-                    {/* Bəyən (Heart) */}
-                    <button
-                      type="button"
-                      onClick={() => onToggleLike(post.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                    {/* Right Vertical Action Bar */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute right-3 bottom-[calc(88px+env(safe-area-inset-bottom))] md:bottom-8 z-20 flex flex-col items-center gap-4"
                     >
-                      <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                        <Heart
-                          className={`w-7 h-7 transition-colors ${
-                            post.isLiked
-                              ? 'text-rose-500 fill-rose-500'
-                              : 'text-white'
+                      {/* Creator Avatar + Follow (+) */}
+                      <div className="relative mb-1">
+                        <button
+                          type="button"
+                          onClick={() => openCreatorProfile(post.authorId, post.authorName)}
+                          className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-rose-500 cursor-pointer block"
+                          aria-label={`${post.authorName} profilinə bax`}
+                        >
+                          <img
+                            src={post.authorAvatarUrl}
+                            alt={post.authorName}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full rounded-full object-cover border-2 border-black"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleFollow(post.authorId, post.authorName)}
+                          aria-label={isFollowing ? 'İzlənilir' : 'İzlə'}
+                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center border-2 border-black shadow cursor-pointer transition-colors ${
+                            isFollowing
+                              ? 'bg-emerald-500 text-white'
+                              : 'bg-rose-500 text-white hover:bg-rose-400'
                           }`}
-                        />
-                      </span>
-                      <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
-                        {formatCompactCount(post.likesCount)}
-                      </span>
-                    </button>
+                        >
+                          {isFollowing ? (
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                          )}
+                        </button>
+                      </div>
 
-                    {/* Şərh (Comment) */}
-                    <button
-                      type="button"
-                      onClick={() => setActiveCommentPostId(post.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
-                    >
-                      <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                        <MessageCircle className="w-7 h-7 text-white" />
-                      </span>
-                      <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
-                        {formatCompactCount(postComments.length)}
-                      </span>
-                    </button>
-
-                    {/* Əlfəcin (Bookmark) */}
-                    <button
-                      type="button"
-                      onClick={() => onToggleBookmark(post.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
-                    >
-                      <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                        <Bookmark
-                          className={`w-7 h-7 transition-colors ${
-                            post.isBookmarked
-                              ? 'text-amber-400 fill-amber-400'
-                              : 'text-white'
-                          }`}
-                        />
-                      </span>
-                      <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
-                        {formatCompactCount(post.bookmarksCount)}
-                      </span>
-                    </button>
-
-                    {/* Paylaş (Share) */}
-                    <button
-                      type="button"
-                      onClick={() => onSharePost(post.id)}
-                      className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
-                    >
-                      <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                        <Share2 className="w-6 h-6 text-white" />
-                      </span>
-                      <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
-                        {formatCompactCount(post.sharesCount)}
-                      </span>
-                    </button>
-
-                    {/* Spinning Music Disc Icon */}
-                    <div className="mt-1 w-11 h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-700 to-zinc-900 border-2 border-white/25 flex items-center justify-center shadow-lg animate-[spin_5s_linear_infinite]">
-                      <Disc3 className="w-6 h-6 text-amber-300" />
-                    </div>
-                  </div>
-
-                  {/* Bottom Left Author, Caption & Audio Info */}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute left-3.5 right-20 bottom-[calc(82px+env(safe-area-inset-bottom))] md:bottom-6 z-20 space-y-2 text-left"
-                  >
-                    <div className="flex items-center gap-2">
+                      {/* Bəyən (Heart) */}
                       <button
                         type="button"
-                        onClick={() => onOpenCreatorChat(post.authorId)}
-                        className="font-display text-[15px] font-extrabold text-white drop-shadow hover:underline cursor-pointer"
+                        onClick={() => onToggleLike(post.id)}
+                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
                       >
-                        @{post.authorUsername}
+                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                          <Heart
+                            className={`w-7 h-7 transition-colors ${
+                              post.isLiked
+                                ? 'text-rose-500 fill-rose-500'
+                                : 'text-white'
+                            }`}
+                          />
+                        </span>
+                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                          {formatCompactCount(post.likesCount)}
+                        </span>
                       </button>
-                      <span className="text-xs text-white/75">· {post.authorName}</span>
+
+                      {/* Şərh (Comment) */}
+                      <button
+                        type="button"
+                        onClick={() => setActiveCommentPostId(post.id)}
+                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      >
+                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                          <MessageCircle className="w-7 h-7 text-white" />
+                        </span>
+                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                          {formatCompactCount(postComments.length)}
+                        </span>
+                      </button>
+
+                      {/* Əlfəcin (Bookmark) */}
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark(post.id)}
+                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      >
+                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                          <Bookmark
+                            className={`w-7 h-7 transition-colors ${
+                              post.isBookmarked
+                                ? 'text-amber-400 fill-amber-400'
+                                : 'text-white'
+                            }`}
+                          />
+                        </span>
+                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                          {formatCompactCount(post.bookmarksCount)}
+                        </span>
+                      </button>
+
+                      {/* Paylaş (Share Menu) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSentFriendIds({});
+                          setCopiedLink(false);
+                          setShareMenuPost(post);
+                        }}
+                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                      >
+                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                          <Share2 className="w-6 h-6 text-white" />
+                        </span>
+                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                          {formatCompactCount(post.sharesCount)}
+                        </span>
+                      </button>
+
+                      {/* Spinning Music Disc Icon */}
+                      <div className="mt-1 w-11 h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-700 to-zinc-900 border-2 border-white/25 flex items-center justify-center shadow-lg animate-[spin_5s_linear_infinite]">
+                        <Disc3 className="w-6 h-6 text-amber-300" />
+                      </div>
                     </div>
 
-                    <p
-                      onClick={() =>
-                        setExpandedCaptionIds((prev) => ({
-                          ...prev,
-                          [post.id]: !prev[post.id],
-                        }))
-                      }
-                      className={`text-[13px] leading-snug text-white/95 drop-shadow cursor-pointer ${
-                        isExpanded ? '' : 'line-clamp-2'
-                      }`}
+                    {/* Bottom Left Author, Caption & Audio Info */}
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-3.5 right-20 bottom-[calc(82px+env(safe-area-inset-bottom))] md:bottom-6 z-20 space-y-2 text-left"
                     >
-                      {post.caption}
-                    </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openCreatorProfile(post.authorId, post.authorName)}
+                          className="font-display text-[15px] font-extrabold text-white drop-shadow hover:underline cursor-pointer"
+                        >
+                          @{post.authorUsername}
+                        </button>
+                        <span className="text-xs text-white/75">· {post.authorName}</span>
+                      </div>
 
-                    <div className="flex items-center gap-2 text-xs text-white/90 pt-0.5">
-                      <Music2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      <span className="truncate font-medium">{post.audioTitle}</span>
+                      <p
+                        onClick={() =>
+                          setExpandedCaptionIds((prev) => ({
+                            ...prev,
+                            [post.id]: !prev[post.id],
+                          }))
+                        }
+                        className={`text-[13px] leading-snug text-white/95 drop-shadow cursor-pointer ${
+                          isExpanded ? '' : 'line-clamp-2'
+                        }`}
+                      >
+                        {post.caption}
+                      </p>
+
+                      <div className="flex items-center gap-2 text-xs text-white/90 pt-0.5">
+                        <Music2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span className="truncate font-medium">{post.audioTitle}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </article>
+                </article>
+
+                {/* Inline Admin YouTube Channel / Video Subscribe Card */}
+                {ytPromo && (
+                  <article className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#090B14] px-4">
+                    <div className="w-full md:max-w-[440px] rounded-3xl border border-rose-500/35 bg-gradient-to-br from-[#1B1020] via-[#131728] to-[#0E1220] p-6 text-center space-y-4 shadow-2xl">
+                      <div className="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/50 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-500/15">
+                        <Youtube className="w-9 h-9" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-extrabold uppercase tracking-wider">
+                          <Sparkles className="w-3 h-3" />
+                          PulTok Rəsmi YouTube
+                        </span>
+                        <h3 className="font-display text-xl font-extrabold text-white">
+                          {ytPromo.title}
+                        </h3>
+                        {ytPromo.channelHandle && (
+                          <p className="text-xs font-bold text-amber-300">
+                            {ytPromo.channelHandle}
+                          </p>
+                        )}
+                        <p className="text-xs text-slate-300 leading-relaxed">
+                          Kanalımıza abunə olun, yeni videoları və canlı müsabiqələri ilk siz izləyin!
+                        </p>
+                      </div>
+                      <a
+                        href={resolveYoutubeHref(ytPromo)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30"
+                      >
+                        <Youtube className="w-5 h-5" />
+                        <span>Abunə Ol</span>
+                        <ExternalLink className="w-4 h-4 opacity-80" />
+                      </a>
+                    </div>
+                  </article>
+                )}
+
+                {/* Google AdSense Native Card after every 5th post (Web browsers only, hidden in APK) */}
+                {showAdAfterThis && (
+                  <article className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#070A12] px-4">
+                    <AdSenseFeedCard clientId={adSenseClientId} slotIndex={index} />
+                  </article>
+                )}
+              </React.Fragment>
             );
           })}
+        </div>
+      )}
+
+      {/* Share Menu Bottom Sheet */}
+      {shareMenuPost && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-end md:items-center justify-center"
+          onClick={() => setShareMenuPost(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-md rounded-t-3xl md:rounded-3xl bg-[#121728] border-t md:border border-white/15 p-4 pb-[max(20px,env(safe-area-inset-bottom))] space-y-4 animate-sheet-up shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-extrabold text-white">
+                Paylaş
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShareMenuPost(null)}
+                aria-label="Bağla"
+                className="w-9 h-9 rounded-xl bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Dostlara göndər */}
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-300">Dostlara göndər</p>
+              {safeFriends.length === 0 ? (
+                <p className="text-xs text-slate-500 py-2">
+                  Hələ dost siyahısı boşdur.
+                </p>
+              ) : (
+                <div className="flex items-start gap-3 overflow-x-auto no-scrollbar pb-1">
+                  {safeFriends.slice(0, 12).map((friend) => {
+                    const alreadySent = Boolean(sentFriendIds[friend.id]);
+                    return (
+                      <button
+                        key={friend.id}
+                        type="button"
+                        onClick={() => {
+                          if (isGuest && onOpenAuthPrompt) {
+                            setShareMenuPost(null);
+                            onOpenAuthPrompt();
+                            return;
+                          }
+                          if (alreadySent) return;
+                          onSharePostToFriend?.(shareMenuPost, friend.id);
+                          onSharePost(shareMenuPost.id);
+                          setSentFriendIds((prev) => ({ ...prev, [friend.id]: true }));
+                        }}
+                        className="flex flex-col items-center gap-1.5 w-16 shrink-0 cursor-pointer"
+                      >
+                        <div className="relative w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-violet-500">
+                          <img
+                            src={friend.avatarUrl}
+                            alt={friend.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full rounded-full object-cover border-2 border-[#121728]"
+                          />
+                          {alreadySent && (
+                            <span className="absolute inset-0 rounded-full bg-emerald-500/80 flex items-center justify-center text-white">
+                              <Check className="w-5 h-5 stroke-[3]" />
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-200 truncate max-w-full">
+                          {alreadySent ? 'Göndərildi' : friend.name.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Quick Share Actions */}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => handleCopyPostLink(shareMenuPost)}
+                className="min-h-[46px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>Kopyalandı!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 text-amber-300" />
+                    <span>Linki kopyala</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleSystemShare(shareMenuPost)}
+                className="min-h-[46px] rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Xarici Paylaş</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -554,22 +812,71 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   );
 };
 
+const AdSenseFeedCard: React.FC<{ clientId: string; slotIndex: number }> = ({
+  clientId,
+  slotIndex,
+}) => {
+  const adPushedRef = useRef(false);
+
+  useEffect(() => {
+    if (adPushedRef.current) return;
+    adPushedRef.current = true;
+    try {
+      const w = window as unknown as { adsbygoogle?: unknown[] };
+      w.adsbygoogle = w.adsbygoogle || [];
+      w.adsbygoogle.push({});
+    } catch {
+      // Ignore AdSense block/load errors silently
+    }
+  }, [slotIndex]);
+
+  return (
+    <div className="w-full md:max-w-[440px] rounded-3xl border border-amber-400/25 bg-[#121728] p-5 space-y-3 text-center shadow-2xl">
+      <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <span className="px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 font-bold">
+          Sponsorlu Elan
+        </span>
+        <span>AdSense</span>
+      </div>
+      <div className="min-h-[260px] rounded-2xl bg-[#0A0E19] border border-white/10 flex items-center justify-center overflow-hidden p-2">
+        <ins
+          className="adsbygoogle"
+          style={{ display: 'block', width: '100%', minHeight: '250px' }}
+          data-ad-client={clientId || 'ca-pub-7306555788309091'}
+          data-ad-slot="auto"
+          data-ad-format="auto"
+          data-full-width-responsive="true"
+        />
+      </div>
+    </div>
+  );
+};
+
 const VideoSlide: React.FC<{
   src: string;
   isPaused: boolean;
   isMuted: boolean;
-}> = ({ src, isPaused, isMuted }) => {
+  onAutoplayMutedFallback: () => void;
+}> = ({ src, isPaused, isMuted, onAutoplayMutedFallback }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
+    vid.muted = isMuted;
     if (isPaused) {
       vid.pause();
     } else {
-      vid.play().catch(() => {});
+      vid.play().catch(() => {
+        // Browsers may block unmuted autoplay before first interaction
+        if (!vid.muted) {
+          vid.muted = true;
+          onAutoplayMutedFallback();
+          void vid.play().catch(() => {});
+        }
+      });
     }
-  }, [isPaused]);
+  }, [isPaused, isMuted, onAutoplayMutedFallback]);
 
   return (
     <video

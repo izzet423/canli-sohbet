@@ -50,6 +50,8 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
   const initialMicRef = useRef(initialMicOn);
   const initialCamRef = useRef(initialCameraOn);
 
+  const hasLeftRef = useRef(false);
+
   useEffect(() => {
     onJoinRef.current = onJoinRoom;
     onLeaveRef.current = onLeaveRoom;
@@ -67,6 +69,7 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
     }
 
     let isUnmounted = false;
+    hasLeftRef.current = false;
     let zp: ZegoUIKitPrebuilt | null = null;
 
     const cleanRoom = cleanZegoRoomId(roomId, 'pultok1');
@@ -105,8 +108,7 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
               mode: ZegoUIKitPrebuilt.GroupCall,
             };
 
-      const canPublishMedia =
-        mode === 'live' ? isHost : true;
+      const canPublishMedia = mode === 'live' ? isHost : true;
       const isMobileDevice =
         typeof navigator !== 'undefined' &&
         /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -155,7 +157,14 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
           }
         },
         onLeaveRoom: () => {
-          if (!isUnmounted) {
+          if (!isUnmounted && !hasLeftRef.current) {
+            hasLeftRef.current = true;
+            onLeaveRef.current?.();
+          }
+        },
+        onReturnToHomeScreenClicked: () => {
+          if (!isUnmounted && !hasLeftRef.current) {
+            hasLeftRef.current = true;
             onLeaveRef.current?.();
           }
         },
@@ -165,7 +174,7 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
         if (!isUnmounted) {
           setConnecting(false);
         }
-      }, 2500);
+      }, 1500);
 
       return () => {
         isUnmounted = true;
@@ -190,7 +199,7 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-xs">
           <div className="px-3.5 py-2 rounded-full bg-black/70 border border-white/15 flex items-center gap-2 text-xs font-semibold text-white">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-            <span>ZEGOCLOUD qoşulur...</span>
+            <span>Qoşulur...</span>
           </div>
         </div>
       )}

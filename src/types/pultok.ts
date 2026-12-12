@@ -79,6 +79,7 @@ export interface StoryItem {
   avatarUrl: string;
   noteText: string;
   mediaUrl?: string;
+  mediaType?: 'image' | 'video';
   isOnline: boolean;
   createdAt: string;
 }
@@ -91,6 +92,19 @@ export interface VoiceSeat {
   isMuted: boolean;
   isCameraOn?: boolean;
   isHost?: boolean;
+}
+
+export type VoiceRoomTheme = 'gold_palace' | 'neon_night' | 'royal_hall';
+
+export interface PkBattleState {
+  active: boolean;
+  startedAtMs: number;
+  durationSec: number;
+  seat1Score: number;
+  seat2Score: number;
+  winnerSide?: 'red' | 'blue' | 'draw';
+  winnerName?: string;
+  endedAtMs?: number;
 }
 
 export interface RoomChatMessage {
@@ -116,6 +130,8 @@ export interface VoiceRoom {
   participantCount: number;
   seats: VoiceSeat[];
   messages: RoomChatMessage[];
+  theme?: VoiceRoomTheme;
+  pkState?: PkBattleState;
 }
 
 export interface LiveStreamRoom {
@@ -160,12 +176,20 @@ export interface DirectChatMessage {
   id: string;
   senderId: string;
   text: string;
-  mediaType: 'text' | 'image' | 'audio' | 'gift';
+  mediaType: 'text' | 'image' | 'video' | 'audio' | 'gift' | 'post_share';
   mediaUrl?: string;
   audioDurationSec?: number;
   giftEmoji?: string;
   giftName?: string;
   giftCost?: number;
+  isEdited?: boolean;
+  sharedPostId?: string;
+  sharedPostPreview?: {
+    authorName: string;
+    caption: string;
+    mediaUrl: string;
+    mediaType: 'image' | 'video';
+  };
   createdAt: string;
   isRead: boolean;
 }
@@ -273,6 +297,7 @@ export interface YouTubeTaskItem {
   id: string;
   title: string;
   url: string;
+  channelHandle?: string;
   rewardCoins: number;
   active: boolean;
 }

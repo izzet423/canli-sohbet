@@ -8,6 +8,7 @@ import {
   Sparkles,
   User,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApkDownloadButton } from './ApkDownloadButton';
@@ -16,6 +17,8 @@ interface AuthGateScreenProps {
   siteName?: string;
   apkDownloadUrl?: string;
   hideApkButton?: boolean;
+  isModal?: boolean;
+  onClose?: () => void;
   onLocalAuthSuccess: (payload: {
     mode: 'login' | 'register';
     fullName: string;
@@ -28,6 +31,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   siteName = 'PulTok',
   apkDownloadUrl,
   hideApkButton = false,
+  isModal = false,
+  onClose,
   onLocalAuthSuccess,
 }) => {
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -146,7 +151,16 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   };
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#090D18] text-white flex items-center justify-center p-4 relative overflow-hidden">
+    <div
+      onClick={() => {
+        if (isModal && onClose) onClose();
+      }}
+      className={`${
+        isModal
+          ? 'fixed inset-0 z-[95] bg-black/80 backdrop-blur-md overflow-y-auto'
+          : 'min-h-[100dvh] w-full bg-[#090D18] relative overflow-hidden'
+      } text-white flex items-center justify-center p-4`}
+    >
       {/* Ambient Neon Gradient */}
       <div
         aria-hidden="true"
@@ -157,12 +171,28 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         className="pointer-events-none absolute -bottom-24 -right-24 w-80 h-80 rounded-full bg-amber-500/20 blur-3xl"
       />
 
-      <div className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-[#111728]/95 backdrop-blur-xl p-5 sm:p-7 shadow-2xl space-y-5">
-        {!hideApkButton && (
-          <div className="flex items-center justify-end">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative z-10 w-full max-w-md rounded-3xl border border-white/15 bg-[#111728]/95 backdrop-blur-xl p-5 sm:p-7 shadow-2xl space-y-5 my-auto"
+      >
+        <div className="flex items-center justify-between gap-2">
+          {isModal && onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Bağla"
+              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Qonaq kimi davam et</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {!hideApkButton && (
             <ApkDownloadButton apkDownloadUrl={apkDownloadUrl} />
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Logo & Brand */}
         <div className="flex flex-col items-center text-center space-y-2">

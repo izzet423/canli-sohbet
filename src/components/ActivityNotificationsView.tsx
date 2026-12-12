@@ -15,6 +15,7 @@ interface ActivityNotificationsViewProps {
   onMarkAllRead: () => void;
   onOpenPost?: (postId: string) => void;
   onOpenUserChat?: (userId: string) => void;
+  onOpenPublicProfile?: (userId: string) => void;
   onOpenInbox?: () => void;
 }
 
@@ -25,6 +26,7 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
   onMarkAllRead,
   onOpenPost,
   onOpenUserChat,
+  onOpenPublicProfile,
   onOpenInbox,
 }) => {
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -46,6 +48,10 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
     }
     if (notif.postId && onOpenPost) {
       onOpenPost(notif.postId);
+      return;
+    }
+    if (notif.actorId && onOpenPublicProfile) {
+      onOpenPublicProfile(notif.actorId);
       return;
     }
     if (notif.actorId && onOpenUserChat) {

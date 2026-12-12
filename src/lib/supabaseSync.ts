@@ -150,6 +150,10 @@ export function mapPostToRow(post: FeedPost) {
 }
 
 export function mapStoryFromRow(row: Record<string, unknown>): StoryItem {
+  const mediaUrl = row.media_url ? String(row.media_url) : undefined;
+  const isVideoUrl = Boolean(
+    mediaUrl && /\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(mediaUrl)
+  );
   return {
     id: String(row.id || ''),
     userId: String(row.user_id || ''),
@@ -157,7 +161,13 @@ export function mapStoryFromRow(row: Record<string, unknown>): StoryItem {
     username: String(row.username || ''),
     avatarUrl: String(row.avatar_url || ASSETS.vipAvatar),
     noteText: String(row.note_text || ''),
-    mediaUrl: row.media_url ? String(row.media_url) : undefined,
+    mediaUrl,
+    mediaType:
+      row.media_type === 'video' || isVideoUrl
+        ? 'video'
+        : mediaUrl
+        ? 'image'
+        : undefined,
     isOnline: row.is_online !== false,
     createdAt: String(row.created_at || ''),
   };
@@ -266,6 +276,49 @@ export interface DmMessageRow {
 }
 
 export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
+  const rawType = String(row.media_type || 'text');
+  const mediaType: DirectChatMessage['mediaType'] =
+    rawType === 'image' ||
+    rawType === 'video' ||
+    rawType === 'audio' ||
+    rawType === 'gift' ||
+    rawType === 'post_share'
+      ? rawType
+      : 'text';
+
+  let text = String(row.text || '');
+  let sharedPostId: string | undefined;
+  let sharedPostPreview: DirectChatMessage['sharedPostPreview'];
+
+  if (mediaType === 'post_share') {
+    try {
+      const parsed = JSON.parse(text) as {
+        postId?: string;
+        caption?: string;
+        authorName?: string;
+        mediaType?: 'image' | 'video';
+      };
+      sharedPostId = parsed.postId;
+      text = parsed.caption || 'Paylaşım göndərdi';
+      sharedPostPreview = {
+        authorName: parsed.authorName || String(row.gift_name || 'Yaradıcı'),
+        caption: text,
+        mediaUrl: row.media_url ? String(row.media_url) : ASSETS.coverBaku,
+        mediaType:
+          parsed.mediaType === 'video' || row.gift_emoji === 'video'
+            ? 'video'
+            : 'image',
+      };
+    } catch {
+      sharedPostPreview = {
+        authorName: String(row.gift_name || 'Yaradıcı'),
+        caption: text,
+        mediaUrl: row.media_url ? String(row.media_url) : ASSETS.coverBaku,
+        mediaType: row.gift_emoji === 'video' ? 'video' : 'image',
+      };
+    }
+  }
+
   return {
     id: String(row.id || ''),
     senderId: String(row.sender_id || ''),
@@ -273,13 +326,8 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
     message: {
       id: String(row.id || ''),
       senderId: String(row.sender_id || ''),
-      text: String(row.text || ''),
-      mediaType:
-        row.media_type === 'image' ||
-        row.media_type === 'audio' ||
-        row.media_type === 'gift'
-          ? row.media_type
-          : 'text',
+      text,
+      mediaType,
       mediaUrl: row.media_url ? String(row.media_url) : undefined,
       audioDurationSec: row.audio_duration_sec
         ? Number(row.audio_duration_sec)
@@ -287,6 +335,8 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
       giftEmoji: row.gift_emoji ? String(row.gift_emoji) : undefined,
       giftName: row.gift_name ? String(row.gift_name) : undefined,
       giftCost: row.gift_cost ? Number(row.gift_cost) : undefined,
+      sharedPostId,
+      sharedPostPreview,
       createdAt: String(row.created_at_label || 'İndi'),
       isRead: Boolean(row.is_read),
     },
@@ -475,17 +525,32 @@ export async function syncInsertDmMessage(
   if (!supabase) return;
   const safeMediaUrl =
     msg.mediaUrl && !msg.mediaUrl.startsWith('data:') ? msg.mediaUrl : null;
+  const payloadText =
+    msg.mediaType === 'post_share' && msg.sharedPostPreview
+      ? JSON.stringify({
+          postId: msg.sharedPostId || '',
+          caption: msg.sharedPostPreview.caption,
+          authorName: msg.sharedPostPreview.authorName,
+          mediaType: msg.sharedPostPreview.mediaType,
+        })
+      : msg.text;
   const { error } = await supabase.from('direct_messages').upsert(
     {
       id: msg.id,
       sender_id: msg.senderId,
       recipient_id: recipientId,
-      text: msg.text,
+      text: payloadText,
       media_type: msg.mediaType,
       media_url: safeMediaUrl,
       audio_duration_sec: msg.audioDurationSec || null,
-      gift_emoji: msg.giftEmoji || null,
-      gift_name: msg.giftName || null,
+      gift_emoji:
+        msg.mediaType === 'post_share'
+          ? msg.sharedPostPreview?.mediaType || 'image'
+          : msg.giftEmoji || null,
+      gift_name:
+        msg.mediaType === 'post_share'
+          ? msg.sharedPostPreview?.authorName || 'Yaradıcı'
+          : msg.giftName || null,
       gift_cost: msg.giftCost || null,
       created_at_label: msg.createdAt,
       is_read: msg.isRead,
@@ -493,6 +558,24 @@ export async function syncInsertDmMessage(
     { onConflict: 'id' }
   );
   if (error) reportSupabaseError(error, 'direct_messages.upsert');
+}
+
+export async function syncUpdateDmMessage(msgId: string, newText: string) {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('direct_messages')
+    .update({ text: newText })
+    .eq('id', msgId);
+  if (error) reportSupabaseError(error, 'direct_messages.edit');
+}
+
+export async function syncDeleteDmMessage(msgId: string) {
+  if (!supabase) return;
+  const { error } = await supabase
+    .from('direct_messages')
+    .delete()
+    .eq('id', msgId);
+  if (error) reportSupabaseError(error, 'direct_messages.delete');
 }
 
 export async function syncMarkDmMessagesRead(
@@ -627,13 +710,14 @@ export function mergeRoomSeatsIntoRooms(
 
 // Storage Media Upload (Supabase 'media' bucket) -> returns short public URL
 export async function uploadMediaToSupabaseStorage(
-  file: File,
-  folder: 'posts' | 'stories' | 'chat' = 'posts'
+  file: File | Blob,
+  folder: 'posts' | 'stories' | 'chat' | 'direct_messages' | 'avatars' = 'posts'
 ): Promise<string> {
   if (!supabase) {
     throw new Error('Supabase bağlantısı aktiv deyil.');
   }
-  const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
+  const fileName = 'name' in file && typeof file.name === 'string' ? file.name : '';
+  const rawExt = fileName.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
   const fallbackExt = file.type.startsWith('video/')
     ? 'mp4'
     : file.type.startsWith('audio/')
@@ -860,22 +944,129 @@ export async function syncToggleFollowRow(
   }
 }
 
-export async function fetchAllSupabaseCollections(currentUserId: string) {
+// Bookmarks Sync (bookmarks table)
+export async function fetchUserBookmarks(userId: string): Promise<string[]> {
+  if (!supabase || !userId) return [];
+  const { data, error } = await supabase
+    .from('bookmarks')
+    .select('post_id')
+    .eq('user_id', userId)
+    .limit(200);
+  if (error) {
+    console.warn('[Supabase:bookmarks.select]', error.message);
+    return [];
+  }
+  return Array.isArray(data)
+    ? data.map((r) => String((r as { post_id?: string }).post_id || '')).filter(Boolean)
+    : [];
+}
+
+export async function syncToggleBookmarkRow(
+  userId: string,
+  postId: string,
+  shouldBookmark: boolean
+) {
+  if (!supabase || !userId || !postId) return;
+  if (shouldBookmark) {
+    const { error } = await supabase.from('bookmarks').upsert(
+      {
+        id: `${userId}:${postId}`,
+        user_id: userId,
+        post_id: postId,
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      // Fallback if bookmarks table uses auto-increment/uuid id with unique(user_id, post_id)
+      const { error: insertErr } = await supabase.from('bookmarks').insert({
+        user_id: userId,
+        post_id: postId,
+      });
+      if (insertErr) reportSupabaseError(insertErr, 'bookmarks.insert');
+    }
+  } else {
+    const { error } = await supabase
+      .from('bookmarks')
+      .delete()
+      .eq('user_id', userId)
+      .eq('post_id', postId);
+    if (error) reportSupabaseError(error, 'bookmarks.delete');
+  }
+}
+
+// 40% Creator Gift Earnings Split (40% recipient withdrawable_coins & diamonds, 60% platform fee)
+export async function syncCreditProfileGiftEarnings(
+  recipientUserId: string,
+  giftCost: number
+) {
+  if (!supabase || !recipientUserId || giftCost <= 0) return 0;
+  const creatorShare = Math.max(1, Math.floor(giftCost * 0.4));
+  const { data: row, error: selErr } = await supabase
+    .from('profiles')
+    .select('withdrawable_coins, diamonds')
+    .eq('id', recipientUserId)
+    .maybeSingle();
+  if (selErr || !row) return 0;
+
+  const nextWithdrawable = Number(row.withdrawable_coins ?? 0) + creatorShare;
+  const nextDiamonds = Number(row.diamonds ?? 0) + creatorShare;
+  const { error: updErr } = await supabase
+    .from('profiles')
+    .update({
+      withdrawable_coins: nextWithdrawable,
+      diamonds: nextDiamonds,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', recipientUserId);
+  if (updErr) reportSupabaseError(updErr, 'profiles.gift_credit');
+  return creatorShare;
+}
+
+// Referral Bonus (+200 coins to referrer by username)
+export async function syncClaimReferralBonus(
+  referrerUsername: string,
+  newUserId: string
+): Promise<{ ok: boolean; referrerId?: string; referrerName?: string }> {
+  if (!supabase || !referrerUsername.trim() || !newUserId) return { ok: false };
+  const cleanRef = referrerUsername.trim().replace(/^@/, '');
+  if (!cleanRef) return { ok: false };
+
+  const { data: refRow, error: findErr } = await supabase
+    .from('profiles')
+    .select('id, full_name, coins')
+    .ilike('username', cleanRef)
+    .maybeSingle();
+
+  if (findErr || !refRow || String(refRow.id) === newUserId) {
+    return { ok: false };
+  }
+
+  const nextCoins = Number(refRow.coins ?? 0) + 200;
+  const { error: updErr } = await supabase
+    .from('profiles')
+    .update({
+      coins: nextCoins,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', String(refRow.id));
+
+  if (updErr) {
+    reportSupabaseError(updErr, 'profiles.referral_bonus');
+    return { ok: false };
+  }
+
+  return {
+    ok: true,
+    referrerId: String(refRow.id),
+    referrerName: String(refRow.full_name || cleanRef),
+  };
+}
+
+export async function fetchAllSupabaseCollections(currentUserId: string | null) {
   if (!supabase) return null;
 
   try {
-    const [
-      profilesRes,
-      postsRes,
-      storiesRes,
-      liveRoomsRes,
-      seatsRes,
-      dmRes,
-      ordersRes,
-      callsRes,
-      notifsRes,
-      followsRes,
-    ] = await Promise.all([
+    const publicPromises = Promise.all([
       supabase.from('profiles').select('*').limit(100),
       supabase
         .from('posts')
@@ -893,36 +1084,57 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
         .order('updated_at', { ascending: false })
         .limit(30),
       supabase.from('room_seats').select('*').limit(200),
-      supabase
-        .from('direct_messages')
-        .select('*')
-        .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
-        .order('created_at', { ascending: true })
-        .limit(150),
-      supabase
-        .from('coin_orders')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(30),
-      supabase
-        .from('calls')
-        .select('*')
-        .eq('receiver_id', currentUserId)
-        .eq('status', 'ringing')
-        .order('created_at', { ascending: false })
-        .limit(1),
-      supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', currentUserId)
-        .order('created_at', { ascending: false })
-        .limit(40),
-      supabase
-        .from('follows')
-        .select('following_id')
-        .eq('follower_id', currentUserId)
-        .limit(200),
     ]);
+
+    const privatePromises = currentUserId
+      ? Promise.all([
+          supabase
+            .from('direct_messages')
+            .select('*')
+            .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+            .order('created_at', { ascending: true })
+            .limit(150),
+          supabase
+            .from('coin_orders')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(30),
+          supabase
+            .from('calls')
+            .select('*')
+            .eq('receiver_id', currentUserId)
+            .eq('status', 'ringing')
+            .order('created_at', { ascending: false })
+            .limit(1),
+          supabase
+            .from('notifications')
+            .select('*')
+            .eq('user_id', currentUserId)
+            .order('created_at', { ascending: false })
+            .limit(40),
+          supabase
+            .from('follows')
+            .select('following_id')
+            .eq('follower_id', currentUserId)
+            .limit(200),
+          fetchUserBookmarks(currentUserId),
+        ])
+      : Promise.resolve(null);
+
+    const [
+      [profilesRes, postsRes, storiesRes, liveRoomsRes, seatsRes],
+      privateRes,
+    ] = await Promise.all([publicPromises, privatePromises]);
+
+    const dmRes = privateRes?.[0] || null;
+    const ordersRes = privateRes?.[1] || null;
+    const callsRes = privateRes?.[2] || null;
+    const notifsRes = privateRes?.[3] || null;
+    const followsRes = privateRes?.[4] || null;
+    const bookmarkedPostIds: string[] = Array.isArray(privateRes?.[5])
+      ? (privateRes?.[5] as string[])
+      : [];
+    const bookmarkSet = new Set(bookmarkedPostIds);
 
     const firstErr =
       profilesRes.error ||
@@ -930,11 +1142,11 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
       storiesRes.error ||
       liveRoomsRes.error ||
       seatsRes.error ||
-      dmRes.error ||
-      ordersRes.error ||
-      callsRes.error ||
-      notifsRes.error ||
-      followsRes.error;
+      dmRes?.error ||
+      ordersRes?.error ||
+      callsRes?.error ||
+      notifsRes?.error ||
+      followsRes?.error;
     if (firstErr) {
       reportSupabaseError(firstErr, 'fetchAllSupabaseCollections');
     }
@@ -954,39 +1166,43 @@ export async function fetchAllSupabaseCollections(currentUserId: string) {
     );
 
     const pendingCallRow =
-      Array.isArray(callsRes.data) && callsRes.data.length > 0
+      callsRes && Array.isArray(callsRes.data) && callsRes.data.length > 0
         ? (callsRes.data[0] as CallRow)
         : null;
+
+    const uid = currentUserId || '';
 
     return {
       profiles: Array.isArray(profilesRes.data)
         ? profilesRes.data.map((r) => mapProfileFromRow(r as Record<string, unknown>))
         : null,
       posts: Array.isArray(postsRes.data)
-        ? postsRes.data.map((r) =>
-            mapPostFromRow(r as Record<string, unknown>, currentUserId)
-          )
+        ? postsRes.data.map((r) => {
+            const post = mapPostFromRow(r as Record<string, unknown>, uid);
+            return bookmarkSet.has(post.id) ? { ...post, isBookmarked: true } : post;
+          })
         : null,
       stories: Array.isArray(storiesRes.data)
         ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
         : null,
       voiceRooms: voiceRoomsMapped,
       liveStreams: Array.isArray(liveRoomsRes.data)
-        ? liveRows.map((r) => mapLiveStreamFromRow(r, currentUserId))
+        ? liveRows.map((r) => mapLiveStreamFromRow(r, uid))
         : null,
-      dmMessages: Array.isArray(dmRes.data)
+      dmMessages: dmRes && Array.isArray(dmRes.data)
         ? dmRes.data.map((r) => mapDmFromRow(r as Record<string, unknown>))
         : null,
-      coinOrders: Array.isArray(ordersRes.data)
+      coinOrders: ordersRes && Array.isArray(ordersRes.data)
         ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
         : null,
       pendingIncomingCall: pendingCallRow,
-      notifications: Array.isArray(notifsRes.data)
+      notifications: notifsRes && Array.isArray(notifsRes.data)
         ? notifsRes.data.map((r) => mapNotificationFromRow(r as Record<string, unknown>))
         : null,
-      followingIds: Array.isArray(followsRes.data)
+      followingIds: followsRes && Array.isArray(followsRes.data)
         ? followsRes.data.map((r) => String((r as { following_id: string }).following_id))
         : null,
+      bookmarkedPostIds,
     };
   } catch (err) {
     console.warn('[Supabase] fetchAllSupabaseCollections error:', err);

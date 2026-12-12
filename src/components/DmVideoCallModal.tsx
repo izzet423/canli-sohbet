@@ -46,11 +46,81 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   const [isSimulatedMode, setIsSimulatedMode] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
   const [zegoFailed, setZegoFailed] = useState(false);
+  const [mediaProbeDone, setMediaProbeDone] = useState(false);
+  const [probedHasCam, setProbedHasCam] = useState(false);
+  const [probedHasMic, setProbedHasMic] = useState(true);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const useZegoRealCall = isZegoCloudConfigured() && !zegoFailed;
+
+  // Probe camera/microphone capabilities before mounting ZegoUIKitPrebuilt so missing/denied camera falls back cleanly to audio-only without "Equipment authorization" error
+  useEffect(() => {
+    if (!isOpen || !friend || !useZegoRealCall) {
+      setMediaProbeDone(false);
+      setProbedHasCam(false);
+      setProbedHasMic(true);
+      return;
+    }
+
+    let cancelled = false;
+    setMediaProbeDone(false);
+
+    const runProbe = async () => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        if (!cancelled) {
+          setProbedHasCam(false);
+          setProbedHasMic(false);
+          setMediaProbeDone(true);
+        }
+        return;
+      }
+
+      if (callMode === 'video') {
+        try {
+          const media = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: true,
+          });
+          media.getTracks().forEach((t) => t.stop());
+          if (!cancelled) {
+            setProbedHasCam(true);
+            setProbedHasMic(true);
+            setMediaProbeDone(true);
+          }
+          return;
+        } catch {
+          // Camera unavailable or blocked — fall back smoothly to audio-only
+        }
+      }
+
+      try {
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+        audioOnly.getTracks().forEach((t) => t.stop());
+        if (!cancelled) {
+          setProbedHasCam(false);
+          setProbedHasMic(true);
+          setMediaProbeDone(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setProbedHasCam(false);
+          setProbedHasMic(false);
+          setMediaProbeDone(true);
+        }
+      }
+    };
+
+    void runProbe();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, friend, callMode, useZegoRealCall]);
 
   useEffect(() => {
     if (!isOpen || !friend) {
@@ -91,7 +161,11 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
             return await navigator.mediaDevices.getUserMedia(constraints);
           } catch {
             if (callMode === 'video') {
-              return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+              try {
+                return await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+              } catch {
+                throw new Error('Audio permission denied');
+              }
             }
             throw new Error('Audio permission denied');
           }
@@ -104,7 +178,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
               return;
             }
             streamRef.current = media;
-            if (callMode === 'video' && localVideoRef.current) {
+            if (callMode === 'video' && localVideoRef.current && media.getVideoTracks().length > 0) {
               localVideoRef.current.srcObject = media;
               void localVideoRef.current.play().catch(() => {});
             }
@@ -192,7 +266,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
                 <span>
                   {callStatus === 'ringing'
                     ? 'Zəng edilir...'
-                    : callMode === 'audio'
+                    : callMode === 'audio' || !probedHasCam
                     ? 'Səsli Zəng'
                     : 'Video Zəng'}{' '}
                   · {mins}:{secs}
@@ -213,18 +287,31 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
         </header>
 
         <div className="flex-1 min-h-0 relative">
-          <ZegoPrebuiltStage
-            mode="call"
-            roomId={sharedRoomId}
-            userId={currentUserId}
-            userName={currentUserName}
-            userAvatarUrl={currentUserAvatarUrl}
-            initialMicOn={true}
-            initialCameraOn={callMode === 'video'}
-            showBottomControls={true}
-            onLeaveRoom={onClose}
-            onFallback={() => setZegoFailed(true)}
-          />
+          {mediaProbeDone ? (
+            <ZegoPrebuiltStage
+              mode="call"
+              roomId={sharedRoomId}
+              userId={currentUserId}
+              userName={currentUserName}
+              userAvatarUrl={currentUserAvatarUrl}
+              initialMicOn={probedHasMic}
+              initialCameraOn={callMode === 'video' && probedHasCam}
+              showBottomControls={true}
+              onLeaveRoom={onClose}
+              onFallback={() => setZegoFailed(true)}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-center px-6">
+              <img
+                src={friend.avatarUrl}
+                alt={friend.name}
+                referrerPolicy="no-referrer"
+                className="w-24 h-24 rounded-full object-cover border-2 border-amber-400/60 shadow-xl"
+              />
+              <p className="text-sm font-bold text-white">{friend.name}</p>
+              <p className="text-xs text-slate-400">Mikrofon və kamera yoxlanılır...</p>
+            </div>
+          )}
         </div>
       </div>
     );
