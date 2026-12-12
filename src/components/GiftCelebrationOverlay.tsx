@@ -343,9 +343,19 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
       <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
 
       <div className="relative mx-auto flex flex-col items-center justify-center text-center max-w-xl w-full">
-        <div className="relative flex items-center justify-center w-48 h-48 sm:w-56 sm:h-56">
+        <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64">
           <div
-            className={`absolute inset-2 rounded-full blur-3xl opacity-90 ${palette.glowClass}`}
+            className={`absolute inset-2 rounded-full blur-3xl opacity-95 ${palette.glowClass}`}
+          />
+          {/* 3D Rotating Perspective Orbital Pedestal Ring */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-3 bottom-5 h-28 rounded-full border-2 border-amber-300/60 shadow-[0_0_40px_rgba(251,191,36,0.55)] animate-gift-3d-ring"
+          />
+          <div
+            aria-hidden="true"
+            style={{ animationDirection: 'reverse', animationDuration: '5.5s' }}
+            className="absolute inset-x-7 bottom-7 h-24 rounded-full border border-white/45 animate-gift-3d-ring"
           />
           <span
             aria-hidden="true"
@@ -368,7 +378,7 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
             <span
               role="img"
               aria-label={event.gift.name}
-              className="block text-7xl sm:text-8xl md:text-9xl drop-shadow-[0_0_28px_rgba(251,191,36,0.75)]"
+              className="block text-8xl sm:text-9xl drop-shadow-[0_12px_36px_rgba(251,191,36,0.85)]"
             >
               {event.gift.emoji}
             </span>
@@ -376,7 +386,7 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
         </div>
 
         <div
-          className={`relative z-10 mx-auto pointer-events-auto -mt-2 w-full max-w-lg rounded-2xl border bg-[#0B0F19]/92 backdrop-blur-xl px-5 py-4 sm:px-7 sm:py-5 animate-gift-banner ${palette.borderClass}`}
+          className={`relative z-10 mx-auto pointer-events-auto -mt-3 w-full max-w-lg rounded-3xl border bg-[#090613]/92 backdrop-blur-2xl px-6 py-4 sm:px-8 sm:py-5 animate-gift-banner ${palette.borderClass}`}
         >
           <button
             type="button"
@@ -406,7 +416,12 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
           </div>
 
           <p className="font-display text-lg sm:text-2xl font-bold text-white mt-2 leading-snug pr-6 pl-6">
-            {event.senderName} → {event.creatorName} üçün {event.gift.name} göndərdi!
+            <span className="text-amber-300">{event.senderName}</span>
+            <span className="mx-1.5 text-white/60">→</span>
+            <span>{event.creatorName}</span>
+          </p>
+          <p className="text-xs sm:text-sm font-semibold text-amber-100/90 mt-0.5">
+            {event.gift.emoji} {event.gift.name} hədiyyə şousu göndərdi!
           </p>
 
           {event.isPreview && (

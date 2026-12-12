@@ -98,6 +98,7 @@ import {
   syncToggleFollowRow,
   syncUpdateCallStatus,
   syncUpdateDmMessage,
+  syncUpdateLiveRoomSettings,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
   syncUpsertPost,
@@ -134,6 +135,7 @@ import type {
   SupportMessageItem,
   UserProfile,
   VoiceRoom,
+  VoiceRoomTheme,
   WithdrawalRequest,
   YouTubeTaskItem,
 } from './types/pultok';
@@ -2677,6 +2679,36 @@ export default function App() {
     return true;
   };
 
+  const handleUpdateVoiceRoomSettings = (
+    roomId: string,
+    updates: {
+      theme?: VoiceRoomTheme;
+      musicUrl?: string;
+      musicTitle?: string;
+    }
+  ) => {
+    if (!profile) return;
+    const room = voiceRooms.find((r) => r.id === roomId);
+    if (!room || room.ownerId !== profile.id) return;
+
+    syncRoomSeatsAtomically(roomId, (r) => ({
+      ...r,
+      theme: updates.theme ?? r.theme,
+      musicUrl:
+        updates.musicUrl !== undefined ? updates.musicUrl || undefined : r.musicUrl,
+      musicTitle:
+        updates.musicTitle !== undefined
+          ? updates.musicTitle || undefined
+          : r.musicTitle,
+    }));
+
+    void syncUpdateLiveRoomSettings(roomId, {
+      room_theme: updates.theme,
+      music_url: updates.musicUrl,
+      music_title: updates.musicTitle,
+    });
+  };
+
   const handleSendVoiceRoomGift = async (
     roomId: string,
     gift: GiftDefinition,
@@ -3579,6 +3611,7 @@ export default function App() {
             onToggleSeatCamera={handleToggleSeatCamera}
             onSendMessage={handleSendVoiceRoomMessage}
             onSendGift={handleSendVoiceRoomGift}
+            onUpdateRoomSettings={handleUpdateVoiceRoomSettings}
             onClaimTreasureChest={handleClaimTreasureChest}
             onOpenPublicProfile={(userId, fallbackName) =>
               setPublicProfileTarget({ userId, fallbackName })

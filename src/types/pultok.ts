@@ -94,7 +94,11 @@ export interface VoiceSeat {
   isHost?: boolean;
 }
 
-export type VoiceRoomTheme = 'gold_palace' | 'neon_night' | 'royal_hall';
+export type VoiceRoomTheme =
+  | 'gold_palace'
+  | 'neon_night'
+  | 'ruby_vip'
+  | 'emerald_night';
 
 export interface PkBattleState {
   active: boolean;
@@ -131,6 +135,9 @@ export interface VoiceRoom {
   seats: VoiceSeat[];
   messages: RoomChatMessage[];
   theme?: VoiceRoomTheme;
+  musicUrl?: string;
+  musicTitle?: string;
+  musicLang?: 'az' | 'tr' | 'ru' | 'custom';
   pkState?: PkBattleState;
 }
 

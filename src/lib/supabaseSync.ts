@@ -11,6 +11,7 @@ import type {
   StoryItem,
   UserProfile,
   VoiceRoom,
+  VoiceRoomTheme,
   VoiceSeat,
 } from '../types/pultok';
 import { sendOneSignalPushNotification } from './oneSignal';
@@ -180,11 +181,21 @@ export function mapStoryFromRow(row: Record<string, unknown>): StoryItem {
   };
 }
 
+export function normalizeVoiceRoomTheme(raw: unknown): VoiceRoomTheme {
+  const val = String(raw || '').trim();
+  if (val === 'neon_night' || val === 'ruby_vip' || val === 'emerald_night' || val === 'gold_palace') {
+    return val;
+  }
+  if (val === 'royal_hall') return 'ruby_vip';
+  return 'gold_palace';
+}
+
 export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
   const seats = Array.isArray(row.seats) ? (row.seats as VoiceSeat[]) : [];
   const messages = Array.isArray(row.messages)
     ? (row.messages as RoomChatMessage[])
     : [];
+  const musicUrl = sanitizeSafeUrl(String(row.music_url || ''));
   return {
     id: String(row.id || ''),
     title: String(row.title || ''),
@@ -196,6 +207,9 @@ export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
     ownerName: String(row.owner_name || ''),
     ownerAvatarUrl: String(row.owner_avatar_url || ASSETS.vipAvatar),
     participantCount: Number(row.participant_count ?? 1),
+    theme: normalizeVoiceRoomTheme(row.room_theme),
+    musicUrl: musicUrl || undefined,
+    musicTitle: row.music_title ? sanitizeText(String(row.music_title), 100) : undefined,
     seats:
       seats.length === 8
         ? seats
@@ -465,6 +479,53 @@ export async function syncUpsertVoiceRoom(room: VoiceRoom) {
     .from('live_rooms')
     .upsert(mapVoiceRoomToRow(room), { onConflict: 'id' });
   if (error) reportSupabaseError(error, 'live_rooms.upsert');
+}
+
+export async function syncUpdateLiveRoomSettings(
+  roomId: string,
+  updates: {
+    room_theme?: VoiceRoomTheme;
+    music_url?: string | null;
+    music_title?: string | null;
+  }
+) {
+  if (!supabase || !roomId) return;
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (updates.room_theme !== undefined) {
+    payload.room_theme = normalizeVoiceRoomTheme(updates.room_theme);
+  }
+  if (updates.music_url !== undefined) {
+    payload.music_url = updates.music_url
+      ? sanitizeSafeUrl(updates.music_url)
+      : '';
+  }
+  if (updates.music_title !== undefined) {
+    payload.music_title = updates.music_title
+      ? sanitizeText(updates.music_title, 100)
+      : '';
+  }
+
+  const { error } = await supabase
+    .from('live_rooms')
+    .update(payload)
+    .eq('id', roomId);
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    // Ignore schema-cache errors quietly when optional columns aren't added yet; realtime fallback syncs via room_messages
+    if (
+      msg.includes('column') ||
+      msg.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      console.warn('[Supabase:live_rooms.settings_fallback]', error.message);
+      return;
+    }
+    reportSupabaseError(error, 'live_rooms.update_settings');
+  }
 }
 
 export async function syncAppendVoiceRoomMessage(
