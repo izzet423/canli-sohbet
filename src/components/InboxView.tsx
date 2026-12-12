@@ -35,6 +35,7 @@ import type {
   UserProfile,
 } from '../types/pultok';
 import { GiftDrawerSheet } from './GiftDrawerSheet';
+import { EmojiPicker } from './EmojiPicker';
 
 const DM_EMOJIS = [
   '❤️',
@@ -755,17 +756,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
         {/* Emoji Picker Panel */}
         {isEmojiOpen && (
-          <div className="px-3 py-2 bg-[#131A2D] border-t border-white/10 flex flex-wrap gap-1.5">
-            {DM_EMOJIS.map((emoji) => (
-              <button
-                key={emoji}
-                type="button"
-                onClick={() => setMessageText((prev) => `${prev}${emoji}`)}
-                className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/15 text-lg flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-              >
-                {emoji}
-              </button>
-            ))}
+          <div className="absolute bottom-20 left-4 z-50">
+            <EmojiPicker
+              onSelectEmoji={(em) => setMessageText((prev) => `${prev}${em}`)}
+              onClose={() => setIsEmojiOpen(false)}
+            />
           </div>
         )}
 

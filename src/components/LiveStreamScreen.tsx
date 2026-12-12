@@ -39,6 +39,7 @@ import type {
   RoomChatMessage,
   UserProfile,
 } from '../types/pultok';
+import { EmojiPicker } from './EmojiPicker';
 import { GiftDrawerSheet, type GiftRecipientOption } from './GiftDrawerSheet';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
@@ -1521,36 +1522,15 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
         {/* Live Emoji Picker Popup Drawer */}
         {isLiveEmojiOpen && (
-          <div className="pointer-events-auto rounded-2xl bg-black/80 backdrop-blur-2xl border border-amber-400/40 p-3 shadow-2xl">
-            <div className="flex items-center justify-between mb-2 px-1">
-              <span className="text-[11px] font-extrabold text-amber-200">
-                Smaylik Seçin
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsLiveEmojiOpen(false)}
-                aria-label="Bağla"
-                className="text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-6 gap-2">
-              {LIVE_CHAT_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => {
-                    setChatText((prev) => `${prev}${emoji}`);
-                    spawnHeart();
-                    setIsLiveEmojiOpen(false);
-                  }}
-                  className="min-h-[40px] rounded-xl bg-white/10 hover:bg-white/25 text-xl flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
+          <div className="pointer-events-auto absolute bottom-20 left-4 z-50">
+            <EmojiPicker
+              onSelectEmoji={(em) => {
+                setChatText((prev) => `${prev}${em}`);
+                spawnHeart();
+                setIsLiveEmojiOpen(false);
+              }}
+              onClose={() => setIsLiveEmojiOpen(false)}
+            />
           </div>
         )}
 
