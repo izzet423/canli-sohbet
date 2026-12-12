@@ -30,8 +30,8 @@ export default defineConfig(() => {
           short_name: 'PulTok',
           description:
             'PulTok — 100% pulsuz sosial şəbəkə, Bilik Viktorinası və əyləncə platforması.',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#0b0616',
+          background_color: '#0b0616',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
