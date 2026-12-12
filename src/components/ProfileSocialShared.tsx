@@ -11,7 +11,7 @@ import {
   Grid,
   Heart,
   Image as ImageIcon,
-  Instagram,
+  Link2,
   Play,
   Sparkles,
   UserCheck,
@@ -193,10 +193,10 @@ export const VipProfileBannerAndIdentity: React.FC<
       ? {
           key: 'instagram',
           label: links.instagram.startsWith('http')
-            ? 'Instagram'
+            ? 'Sosial Profil'
             : `@${links.instagram.replace(/^@/, '')}`,
           href: buildSocialHref('instagram', links.instagram),
-          icon: <Instagram className="w-3.5 h-3.5" />,
+          icon: <Link2 className="w-3.5 h-3.5" />,
           accentClass: 'text-pink-300 border-pink-400/35 bg-pink-500/12',
         }
       : null,
@@ -204,7 +204,7 @@ export const VipProfileBannerAndIdentity: React.FC<
       ? {
           key: 'tiktok',
           label: links.tiktok.startsWith('http')
-            ? 'TikTok'
+            ? 'Video Kanal'
             : `@${links.tiktok.replace(/^@/, '')}`,
           href: buildSocialHref('tiktok', links.tiktok),
           icon: <Video className="w-3.5 h-3.5" />,
@@ -665,7 +665,7 @@ export const Profile4TabShowcase: React.FC<Profile4TabShowcaseProps> = ({
                   </span>
                 )}
 
-                {/* Bottom TikTok-Style Views (▶) + Likes Scrim */}
+                {/* Bottom PulTok Views (▶) + Likes Scrim */}
                 <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold text-white tabular-nums">
                   <span className="inline-flex items-center gap-0.5">
                     <Play className="w-3 h-3 fill-white" />

@@ -1,4 +1,4 @@
-/* PulTok WhatsApp-Style Background Push Notification & Instant Auto-Cache-Clearing Service Worker */
+/* PulTok Background Push Notification & Instant Auto-Cache-Clearing Service Worker */
 /* eslint-disable no-restricted-globals */
 
 const CACHE_VERSION = 'pultok-v2.0-' + Date.now();

@@ -14,9 +14,8 @@ import {
   Sliders,
   Smile,
   MessageSquare,
-  Check,
+  Clock,
   Type,
-  Eye,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
 import { inspectMediaFileForNsfw } from '../lib/security';
@@ -24,7 +23,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import { EmojiPicker } from './EmojiPicker';
 
-export type CreateModalStep = 'menu' | 'post' | 'voice' | 'live';
+export type CreateModalStep = 'menu' | 'post' | 'story' | 'voice' | 'live';
 
 interface CreateActionModalProps {
   isOpen: boolean;
@@ -36,6 +35,11 @@ interface CreateActionModalProps {
     mediaUrl: string;
     audioTitle: string;
   }) => void;
+  onCreateStory?: (payload: {
+    noteText: string;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video';
+  }) => boolean | void;
   onCreateVoiceRoom: (payload: {
     title: string;
     countryFlag: string;
@@ -58,12 +62,12 @@ const POST_PRESET_MEDIA = [
   { label: 'Gaming Room', url: ASSETS.postGaming, type: 'image' as const },
 ];
 
-const REELS_FILTERS = [
+const PULTOK_FILTERS = [
   { id: 'normal', name: 'Normal', filterClass: '' },
-  { id: 'vivid', name: 'Vivid', filterClass: 'contrast-125 saturate-150' },
-  { id: 'warm', name: 'Warm', filterClass: 'sepia-[0.3] brightness-105 saturate-140' },
-  { id: 'cool', name: 'Cool', filterClass: 'brightness-105 contrast-110 -hue-rotate-30 saturate-125' },
-  { id: 'bw', name: 'B&W', filterClass: 'grayscale contrast-130 brightness-105' },
+  { id: 'vivid', name: 'Canlı (Vivid)', filterClass: 'contrast-125 saturate-150' },
+  { id: 'warm', name: 'İsti (Warm)', filterClass: 'sepia-[0.3] brightness-105 saturate-140' },
+  { id: 'cool', name: 'Soyuq (Cool)', filterClass: 'brightness-105 contrast-110 -hue-rotate-30 saturate-125' },
+  { id: 'bw', name: 'Ağ-Qara (B&W)', filterClass: 'grayscale contrast-130 brightness-105' },
 ];
 
 const STICKER_STYLES = [
@@ -85,6 +89,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   initialStep = 'post',
   onClose,
   onCreatePost,
+  onCreateStory,
   onCreateVoiceRoom,
   onStartLiveStream,
   onValidateText,
@@ -92,9 +97,9 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
 }) => {
   const [step, setStep] = useState<CreateModalStep>(initialStep);
 
-  // Reels Creator Studio State
+  // Post form state
   const [postCaption, setPostCaption] = useState('');
-  const [postAudio, setPostAudio] = useState('Orijinal Səs · PulTok 2026');
+  const [postAudio, setPostAudio] = useState('Orijinal Səs · PulTok');
   const [postMediaType, setPostMediaType] = useState<'image' | 'video'>('image');
   const [postMediaUrl, setPostMediaUrl] = useState(ASSETS.feedNightDrive);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -106,7 +111,17 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  // Story (Status) form state
+  const [storyNote, setStoryNote] = useState('');
+  const [storyFile, setStoryFile] = useState<File | null>(null);
+  const [storyPreviewUrl, setStoryPreviewUrl] = useState<string>(ASSETS.feedNightDrive);
+  const [storyMediaType, setStoryMediaType] = useState<'image' | 'video'>('image');
+  const [storyFilter, setStoryFilter] = useState('normal');
+  const [isStoryEmojiOpen, setIsStoryEmojiOpen] = useState(false);
+  const [isStoryUploading, setIsStoryUploading] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const storyFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Voice Room form
   const [roomTitle, setRoomTitle] = useState('Bakı Axşam Söhbəti');
@@ -121,13 +136,15 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       setStep(initialStep || 'post');
       setUploadError(null);
       setIsUploading(false);
+      setIsStoryUploading(false);
       setIsEmojiPickerOpen(false);
+      setIsStoryEmojiOpen(false);
     }
   }, [isOpen, initialStep]);
 
   if (!isOpen) return null;
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePostFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -146,6 +163,27 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     setUploadError(null);
     setPostMediaType(isVideo ? 'video' : 'image');
     setPostMediaUrl(previewUrl);
+  };
+
+  const handleStoryFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      const msg = check.reason || '18+ və ya uyğunsuz fayl bloklandı.';
+      setUploadError(msg);
+      onError?.(msg);
+      return;
+    }
+
+    const isVideo = file.type.startsWith('video/');
+    const previewUrl = URL.createObjectURL(file);
+    setStoryFile(file);
+    setUploadError(null);
+    setStoryMediaType(isVideo ? 'video' : 'image');
+    setStoryPreviewUrl(previewUrl);
   };
 
   const handlePostSubmit = async (e: React.FormEvent) => {
@@ -190,7 +228,6 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       setIsUploading(false);
     }
 
-    // Append custom sticker/overlay text to caption if present
     const combinedCaption = overlayText.trim()
       ? `${postCaption.trim()} [${overlayText.trim()}]`
       : postCaption.trim();
@@ -199,7 +236,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       caption: combinedCaption,
       mediaType: postMediaType,
       mediaUrl: finalMediaUrl,
-      audioTitle: postAudio.trim() || 'Orijinal Səs · PulTok 2026',
+      audioTitle: postAudio.trim() || 'Orijinal Səs · PulTok',
     });
 
     setPostCaption('');
@@ -207,6 +244,55 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     setSelectedFile(null);
     setPostMediaType('image');
     setPostMediaUrl(ASSETS.feedNightDrive);
+    onClose();
+  };
+
+  const handleStorySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if ((!storyNote.trim() && !storyFile) || isStoryUploading) return;
+
+    if (storyNote.trim() && onValidateText) {
+      if (!onValidateText(storyNote.trim(), 'Status mətni')) return;
+    }
+
+    let finalMediaUrl = storyPreviewUrl;
+    if (storyFile) {
+      const nsfwCheck = await inspectMediaFileForNsfw(storyFile);
+      if (!nsfwCheck.safe) {
+        const msg = nsfwCheck.reason || '18+ məzmunlu fayl bloklandı.';
+        setUploadError(msg);
+        onError?.(msg);
+        return;
+      }
+      if (isSupabaseConfigured) {
+        setIsStoryUploading(true);
+        setUploadError(null);
+        try {
+          finalMediaUrl = await uploadMediaToSupabaseStorage(storyFile, 'stories');
+        } catch (err) {
+          setIsStoryUploading(false);
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Fayl Supabase Storage-ə yüklənmədi.';
+          setUploadError(msg);
+          onError?.(msg);
+          return;
+        }
+        setIsStoryUploading(false);
+      }
+    }
+
+    onCreateStory?.({
+      noteText: storyNote.trim() || 'Yeni PulTok Statusu ✨',
+      mediaUrl: finalMediaUrl,
+      mediaType: storyMediaType,
+    });
+
+    setStoryNote('');
+    setStoryFile(null);
+    setStoryMediaType('image');
+    setStoryPreviewUrl(ASSETS.feedNightDrive);
     onClose();
   };
 
@@ -236,7 +322,8 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     onClose();
   };
 
-  const activeFilterMeta = REELS_FILTERS.find((f) => f.id === selectedFilter) || REELS_FILTERS[0];
+  const activePostFilterMeta = PULTOK_FILTERS.find((f) => f.id === selectedFilter) || PULTOK_FILTERS[0];
+  const activeStoryFilterMeta = PULTOK_FILTERS.find((f) => f.id === storyFilter) || PULTOK_FILTERS[0];
   const activeStickerMeta = STICKER_STYLES.find((s) => s.id === stickerStyle) || STICKER_STYLES[0];
 
   return (
@@ -257,10 +344,10 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-display text-sm sm:text-base font-black text-white tracking-wide">
-                  PulTok Creator Studio 2026
+                  PulTok Studio
                 </h2>
                 <span className="text-[10px] bg-gradient-to-r from-amber-400 to-yellow-300 text-black font-extrabold px-2 py-0.5 rounded-full">
-                  PRO REELS
+                  VIP
                 </span>
               </div>
             </div>
@@ -278,7 +365,19 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
               }`}
             >
               <Film className="w-3.5 h-3.5" />
-              <span>Reels / Post</span>
+              <span>Paylaşım (Video / Şəkil)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep('story')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                step === 'story'
+                  ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-lg'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Status (24s Video / Şəkil)</span>
             </button>
             <button
               type="button"
@@ -317,20 +416,29 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
         </div>
 
         {/* Mobile Tab Bar */}
-        <div className="flex sm:hidden items-center justify-around p-2 border-b border-purple-500/20 bg-black/40">
+        <div className="flex sm:hidden items-center justify-around p-2 border-b border-purple-500/20 bg-black/40 overflow-x-auto no-scrollbar gap-1">
           <button
             type="button"
             onClick={() => setStep('post')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold ${
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
               step === 'post' ? 'bg-purple-600 text-white' : 'text-slate-400'
             }`}
           >
-            Reels / Post
+            Paylaşım
+          </button>
+          <button
+            type="button"
+            onClick={() => setStep('story')}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
+              step === 'story' ? 'bg-amber-500 text-white' : 'text-slate-400'
+            }`}
+          >
+            Status (24s)
           </button>
           <button
             type="button"
             onClick={() => setStep('voice')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold ${
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
               step === 'voice' ? 'bg-violet-600 text-white' : 'text-slate-400'
             }`}
           >
@@ -339,16 +447,17 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
           <button
             type="button"
             onClick={() => setStep('live')}
-            className={`px-3 py-1 rounded-xl text-xs font-bold ${
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 ${
               step === 'live' ? 'bg-rose-600 text-white' : 'text-slate-400'
             }`}
           >
-            Canlı Yayım
+            Canlı
           </button>
         </div>
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto">
+          {/* STEP 1: POST CREATOR */}
           {step === 'post' && (
             <form onSubmit={handlePostSubmit} className="p-4 sm:p-6">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -362,24 +471,23 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                         loop
                         muted
                         playsInline
-                        className={`w-full h-full object-cover transition-all duration-300 ${activeFilterMeta.filterClass}`}
+                        className={`w-full h-full object-cover transition-all duration-300 ${activePostFilterMeta.filterClass}`}
                       />
                     ) : (
                       <img
                         src={postMediaUrl}
                         alt="Reels Preview"
                         referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover transition-all duration-300 ${activeFilterMeta.filterClass}`}
+                        className={`w-full h-full object-cover transition-all duration-300 ${activePostFilterMeta.filterClass}`}
                       />
                     )}
 
-                    {/* Gradient Overlay for Instagram/TikTok look */}
                     <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/70" />
 
                     {/* Top Watermark Badge */}
                     <div className="pointer-events-none absolute top-3 left-3 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] font-black text-amber-300 border border-amber-400/30 flex items-center gap-1 shadow-lg">
                       <Sparkles className="w-3 h-3 text-amber-400" />
-                      <span>9:16 REEL CANLI ÖNİZLƏMƏ</span>
+                      <span>9:16 PULTOK CANLI ÖNİZLƏMƏ</span>
                     </div>
 
                     {/* Overlay Text / Sticker Label */}
@@ -404,7 +512,6 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Quick Change Media overlay button */}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
@@ -452,7 +559,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                       ref={fileInputRef}
                       type="file"
                       accept="video/*,image/*"
-                      onChange={handleFileChange}
+                      onChange={handlePostFileChange}
                       className="hidden"
                     />
                     <button
@@ -478,14 +585,14 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                     </div>
                   )}
 
-                  {/* 1. Instagram / TikTok Color Filters */}
+                  {/* 1. PulTok Color Filters */}
                   <div>
                     <label className="block text-xs font-black text-purple-200 mb-1.5 flex items-center gap-1.5">
                       <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Rəng Filtrləri (Instagram / TikTok Style)</span>
+                      <span>PulTok Rəng Filtrləri</span>
                     </label>
                     <div className="grid grid-cols-5 gap-2">
-                      {REELS_FILTERS.map((f) => (
+                      {PULTOK_FILTERS.map((f) => (
                         <button
                           key={f.id}
                           type="button"
@@ -539,7 +646,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                     </div>
                   </div>
 
-                  {/* 3. Caption Textarea with WhatsApp EmojiPicker */}
+                  {/* 3. Caption Textarea with PulTok EmojiPicker */}
                   <div className="relative">
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-black text-purple-200">
@@ -561,7 +668,6 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                         className="w-full p-3 text-xs sm:text-sm text-white placeholder:text-slate-500 bg-transparent resize-none focus:outline-none"
                       />
 
-                      {/* Emoji Trigger Button Inside Textarea */}
                       <div className="flex items-center justify-between px-3 py-1.5 border-t border-white/10 bg-black/40 rounded-b-2xl">
                         <button
                           type="button"
@@ -573,13 +679,12 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                           }`}
                         >
                           <Smile className="w-4 h-4" />
-                          <span>Smayliklər (WhatsApp)</span>
+                          <span>PulTok Smayliklər</span>
                         </button>
                         <span className="text-[10px] text-slate-400">100+ Emojilər</span>
                       </div>
                     </div>
 
-                    {/* WhatsApp-Style Big Emoji Picker Popup */}
                     {isEmojiPickerOpen && (
                       <div className="absolute right-0 bottom-12 z-50">
                         <EmojiPicker
@@ -644,7 +749,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                     ) : (
                       <>
                         <ImagePlus className="w-5 h-5" />
-                        <span>İndi Paylaş (Publish to Feed)</span>
+                        <span>Paylaşımı Dərc Et (Publish)</span>
                       </>
                     )}
                   </button>
@@ -653,7 +758,186 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
             </form>
           )}
 
-          {/* Voice Room Tab */}
+          {/* STEP 2: 24-HOUR STORY (STATUS) CREATOR */}
+          {step === 'story' && (
+            <form onSubmit={handleStorySubmit} className="p-4 sm:p-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* 9:16 Story Preview */}
+                <div className="lg:col-span-5 flex flex-col items-center">
+                  <div className="relative w-full max-w-[280px] sm:max-w-[320px] aspect-[9/16] rounded-3xl overflow-hidden bg-black border-2 border-amber-400/40 shadow-2xl flex items-center justify-center group">
+                    {storyMediaType === 'video' ? (
+                      <video
+                        src={storyPreviewUrl}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className={`w-full h-full object-cover transition-all duration-300 ${activeStoryFilterMeta.filterClass}`}
+                      />
+                    ) : (
+                      <img
+                        src={storyPreviewUrl}
+                        alt="Story Preview"
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover transition-all duration-300 ${activeStoryFilterMeta.filterClass}`}
+                      />
+                    )}
+
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/70" />
+
+                    <div className="pointer-events-none absolute top-3 left-3 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full text-[10px] font-black text-amber-300 border border-amber-400/30 flex items-center gap-1 shadow-lg">
+                      <Clock className="w-3 h-3 text-amber-400" />
+                      <span>24 SAATLIQ STATUS ÖNİZLƏMƏ</span>
+                    </div>
+
+                    {storyNote.trim() && (
+                      <div className="pointer-events-none absolute bottom-4 inset-x-4">
+                        <div className="p-3 rounded-2xl bg-black/75 backdrop-blur-md border border-white/20 text-white text-xs font-bold text-center shadow-lg">
+                          {storyNote.trim()}
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => storyFileInputRef.current?.click()}
+                      className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center gap-2 transition-opacity cursor-pointer text-white font-bold text-xs"
+                    >
+                      <Upload className="w-6 h-6 text-amber-400 animate-bounce" />
+                      <span>Status Faylını Dəyişdir</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Story Controls */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div>
+                    <input
+                      ref={storyFileInputRef}
+                      type="file"
+                      accept="video/*,image/*"
+                      onChange={handleStoryFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => storyFileInputRef.current?.click()}
+                      className="w-full min-h-[52px] rounded-2xl border-2 border-dashed border-amber-400/50 bg-gradient-to-r from-amber-500/15 via-purple-900/20 to-amber-500/15 hover:border-amber-400 p-3 flex items-center justify-center gap-2.5 text-amber-300 font-black text-xs sm:text-sm cursor-pointer transition group shadow-md"
+                    >
+                      <Upload className="w-5 h-5 group-hover:scale-110 transition text-amber-400" />
+                      <span>
+                        {storyFile
+                          ? `Status Seçildi: ${storyFile.name}`
+                          : 'Status üçün Video və ya Şəkil Seç (Qalereya)'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Filter Selector for Story */}
+                  <div>
+                    <label className="block text-xs font-black text-amber-200 mb-1.5 flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Status Rəng Filtri</span>
+                    </label>
+                    <div className="grid grid-cols-5 gap-2">
+                      {PULTOK_FILTERS.map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setStoryFilter(f.id)}
+                          className={`py-2 px-1 rounded-xl text-xs font-black border text-center transition-all cursor-pointer ${
+                            storyFilter === f.id
+                              ? 'border-amber-400 bg-amber-400/20 text-amber-200 shadow-md scale-105'
+                              : 'border-white/10 bg-black/40 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {f.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Status Note input */}
+                  <div className="relative">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-black text-amber-200">
+                        Status Qeydi / Mətni (24 saatlıq)
+                      </label>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {storyNote.length}/140
+                      </span>
+                    </div>
+
+                    <div className="relative rounded-2xl border border-amber-400/30 bg-black/60 focus-within:border-amber-400 transition shadow-inner">
+                      <textarea
+                        rows={3}
+                        value={storyNote}
+                        onChange={(e) => setStoryNote(e.target.value)}
+                        placeholder="Statusunuz üçün maraqlı qeyd yazın... (Məs: Gözəl bir gün! ✨)"
+                        maxLength={140}
+                        className="w-full p-3 text-xs sm:text-sm text-white placeholder:text-slate-500 bg-transparent resize-none focus:outline-none"
+                      />
+
+                      <div className="flex items-center justify-between px-3 py-1.5 border-t border-white/10 bg-black/40 rounded-b-2xl">
+                        <button
+                          type="button"
+                          onClick={() => setIsStoryEmojiOpen((prev) => !prev)}
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition cursor-pointer ${
+                            isStoryEmojiOpen
+                              ? 'bg-amber-400 text-slate-950 font-black'
+                              : 'bg-white/10 text-amber-300 hover:bg-white/20'
+                          }`}
+                        >
+                          <Smile className="w-4 h-4" />
+                          <span>PulTok Smayliklər</span>
+                        </button>
+                        <span className="text-[10px] text-slate-400">140 simvol</span>
+                      </div>
+                    </div>
+
+                    {isStoryEmojiOpen && (
+                      <div className="absolute right-0 bottom-12 z-50">
+                        <EmojiPicker
+                          onSelectEmoji={(em) => {
+                            setStoryNote((prev) => `${prev}${em}`);
+                          }}
+                          onClose={() => setIsStoryEmojiOpen(false)}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 rounded-2xl bg-amber-400/10 border border-amber-400/25 flex items-start gap-2.5 text-xs text-amber-200">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      Bu status ana səhifədə dairəvi lentdə yerləşəcək və 24 saat sonra avtomatik olaraq silinəcəkdir.
+                    </span>
+                  </div>
+
+                  {/* Submit Story Button */}
+                  <button
+                    type="submit"
+                    disabled={isStoryUploading || (!storyNote.trim() && !storyFile)}
+                    className="w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-amber-500 via-rose-500 to-purple-600 hover:brightness-110 disabled:opacity-50 text-white font-black text-sm flex items-center justify-center gap-2 cursor-pointer shadow-2xl shadow-amber-500/30 transition active:scale-[0.99]"
+                  >
+                    {isStoryUploading ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin text-white" />
+                        <span>Status Storage-ə Yüklənir...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="w-5 h-5" />
+                        <span>Statusu İndi Paylaş (24 Saat)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* STEP 3: Voice Room */}
           {step === 'voice' && (
             <form onSubmit={handleVoiceSubmit} className="p-4 sm:p-6 space-y-4 max-w-xl mx-auto">
               <div>
@@ -725,7 +1009,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
             </form>
           )}
 
-          {/* Live Stream Tab */}
+          {/* STEP 4: Live Stream */}
           {step === 'live' && (
             <form onSubmit={handleLiveSubmit} className="p-4 sm:p-6 space-y-4 max-w-xl mx-auto">
               <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex items-center gap-3.5">
@@ -733,7 +1017,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                   <Radio className="w-6 h-6 animate-pulse" />
                 </div>
                 <div className="text-xs text-rose-200 leading-relaxed font-semibold">
-                  Canlı video yayımı birbaşa ön kameranız və mikrofonunuzla açılacaq. Instagram/TikTok AR maskaları və PK döyüşü aktivdir!
+                  Canlı video yayımı birbaşa ön kameranız və mikrofonunuzla açılacaq. PulTok AR maskaları və PK döyüşü aktivdir!
                 </div>
               </div>
 

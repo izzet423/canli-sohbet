@@ -1894,7 +1894,7 @@ export default function App() {
     };
   }, [publicProfileTarget, profile, safePlatformUsers, safePosts, inboxFriends]);
 
-  // Brief session check spinner (then opens directly in TikTok Guest Mode if unauthenticated)
+  // Brief session check spinner (then opens directly in PulTok Guest Mode if unauthenticated)
   if (authLoading) {
     return (
       <div className="min-h-[100dvh] w-full bg-[#090D18] text-white flex flex-col items-center justify-center gap-3 p-6">
@@ -3688,6 +3688,8 @@ export default function App() {
               posts={visibleFeedPosts}
               followingIds={safeFollowingIds}
               friends={inboxFriends}
+              stories={safeStories}
+              currentUser={profile || undefined}
               coins={activeProfile.coins}
               isGuest={isGuest}
               unreadNotificationsCount={unreadNotificationsCount}
@@ -3697,6 +3699,11 @@ export default function App() {
               youtubeTasks={safeYoutubeTasks}
               hideAds={isApkMode}
               initialPostId={focusPostId}
+              onOpenCreateStory={() => {
+                if (!requireAuth('Status paylaşmaq üçün daxil olun')) return;
+                setCreateInitialStep('story');
+                setIsCreateOpen(true);
+              }}
               onToggleLike={handleToggleLike}
               onToggleBookmark={handleToggleBookmark}
               onAddComment={handleAddComment}
@@ -4019,6 +4026,7 @@ export default function App() {
           initialStep={createInitialStep}
           onClose={() => setIsCreateOpen(false)}
           onCreatePost={handleCreatePost}
+          onCreateStory={handleUpdateMyStory}
           onCreateVoiceRoom={handleCreateVoiceRoom}
           onStartLiveStream={handleStartLiveStream}
           onValidateText={(text, label) =>
@@ -4226,7 +4234,7 @@ export default function App() {
         />
       </ErrorBoundary>
 
-      {/* WhatsApp-style Incoming Voice/Video Call Screen */}
+      {/* PulTok Incoming Voice/Video Call Screen */}
       {profile && (
         <ErrorBoundary
           fallbackTitle="Gələn zəng pəncərəsi bağlandı"

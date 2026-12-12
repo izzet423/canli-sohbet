@@ -1163,7 +1163,7 @@ export async function syncInsertRoomMessage(msg: RoomMessageInsert) {
   if (error) reportSupabaseError(error, 'room_messages.upsert');
 }
 
-// Notifications (TikTok Activity table)
+// Notifications (PulTok Activity table)
 function formatTimeAgo(isoDate?: string): string {
   if (!isoDate) return 'İndi';
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000));

@@ -9,7 +9,7 @@ import {
   Gem,
   Globe,
   Image as ImageIcon,
-  Instagram,
+  Link2,
   Loader2,
   Megaphone,
   Plus,
@@ -469,7 +469,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   VIP Cüzdan &amp; Qazanc
                 </h2>
                 <p className="text-[11px] text-slate-300">
-                  Hədiyyə gəlirlərinin 40%-i real çıxarış balansına yazılır
+                  Hədiyyə və canlı yayım gəlirləri birbaşa çıxarış balansına yazılır
                 </p>
               </div>
             </div>
@@ -499,7 +499,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="rounded-2xl border border-emerald-400/25 bg-black/30 p-3">
               <div className="flex items-center justify-between gap-1">
                 <p className="text-[11px] font-semibold text-slate-300">
-                  40% Qazanc
+                  Qazanc Balansı
                 </p>
                 <span className="text-[10px] font-mono-num font-bold text-cyan-300 inline-flex items-center gap-0.5">
                   <Gem className="w-3 h-3" />
@@ -767,12 +767,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div className="grid grid-cols-1 gap-2">
               <div className="flex items-center gap-2 rounded-xl bg-[#0B0F19] border border-white/12 px-3 min-h-[42px]">
-                <Instagram className="w-4 h-4 text-pink-400 shrink-0" />
+                <Link2 className="w-4 h-4 text-pink-400 shrink-0" />
                 <input
                   type="text"
                   value={instagramDraft}
                   onChange={(e) => setInstagramDraft(e.target.value)}
-                  placeholder="Instagram (@istifadeci və ya link)"
+                  placeholder="Sosial Hesab 1 (@istifadeci və ya link)"
                   className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
                 />
               </div>
@@ -783,7 +783,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="text"
                   value={tiktokDraft}
                   onChange={(e) => setTiktokDraft(e.target.value)}
-                  placeholder="TikTok (@istifadeci və ya link)"
+                  placeholder="Sosial Hesab 2 (@istifadeci və ya link)"
                   className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
                 />
               </div>

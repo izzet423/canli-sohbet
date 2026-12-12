@@ -1568,7 +1568,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           </div>
         )}
 
-        {/* Real-time Instagram / TikTok Color Filters & AR Mask Selector (Host Only) */}
+        {/* Real-time PulTok Color Filters & AR Mask Selector (Host Only) */}
         {canToggleBroadcastCam && isEffectsMenuOpen && (
           <div className="pointer-events-auto rounded-3xl bg-black/85 backdrop-blur-2xl border border-amber-400/40 p-3 shadow-2xl space-y-2.5">
             <div className="flex items-center justify-between px-1">

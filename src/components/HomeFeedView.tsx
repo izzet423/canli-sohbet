@@ -3,6 +3,8 @@ import {
   Bell,
   Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Coins,
   Copy,
   Disc3,
@@ -23,13 +25,22 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import type { FeedPost, InboxFriend, YouTubeTaskItem } from '../types/pultok';
+import type {
+  FeedPost,
+  InboxFriend,
+  StoryItem,
+  UserProfile,
+  YouTubeTaskItem,
+} from '../types/pultok';
+import { ASSETS } from '../data/seedData';
 import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface HomeFeedViewProps {
   posts: FeedPost[];
   followingIds: string[];
   friends?: InboxFriend[];
+  stories?: StoryItem[];
+  currentUser?: UserProfile;
   coins: number;
   isGuest?: boolean;
   unreadNotificationsCount?: number;
@@ -39,6 +50,7 @@ interface HomeFeedViewProps {
   youtubeTasks?: YouTubeTaskItem[];
   hideAds?: boolean;
   initialPostId?: string | null;
+  onOpenCreateStory?: () => void;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (postId: string) => void;
   onAddComment: (postId: string, text: string) => boolean | void;
@@ -73,6 +85,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   posts,
   followingIds,
   friends = [],
+  stories = [],
+  currentUser,
   coins,
   isGuest = false,
   unreadNotificationsCount = 0,
@@ -82,6 +96,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   youtubeTasks = [],
   hideAds = false,
   initialPostId = null,
+  onOpenCreateStory,
   onToggleLike,
   onToggleBookmark,
   onAddComment,
@@ -107,12 +122,19 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
   const [expandedCaptionIds, setExpandedCaptionIds] = useState<Record<string, boolean>>({});
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [activeStoryViewer, setActiveStoryViewer] = useState<StoryItem | null>(null);
+  const [storyLiked, setStoryLiked] = useState(false);
+  const [storyProgress, setStoryProgress] = useState(0);
+  const [isStoryPaused, setIsStoryPaused] = useState(false);
+  const [storyReplyText, setStoryReplyText] = useState('');
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
 
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
   const safeFriends = Array.isArray(friends) ? friends : [];
+  const safeStories = Array.isArray(stories) ? stories : [];
   const activeYoutubeTasks = (Array.isArray(youtubeTasks) ? youtubeTasks : []).filter(
     (t) => t && t.active !== false
   );
@@ -200,6 +222,53 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     setShareMenuPost(null);
   };
 
+  const handleNextStory = () => {
+    if (!activeStoryViewer) return;
+    const currentIndex = safeStories.findIndex((s) => s.id === activeStoryViewer.id);
+    if (currentIndex >= 0 && currentIndex < safeStories.length - 1) {
+      setActiveStoryViewer(safeStories[currentIndex + 1]);
+      setStoryProgress(0);
+      setStoryLiked(false);
+    } else {
+      setActiveStoryViewer(null);
+    }
+  };
+
+  const handlePrevStory = () => {
+    if (!activeStoryViewer) return;
+    const currentIndex = safeStories.findIndex((s) => s.id === activeStoryViewer.id);
+    if (currentIndex > 0) {
+      setActiveStoryViewer(safeStories[currentIndex - 1]);
+      setStoryProgress(0);
+      setStoryLiked(false);
+    }
+  };
+
+  const handleStoryReplySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeStoryViewer || !storyReplyText.trim()) return;
+    const targetUserId = activeStoryViewer.userId;
+    setActiveStoryViewer(null);
+    onOpenCreatorChat(targetUserId);
+    setStoryReplyText('');
+  };
+
+  useEffect(() => {
+    if (!activeStoryViewer || isStoryPaused) return;
+    setStoryProgress(0);
+    const interval = setInterval(() => {
+      setStoryProgress((prev) => {
+        if (prev >= 100) {
+          clearInterval(interval);
+          handleNextStory();
+          return 100;
+        }
+        return prev + 1.25;
+      });
+    }, 60);
+    return () => clearInterval(interval);
+  }, [activeStoryViewer?.id, isStoryPaused]);
+
   return (
     <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col items-center">
       {/* Top Floating Feed Switcher + APK + Wallet / Login Pill */}
@@ -274,9 +343,65 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         )}
       </div>
 
+      {/* Top Floating 24h Circular Status (Story) Strip */}
+      <div className="absolute top-[calc(50px+env(safe-area-inset-top))] left-0 right-0 z-20 px-3 py-1.5 flex items-center gap-3 overflow-x-auto no-scrollbar pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent">
+        {/* Add My Status Button */}
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenCreateStory) {
+              onOpenCreateStory();
+            }
+          }}
+          className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer focus:outline-none"
+        >
+          <div className="relative w-14 h-14 rounded-full p-[2px] bg-gradient-to-tr from-amber-400 via-yellow-300 to-amber-500 shadow-md group-hover:scale-105 transition-transform">
+            <img
+              src={currentUser?.avatarUrl || ASSETS.vipAvatar}
+              alt="Status Paylaş"
+              className="w-full h-full rounded-full object-cover border-2 border-black"
+            />
+            <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center font-black text-xs shadow-md border-2 border-black">
+              <Plus className="w-3 h-3 stroke-[3]" />
+            </span>
+          </div>
+          <span className="text-[10px] font-bold text-white/90 truncate max-w-[62px]">
+            Status Paylaş
+          </span>
+        </button>
+
+        {/* Stories from creators */}
+        {safeStories.map((story) => (
+          <button
+            key={story.id}
+            type="button"
+            onClick={() => {
+              setActiveStoryViewer(story);
+              setStoryLiked(false);
+              setStoryProgress(0);
+            }}
+            className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer focus:outline-none"
+          >
+            <div className="relative w-14 h-14 rounded-full p-[2.5px] bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 shadow-md group-hover:scale-105 transition-transform">
+              <img
+                src={story.avatarUrl || ASSETS.vipAvatar}
+                alt={story.userName}
+                className="w-full h-full rounded-full object-cover border-2 border-black"
+              />
+              {story.isOnline && (
+                <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-black" />
+              )}
+            </div>
+            <span className="text-[10px] font-bold text-white/90 truncate max-w-[62px]">
+              {story.userName || `@${story.username}`}
+            </span>
+          </button>
+        ))}
+      </div>
+
       {/* Slim Admin Announcement Strip (Hidden inside APK/standalone mode) */}
       {!hideAds && announcementBanner?.trim() && !bannerDismissed && (
-        <div className="absolute top-[calc(58px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg">
+        <div className="absolute top-[calc(138px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg">
           <Megaphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="truncate flex-1">{announcementBanner}</span>
           <button
@@ -895,6 +1020,167 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 <Send className="w-4 h-4" />
               </button>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Full-Screen 24-Hour Story Player Modal */}
+      {activeStoryViewer && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/95 flex flex-col justify-between select-none"
+          role="dialog"
+          aria-modal="true"
+        >
+          {/* Top Progress & Header Bar */}
+          <div className="pt-[max(14px,env(safe-area-inset-top))] px-4 space-y-2 z-20 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
+            {/* Story Progress Bar */}
+            <div className="w-full h-1 bg-white/20 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all duration-75 ease-linear rounded-full"
+                style={{ width: `${Math.min(100, Math.max(0, storyProgress))}%` }}
+              />
+            </div>
+
+            {/* Author info & Close button */}
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div
+                onClick={() => {
+                  const uid = activeStoryViewer.userId;
+                  setActiveStoryViewer(null);
+                  openCreatorProfile(uid, activeStoryViewer.userName);
+                }}
+                className="flex items-center gap-2.5 cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-full p-[1.5px] bg-gradient-to-tr from-amber-400 to-yellow-300">
+                  <img
+                    src={activeStoryViewer.avatarUrl || ASSETS.vipAvatar}
+                    alt={activeStoryViewer.userName}
+                    className="w-full h-full rounded-full object-cover border border-black"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-extrabold text-white">
+                      {activeStoryViewer.userName}
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-bold border border-amber-400/30">
+                      24s Status
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-white/70">
+                    @{activeStoryViewer.username}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveStoryViewer(null)}
+                  className="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer hover:bg-black/75 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Center Story Content & Tap Navigation */}
+          <div
+            className="relative flex-1 w-full max-w-lg mx-auto flex items-center justify-center overflow-hidden my-auto"
+            onMouseDown={() => setIsStoryPaused(true)}
+            onMouseUp={() => setIsStoryPaused(false)}
+            onTouchStart={() => setIsStoryPaused(true)}
+            onTouchEnd={() => setIsStoryPaused(false)}
+          >
+            {/* Left/Right navigation tap zones */}
+            <button
+              type="button"
+              onClick={handlePrevStory}
+              aria-label="Əvvəlki status"
+              className="absolute left-0 inset-y-0 w-1/3 z-10 cursor-pointer focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleNextStory}
+              aria-label="Növbəti status"
+              className="absolute right-0 inset-y-0 w-1/3 z-10 cursor-pointer focus:outline-none"
+            />
+
+            {/* Media rendering */}
+            {activeStoryViewer.mediaType === 'video' ||
+            activeStoryViewer.mediaUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? (
+              <video
+                src={activeStoryViewer.mediaUrl}
+                autoPlay
+                playsInline
+                loop
+                className="w-full h-full max-h-[75dvh] object-contain"
+              />
+            ) : activeStoryViewer.mediaUrl ? (
+              <img
+                src={activeStoryViewer.mediaUrl}
+                alt={activeStoryViewer.userName}
+                className="w-full h-full max-h-[75dvh] object-contain rounded-xl"
+              />
+            ) : (
+              /* Text note card when no media */
+              <div className="w-[88%] aspect-[9/16] max-h-[65dvh] rounded-3xl bg-gradient-to-br from-amber-600/30 via-purple-900/40 to-slate-900 border border-amber-400/30 p-8 flex flex-col items-center justify-center text-center shadow-2xl backdrop-blur-md">
+                <Sparkles className="w-10 h-10 text-amber-400 mb-4 animate-bounce" />
+                <p className="font-display text-xl sm:text-2xl font-black text-white leading-relaxed">
+                  "{activeStoryViewer.noteText}"
+                </p>
+                <span className="mt-4 text-xs text-amber-300 font-bold uppercase tracking-wider">
+                  PulTok 24s Status
+                </span>
+              </div>
+            )}
+
+            {/* Text Note Banner Overlay if media + text */}
+            {activeStoryViewer.mediaUrl && activeStoryViewer.noteText && (
+              <div className="absolute bottom-4 left-4 right-4 z-20 mx-auto max-w-sm rounded-2xl bg-black/75 backdrop-blur-md border border-white/15 px-4 py-2.5 text-center text-white text-xs sm:text-sm font-semibold shadow-2xl">
+                {activeStoryViewer.noteText}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Interactive Reply Bar */}
+          <div className="pb-[max(16px,env(safe-area-inset-bottom))] px-4 pt-2 bg-gradient-to-t from-black via-black/70 to-transparent z-20">
+            <div className="max-w-md mx-auto flex items-center gap-2">
+              <form
+                onSubmit={handleStoryReplySubmit}
+                className="flex-1 flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={storyReplyText}
+                  onChange={(e) => setStoryReplyText(e.target.value)}
+                  placeholder="Statusa cavab yaz..."
+                  className="flex-1 min-h-[44px] rounded-full bg-white/10 border border-white/20 px-4 text-xs sm:text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!storyReplyText.trim()}
+                  className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors shadow-lg"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+
+              {/* Like / Heart Reaction */}
+              <button
+                type="button"
+                onClick={() => setStoryLiked((prev) => !prev)}
+                className={`min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center cursor-pointer transition-transform active:scale-125 ${
+                  storyLiked
+                    ? 'bg-rose-500/20 border-rose-500 text-rose-500'
+                    : 'bg-white/10 border-white/20 text-white hover:text-rose-400'
+                }`}
+              >
+                <Heart
+                  className={`w-5 h-5 ${storyLiked ? 'fill-rose-500 text-rose-500 animate-ping-once' : ''}`}
+                />
+              </button>
+            </div>
           </div>
         </div>
       )}

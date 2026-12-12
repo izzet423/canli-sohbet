@@ -873,7 +873,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           }}
         />
 
-        {/* WhatsApp-Style Fullscreen Image Lightbox */}
+        {/* PulTok Fullscreen Image Lightbox */}
         {lightboxImageUrl && (
           <div
             onClick={() => setLightboxImageUrl(null)}
@@ -908,7 +908,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
     );
   }
 
-  // TikTok Direct Messages List View
+  // PulTok Direct Messages List View
   return (
     <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-white pb-24 md:pb-8">
       <header className="sticky top-0 z-20 bg-[#0B0F19]/92 backdrop-blur-lg border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
