@@ -63,23 +63,25 @@ const LIVE_CHAT_EMOJIS = [
   '🥰',
 ];
 
-type LiveBeautyEffectId =
+export type LiveColorFilterId =
   | 'none'
-  | 'natural_glow'
+  | 'natural_beauty'
   | 'golden_sun'
-  | 'neon_night'
+  | 'cyber_neon'
+  | 'vintage'
   | 'bw'
-  | 'heart_crown'
-  | 'rose_rain'
-  | 'cyber_fire'
-  | 'star_dust'
-  | 'cyber_gold'
-  | 'emerald_magic'
-  | 'cosmic_aurora'
-  | 'galaxy_neon';
+  | 'cool_blue';
 
-const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
-  id: LiveBeautyEffectId;
+export type LiveMaskEffectId =
+  | 'none'
+  | 'crown'
+  | 'hearts'
+  | 'wings'
+  | 'stars'
+  | 'fire';
+
+const LIVE_COLOR_FILTERS: ReadonlyArray<{
+  id: LiveColorFilterId;
   label: string;
   badge: string;
   filterClass: string;
@@ -93,82 +95,60 @@ const LIVE_BEAUTY_EFFECTS: ReadonlyArray<{
     swatchClass: 'from-slate-600 to-slate-800',
   },
   {
-    id: 'natural_glow',
-    label: 'Təbii Parıltı',
+    id: 'natural_beauty',
+    label: 'Təbii Gözəllik',
     badge: '✨',
-    filterClass: 'brightness-110 contrast-[1.03] saturate-110',
-    swatchClass: 'from-rose-300 via-amber-200 to-pink-300',
+    filterClass: 'brightness-110 contrast-[1.03] saturate-110 blur-[0.25px]',
+    swatchClass: 'from-rose-300 via-pink-200 to-amber-200',
   },
   {
     id: 'golden_sun',
     label: 'Qızılı Günəş',
     badge: '☀️',
-    filterClass: 'brightness-110 sepia-[0.26] saturate-150 contrast-105',
+    filterClass: 'brightness-110 sepia-[0.32] saturate-160 contrast-105',
     swatchClass: 'from-amber-400 via-orange-400 to-yellow-300',
   },
   {
-    id: 'neon_night',
-    label: 'Neon Kiber',
+    id: 'cyber_neon',
+    label: 'Kiber Neon',
     badge: '⚡',
-    filterClass: 'brightness-105 contrast-125 saturate-150 -hue-rotate-15',
+    filterClass: 'brightness-110 contrast-125 saturate-180 hue-rotate-15',
     swatchClass: 'from-fuchsia-500 via-violet-500 to-cyan-400',
+  },
+  {
+    id: 'vintage',
+    label: 'Vintage',
+    badge: '🎞️',
+    filterClass: 'sepia-[0.45] contrast-115 brightness-95 saturate-110',
+    swatchClass: 'from-amber-700 via-yellow-600 to-stone-800',
   },
   {
     id: 'bw',
     label: 'Ağ-Qara',
-    badge: '🎞️',
-    filterClass: 'grayscale contrast-125 brightness-105',
+    badge: '🖤',
+    filterClass: 'grayscale contrast-130 brightness-105',
     swatchClass: 'from-zinc-200 via-zinc-500 to-zinc-900',
   },
   {
-    id: 'heart_crown',
-    label: 'Qızılı Tac',
-    badge: '👑',
-    filterClass: 'brightness-110 saturate-115',
-    swatchClass: 'from-pink-500 via-rose-400 to-amber-300',
+    id: 'cool_blue',
+    label: 'Soyuq Mavi',
+    badge: '❄️',
+    filterClass: 'brightness-105 contrast-110 saturate-125 -hue-rotate-30',
+    swatchClass: 'from-sky-400 via-cyan-500 to-blue-600',
   },
-  {
-    id: 'rose_rain',
-    label: 'Ürək Yağışı',
-    badge: '💖',
-    filterClass: 'brightness-112 saturate-125 contrast-105',
-    swatchClass: 'from-rose-500 via-pink-400 to-red-500',
-  },
-  {
-    id: 'cyber_fire',
-    label: 'Alov Efekti',
-    badge: '🔥',
-    filterClass: 'brightness-110 saturate-140 sepia-[0.15]',
-    swatchClass: 'from-orange-500 via-amber-500 to-red-600',
-  },
-  {
-    id: 'star_dust',
-    label: 'Ulduz Tozu',
-    badge: '🌟',
-    filterClass: 'brightness-115 contrast-110 saturate-110',
-    swatchClass: 'from-yellow-300 via-amber-200 to-sky-300',
-  },
-  {
-    id: 'cyber_gold',
-    label: 'Kiber Qızıl',
-    badge: '🪙',
-    filterClass: 'brightness-108 sepia-[0.35] saturate-160 contrast-110',
-    swatchClass: 'from-amber-300 via-yellow-500 to-amber-700',
-  },
-  {
-    id: 'emerald_magic',
-    label: 'Zümrüd Sehr',
-    badge: '🌿',
-    filterClass: 'brightness-108 hue-rotate-[35deg] saturate-140',
-    swatchClass: 'from-emerald-400 via-teal-500 to-cyan-600',
-  },
-  {
-    id: 'cosmic_aurora',
-    label: 'Kosmik Şəfəq',
-    badge: '🌌',
-    filterClass: 'brightness-105 hue-rotate-[210deg] saturate-150 contrast-115',
-    swatchClass: 'from-indigo-600 via-purple-500 to-pink-500',
-  },
+];
+
+const LIVE_MASKS: ReadonlyArray<{
+  id: LiveMaskEffectId;
+  label: string;
+  emoji: string;
+}> = [
+  { id: 'none', label: 'Maskasız', emoji: '○' },
+  { id: 'crown', label: 'Qızılı Kral Tacı', emoji: '👑' },
+  { id: 'hearts', label: 'Uçan Qırmızı Ürəklər', emoji: '💖' },
+  { id: 'wings', label: 'Neon Qanadlar', emoji: '🪽' },
+  { id: 'stars', label: 'Parıltılı Ulduz Yağışı', emoji: '✨' },
+  { id: 'fire', label: 'Alov Çərçivəsi', emoji: '🔥' },
 ];
 
 interface LiveStreamScreenProps {
@@ -230,8 +210,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [cameraOn, setCameraOn] = useState(isInitialHost);
   const [micOn, setMicOn] = useState(isInitialHost);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
-  const [activeBeautyEffect, setActiveBeautyEffect] =
-    useState<LiveBeautyEffectId>('none');
+  const [activeColorFilter, setActiveColorFilter] =
+    useState<LiveColorFilterId>('none');
+  const [activeMask, setActiveMask] = useState<LiveMaskEffectId>('none');
+  const [effectsDrawerTab, setEffectsDrawerTab] =
+    useState<'filters' | 'masks'>('filters');
   const [isEffectsMenuOpen, setIsEffectsMenuOpen] = useState(false);
   const [isLiveEmojiOpen, setIsLiveEmojiOpen] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -515,13 +498,27 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         } else {
           setPkState(null);
         }
-      } else if (m.text.startsWith('__LIVE_EFFECT__:')) {
+      } else if (
+        m.text.startsWith('__LIVE_EFFECT__:') ||
+        m.text.startsWith('__LIVE_COLOR__:')
+      ) {
         if (processedControlIdsRef.current.has(m.id)) continue;
         processedControlIdsRef.current.add(m.id);
-        const rawEffect = m.text.replace('__LIVE_EFFECT__:', '').trim();
-        const matched = LIVE_BEAUTY_EFFECTS.find((ef) => ef.id === rawEffect);
+        const rawEffect = m.text
+          .replace('__LIVE_EFFECT__:', '')
+          .replace('__LIVE_COLOR__:', '')
+          .trim();
+        const matched = LIVE_COLOR_FILTERS.find((ef) => ef.id === rawEffect);
         if (matched) {
-          setActiveBeautyEffect(matched.id);
+          setActiveColorFilter(matched.id);
+        }
+      } else if (m.text.startsWith('__LIVE_MASK__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        const rawMask = m.text.replace('__LIVE_MASK__:', '').trim();
+        const matched = LIVE_MASKS.find((mk) => mk.id === rawMask);
+        if (matched) {
+          setActiveMask(matched.id);
         }
       }
     }
@@ -653,131 +650,103 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stream.id, currentUser.id, currentUser.fullName]);
 
+  // 1. Mandatory instant camera acquisition on mount and on facingMode/camera toggle
   useEffect(() => {
-    if (!useZegoLive || !canToggleBroadcastCam) {
-      setZegoHostHasCam(false);
-      setZegoHostProbeDone(true);
-      return;
-    }
-    let cancelled = false;
-    setZegoHostProbeDone(false);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setZegoHostHasCam(false);
-      setZegoHostProbeDone(true);
-      return;
-    }
-    navigator.mediaDevices
-      .getUserMedia({ video: true, audio: true })
-      .then((media) => {
-        media.getTracks().forEach((t) => t.stop());
-        if (!cancelled) {
-          setZegoHostHasCam(true);
-          setZegoHostProbeDone(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setZegoHostHasCam(false);
-          setZegoHostProbeDone(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [useZegoLive, canToggleBroadcastCam]);
-
-  // Start fallback camera + mic preview when ZegoPrebuiltStage is unavailable (silently catching getUserMedia errors)
-  useEffect(() => {
-    if (useZegoLive || !canToggleBroadcastCam || !cameraOn) {
+    if (!canToggleBroadcastCam || !cameraOn) {
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
       }
       setCameraReady(false);
-      setIsSimulatedCam(false);
       return;
     }
 
-    let cancelled = false;
+    let isCancelled = false;
 
-    if (navigator.mediaDevices?.getUserMedia) {
-      const acquireStream = async () => {
+    const startDirectCamera = async () => {
+      // Ensure any previous tracks are stopped before acquiring new ones (especially on flip)
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+      }
+
+      if (navigator.mediaDevices?.getUserMedia) {
         try {
-          return await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: cameraFacing },
-            audio: true,
-          });
-        } catch {
+          let stream: MediaStream | null = null;
           try {
-            return await navigator.mediaDevices.getUserMedia({
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: cameraFacing },
+              audio: true,
+            });
+          } catch {
+            // Audio error or mic in use: fallback to video only
+            stream = await navigator.mediaDevices.getUserMedia({
               video: { facingMode: cameraFacing },
               audio: false,
             });
-          } catch {
-            return null;
+          }
+
+          if (isCancelled) {
+            stream?.getTracks().forEach((t) => t.stop());
+            return;
+          }
+
+          if (stream) {
+            mediaStreamRef.current = stream;
+            stream.getAudioTracks().forEach((t) => {
+              t.enabled = micOnRef.current;
+            });
+
+            if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+              void videoRef.current.play().catch(() => {});
+            }
+            setCameraReady(true);
+            setIsSimulatedCam(false);
+          } else {
+            setCameraReady(false);
+            setIsSimulatedCam(true);
+          }
+        } catch {
+          if (!isCancelled) {
+            setCameraReady(false);
+            setIsSimulatedCam(true);
           }
         }
-      };
+      } else {
+        setCameraReady(false);
+        setIsSimulatedCam(true);
+      }
+    };
 
-      acquireStream()
-        .then((media) => {
-          if (cancelled) {
-            if (media) media.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          if (!media) {
-            setCameraReady(false);
-            setIsSimulatedCam(true);
-            return;
-          }
-          media.getAudioTracks().forEach((t) => {
-            t.enabled = micOnRef.current;
-          });
-          mediaStreamRef.current = media;
-          if (videoRef.current) {
-            videoRef.current.srcObject = media;
-            void videoRef.current.play().catch(() => {});
-          }
-          setCameraReady(true);
-          setIsSimulatedCam(false);
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setCameraReady(false);
-            setIsSimulatedCam(true);
-          }
-        });
-    } else {
-      setCameraReady(false);
-      setIsSimulatedCam(true);
-    }
+    void startDirectCamera();
 
     return () => {
-      cancelled = true;
+      isCancelled = true;
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
       }
     };
-  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraFacing]);
+  }, [canToggleBroadcastCam, cameraOn, cameraFacing]);
 
-  // Toggle fallback microphone audio track cleanly without restarting camera
+  // Synchronize video element with stream when re-mounting or element becomes ready
+  useEffect(() => {
+    if (canToggleBroadcastCam && cameraOn && mediaStreamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== mediaStreamRef.current) {
+        videoRef.current.srcObject = mediaStreamRef.current;
+        void videoRef.current.play().catch(() => {});
+      }
+    }
+  });
+
+  // Toggle microphone audio track cleanly without restarting camera
   useEffect(() => {
     if (!mediaStreamRef.current) return;
     mediaStreamRef.current.getAudioTracks().forEach((track) => {
       track.enabled = micOn;
     });
   }, [micOn]);
-
-  useEffect(() => {
-    if (useZegoLive || !canToggleBroadcastCam || !cameraOn || !cameraReady) return;
-    const el = videoRef.current;
-    const activeStream = mediaStreamRef.current;
-    if (el && activeStream) {
-      el.srcObject = activeStream;
-      void el.play().catch(() => {});
-    }
-  }, [useZegoLive, canToggleBroadcastCam, cameraOn, cameraReady, pkState?.active]);
 
   // Challenger camera stream when a viewer joins right PK slot
   useEffect(() => {
@@ -1054,14 +1023,14 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     return true;
   };
 
-  const activeEffectMeta =
-    LIVE_BEAUTY_EFFECTS.find((ef) => ef.id === activeBeautyEffect) ||
-    LIVE_BEAUTY_EFFECTS[0];
+  const activeColorFilterMeta =
+    LIVE_COLOR_FILTERS.find((ef) => ef.id === activeColorFilter) ||
+    LIVE_COLOR_FILTERS[0];
 
-  const handleSelectBeautyEffect = (effectId: LiveBeautyEffectId) => {
-    setActiveBeautyEffect(effectId);
+  const handleSelectColorFilter = (filterId: LiveColorFilterId) => {
+    setActiveColorFilter(filterId);
     if (isSupabaseConfigured && canToggleBroadcastCam) {
-      const ctrlId = `lef_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      const ctrlId = `lcol_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
       processedControlIdsRef.current.add(ctrlId);
       void syncInsertRoomMessage({
         id: ctrlId,
@@ -1069,122 +1038,187 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         sender_id: currentUser.id,
         sender_name: currentUser.fullName,
         msg_type: 'system',
-        text: `__LIVE_EFFECT__:${effectId}`,
+        text: `__LIVE_COLOR__:${filterId}`,
       });
     }
   };
 
-  const renderBeautyFrameOverlay = () => {
-    if (activeBeautyEffect === 'natural_glow' || activeBeautyEffect === 'star_dust') {
-      return (
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-rose-300/12 via-amber-100/8 to-transparent shadow-[inset_0_0_70px_rgba(255,228,230,0.18)]" />
-      );
+  const handleSelectMask = (maskId: LiveMaskEffectId) => {
+    setActiveMask(maskId);
+    if (isSupabaseConfigured && canToggleBroadcastCam) {
+      const ctrlId = `lmsk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+      processedControlIdsRef.current.add(ctrlId);
+      void syncInsertRoomMessage({
+        id: ctrlId,
+        room_id: stream.id,
+        sender_id: currentUser.id,
+        sender_name: currentUser.fullName,
+        msg_type: 'system',
+        text: `__LIVE_MASK__:${maskId}`,
+      });
     }
-    if (activeBeautyEffect === 'golden_sun' || activeBeautyEffect === 'cyber_gold') {
+  };
+
+  const renderMaskOverlay = () => {
+    if (activeMask === 'crown') {
       return (
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.28),transparent_62%)] shadow-[inset_0_0_80px_rgba(245,158,11,0.22)]" />
-      );
-    }
-    if (activeBeautyEffect === 'neon_night' || activeBeautyEffect === 'cyber_fire' || activeBeautyEffect === 'galaxy_neon') {
-      return (
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-fuchsia-600/20 via-transparent to-cyan-400/25 shadow-[inset_0_0_65px_rgba(34,211,238,0.25)]" />
-      );
-    }
-    if (activeBeautyEffect === 'heart_crown' || activeBeautyEffect === 'rose_rain') {
-      return (
-        <div className="pointer-events-none absolute inset-0 border-[3px] border-amber-300/60 shadow-[inset_0_0_60px_rgba(244,63,94,0.35)] overflow-hidden">
-          <div className="absolute top-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-rose-500/75 via-amber-400/80 to-rose-500/75 border border-amber-200/80 text-white text-[11px] font-black shadow-lg">
-            <span>👑</span>
-            <span>VIP 2026 LIVE STREAM</span>
-            <span>💖</span>
+        <div className="pointer-events-none absolute inset-0 overflow-hidden flex flex-col items-center">
+          <div className="relative mt-12 sm:mt-16 flex flex-col items-center animate-bounce">
+            <div className="relative">
+              <span className="text-6xl sm:text-7xl filter drop-shadow-[0_0_30px_rgba(251,191,36,1)] animate-pulse">
+                👑
+              </span>
+              <span className="absolute -top-3 -right-3 text-2xl animate-spin text-amber-200">✨</span>
+              <span className="absolute -bottom-2 -left-3 text-xl animate-ping text-yellow-300">⭐</span>
+            </div>
+            <div className="mt-1 px-3 py-0.5 rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-slate-950 font-black text-[10px] shadow-lg border border-yellow-200 uppercase tracking-widest">
+              VIP KRAL TACI
+            </div>
           </div>
-          <span className="absolute top-24 left-5 text-2xl animate-bounce">💖</span>
-          <span className="absolute top-28 right-6 text-2xl animate-pulse">✨</span>
-          <span className="absolute bottom-32 left-6 text-xl animate-pulse">💘</span>
-          <span className="absolute bottom-36 right-7 text-2xl animate-bounce">👑</span>
         </div>
       );
     }
-    if (activeBeautyEffect === 'emerald_magic' || activeBeautyEffect === 'cosmic_aurora') {
+
+    if (activeMask === 'hearts') {
       return (
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-emerald-500/15 via-transparent to-indigo-500/15 shadow-[inset_0_0_80px_rgba(16,185,129,0.25)]" />
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {[
+            { left: '10%', delay: '0s', size: 'text-3xl' },
+            { left: '25%', delay: '1.2s', size: 'text-4xl' },
+            { left: '45%', delay: '0.5s', size: 'text-2xl' },
+            { left: '65%', delay: '1.8s', size: 'text-5xl' },
+            { left: '80%', delay: '0.8s', size: 'text-3xl' },
+            { left: '92%', delay: '1.4s', size: 'text-4xl' },
+          ].map((h, i) => (
+            <div
+              key={i}
+              style={{ left: h.left, animationDelay: h.delay }}
+              className={`absolute bottom-0 ${h.size} animate-mask-float-up text-rose-500 filter drop-shadow-[0_0_20px_rgba(244,63,94,0.9)]`}
+            >
+              💖
+            </div>
+          ))}
+          <div className="absolute inset-0 bg-gradient-to-t from-rose-600/15 via-transparent to-pink-500/10 shadow-[inset_0_0_80px_rgba(244,63,94,0.25)]" />
+        </div>
       );
     }
+
+    if (activeMask === 'wings') {
+      return (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-between px-3 sm:px-8">
+          <div className="text-7xl sm:text-8xl scale-x-[-1] animate-pulse filter drop-shadow-[0_0_35px_rgba(217,70,239,0.95)] opacity-90">
+            🪽
+          </div>
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-40 bg-gradient-to-r from-fuchsia-600/15 via-cyan-400/10 to-fuchsia-600/15 blur-3xl pointer-events-none" />
+          <div className="text-7xl sm:text-8xl animate-pulse filter drop-shadow-[0_0_35px_rgba(34,211,238,0.95)] opacity-90">
+            🪽
+          </div>
+        </div>
+      );
+    }
+
+    if (activeMask === 'stars') {
+      return (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {[
+            { left: '15%', delay: '0s', em: '✨' },
+            { left: '30%', delay: '0.8s', em: '⭐' },
+            { left: '50%', delay: '1.5s', em: '🌟' },
+            { left: '70%', delay: '0.4s', em: '✨' },
+            { left: '88%', delay: '1.9s', em: '💫' },
+          ].map((s, idx) => (
+            <div
+              key={idx}
+              style={{ left: s.left, animationDelay: s.delay }}
+              className="absolute -top-8 text-3xl animate-mask-fall-star filter drop-shadow-[0_0_20px_rgba(251,191,36,0.95)]"
+            >
+              {s.em}
+            </div>
+          ))}
+          <div className="absolute inset-0 bg-gradient-to-b from-amber-300/15 via-transparent to-purple-600/15 shadow-[inset_0_0_70px_rgba(251,191,36,0.25)]" />
+        </div>
+      );
+    }
+
+    if (activeMask === 'fire') {
+      return (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden border-4 border-amber-500/80 shadow-[inset_0_0_90px_rgba(239,68,68,0.6)]">
+          <div className="absolute inset-0 bg-gradient-to-t from-orange-600/25 via-transparent to-red-600/20 animate-pulse" />
+          <div className="absolute bottom-3 inset-x-0 flex justify-around text-3xl sm:text-4xl animate-bounce">
+            <span>🔥</span><span>⚡</span><span>🔥</span><span>⚡</span><span>🔥</span>
+          </div>
+          <div className="absolute top-3 inset-x-0 flex justify-around text-2xl opacity-80">
+            <span>🔥</span><span>🔥</span><span>🔥</span>
+          </div>
+        </div>
+      );
+    }
+
     return null;
   };
 
   const renderLeftBroadcasterMedia = () => {
-    const mediaElement = (() => {
-      if (useZegoLive) {
-        return zegoHostProbeDone ? (
+    // When current user is host broadcasting: camera is directly and immediately active via videoRef
+    if (canToggleBroadcastCam) {
+      return (
+        <div className="relative w-full h-full overflow-hidden bg-black">
+          {cameraOn && !isSimulatedCam ? (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              className={`w-full h-full object-cover transition-all duration-300 ${activeColorFilterMeta.filterClass} ${
+                cameraFacing === 'user' ? 'scale-x-[-1]' : ''
+              }`}
+            />
+          ) : (
+            <SimulatedCameraFeed
+              avatarUrl={
+                stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl
+              }
+              name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
+              variant="fullscreen"
+            />
+          )}
+          {renderMaskOverlay()}
+        </div>
+      );
+    }
+
+    // For viewers watching the stream
+    if (useZegoLive) {
+      return (
+        <div className="relative w-full h-full overflow-hidden bg-black">
           <ZegoPrebuiltStage
             mode="live"
             roomId={stream.id}
             userId={currentUser.id}
             userName={currentUser.fullName}
             userAvatarUrl={currentUser.avatarUrl}
-            isHost={canToggleBroadcastCam}
-            initialMicOn={canToggleBroadcastCam}
-            initialCameraOn={canToggleBroadcastCam && zegoHostHasCam}
-            cameraFacing={cameraFacing}
-            showBottomControls={canToggleBroadcastCam}
+            isHost={false}
+            initialMicOn={false}
+            initialCameraOn={false}
+            showBottomControls={false}
             onLeaveRoom={onExit}
             onFallback={() => setZegoFailed(true)}
           />
-        ) : (
-          <img
-            src={stream.coverUrl}
-            alt={stream.title}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover opacity-50"
-          />
-        );
-      }
+          <div className={`pointer-events-none absolute inset-0 ${activeColorFilterMeta.filterClass}`} />
+          {renderMaskOverlay()}
+        </div>
+      );
+    }
 
-      if (canToggleBroadcastCam && cameraOn && cameraReady) {
-        return (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            className={`w-full h-full object-cover ${
-              cameraFacing === 'user' ? 'scale-x-[-1]' : ''
-            }`}
-          />
-        );
-      }
-
-      if (canToggleBroadcastCam && cameraOn && isSimulatedCam) {
-        return (
-          <SimulatedCameraFeed
-            avatarUrl={
-              stream.isHostSelf ? currentUser.avatarUrl : stream.hostAvatarUrl
-            }
-            name={stream.isHostSelf ? currentUser.fullName : stream.hostName}
-            variant="fullscreen"
-          />
-        );
-      }
-
-      return (
+    return (
+      <div className="relative w-full h-full overflow-hidden bg-black">
         <img
           src={stream.coverUrl}
           alt={stream.title}
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className={`w-full h-full object-cover transition-all duration-300 ${activeColorFilterMeta.filterClass}`}
         />
-      );
-    })();
-
-    return (
-      <div className="relative w-full h-full overflow-hidden">
-        <div
-          className={`w-full h-full transition-all duration-300 ${activeEffectMeta.filterClass}`}
-        >
-          {mediaElement}
-        </div>
-        {renderBeautyFrameOverlay()}
+        {renderMaskOverlay()}
       </div>
     );
   };
@@ -1534,47 +1568,99 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           </div>
         )}
 
-        {/* Real-time Beauty & Visual Effects Selector Bar (Host Only) */}
+        {/* Real-time Instagram / TikTok Color Filters & AR Mask Selector (Host Only) */}
         {canToggleBroadcastCam && isEffectsMenuOpen && (
-          <div className="pointer-events-auto rounded-2xl bg-black/75 backdrop-blur-xl border border-amber-300/35 p-2.5 shadow-2xl">
-            <div className="flex items-center justify-between mb-2 px-1">
-              <span className="text-[11px] font-extrabold text-amber-200 inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Gözəllik və Vizual Effektlər</span>
-              </span>
+          <div className="pointer-events-auto rounded-3xl bg-black/85 backdrop-blur-2xl border border-amber-400/40 p-3 shadow-2xl space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              {/* Tab Selector: Filters vs Masks */}
+              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEffectsDrawerTab('filters')}
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
+                    effectsDrawerTab === 'filters'
+                      ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-md'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  🎨 Rəng Filtrləri
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEffectsDrawerTab('masks')}
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
+                    effectsDrawerTab === 'masks'
+                      ? 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-md'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  🎭 Canlı Maskalar
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => setIsEffectsMenuOpen(false)}
                 aria-label="Effektləri bağla"
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer transition"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {LIVE_BEAUTY_EFFECTS.map((ef) => {
-                const isSelected = activeBeautyEffect === ef.id;
-                return (
-                  <button
-                    key={ef.id}
-                    type="button"
-                    onClick={() => handleSelectBeautyEffect(ef.id)}
-                    className={`shrink-0 flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold cursor-pointer transition-all ${
-                      isSelected
-                        ? 'bg-amber-400/20 border-amber-400 text-amber-200 shadow'
-                        : 'bg-white/8 border-white/12 text-slate-200 hover:bg-white/15'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-full bg-gradient-to-tr ${ef.swatchClass} flex items-center justify-center text-xs shadow-inner border border-white/30`}
+
+            {/* Tab 1: Color & Beauty Filters */}
+            {effectsDrawerTab === 'filters' && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {LIVE_COLOR_FILTERS.map((ef) => {
+                  const isSelected = activeColorFilter === ef.id;
+                  return (
+                    <button
+                      key={ef.id}
+                      type="button"
+                      onClick={() => handleSelectColorFilter(ef.id)}
+                      className={`shrink-0 flex flex-col items-center gap-1 px-3 py-1.5 rounded-2xl border text-[10px] font-black cursor-pointer transition-all ${
+                        isSelected
+                          ? 'bg-amber-400/25 border-amber-400 text-amber-200 shadow-lg scale-105'
+                          : 'bg-white/8 border-white/12 text-slate-300 hover:bg-white/15'
+                      }`}
                     >
-                      {ef.badge}
-                    </span>
-                    <span className="whitespace-nowrap">{ef.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        className={`w-8 h-8 rounded-full bg-gradient-to-tr ${ef.swatchClass} flex items-center justify-center text-xs shadow-inner border border-white/30`}
+                      >
+                        {ef.badge}
+                      </span>
+                      <span className="whitespace-nowrap">{ef.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Tab 2: Live AR Masks & Overlays */}
+            {effectsDrawerTab === 'masks' && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {LIVE_MASKS.map((mk) => {
+                  const isSelected = activeMask === mk.id;
+                  return (
+                    <button
+                      key={mk.id}
+                      type="button"
+                      onClick={() => handleSelectMask(mk.id)}
+                      className={`shrink-0 flex flex-col items-center gap-1 px-3 py-1.5 rounded-2xl border text-[10px] font-black cursor-pointer transition-all ${
+                        isSelected
+                          ? 'bg-pink-500/25 border-pink-400 text-pink-200 shadow-lg scale-105'
+                          : 'bg-white/8 border-white/12 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <span className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-base shadow-inner border border-white/20">
+                        {mk.emoji}
+                      </span>
+                      <span className="whitespace-nowrap">{mk.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -1625,7 +1711,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                 aria-label="Effektlər"
                 title="Effektlər"
                 className={`min-w-[44px] min-h-[44px] rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
-                  isEffectsMenuOpen || activeBeautyEffect !== 'none'
+                  isEffectsMenuOpen ||
+                  activeColorFilter !== 'none' ||
+                  activeMask !== 'none'
                     ? 'bg-amber-400/25 border-amber-400 text-amber-200'
                     : 'bg-black/55 border-white/20 text-white'
                 }`}
