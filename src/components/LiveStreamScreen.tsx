@@ -14,6 +14,7 @@ import {
   Radio,
   RefreshCw,
   Send,
+  Smile,
   Sparkles,
   Swords,
   Users,
@@ -45,6 +46,21 @@ import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
 const LIVE_PK_DURATION_SEC = 180;
+
+const LIVE_CHAT_EMOJIS = [
+  '❤️',
+  '🔥',
+  '😂',
+  '😍',
+  '👏',
+  '🌹',
+  '👑',
+  '💎',
+  '🎉',
+  '😘',
+  '😎',
+  '🥰',
+];
 
 type LiveBeautyEffectId =
   | 'none'
@@ -165,6 +181,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [activeBeautyEffect, setActiveBeautyEffect] =
     useState<LiveBeautyEffectId>('none');
   const [isEffectsMenuOpen, setIsEffectsMenuOpen] = useState(false);
+  const [isLiveEmojiOpen, setIsLiveEmojiOpen] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [isSimulatedCam, setIsSimulatedCam] = useState(false);
   const [zegoFailed, setZegoFailed] = useState(false);
@@ -617,7 +634,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     };
   }, [useZegoLive, canToggleBroadcastCam]);
 
-  // Start fallback camera + mic preview when ZegoPrebuiltStage is unavailable
+  // Start fallback camera + mic preview when ZegoPrebuiltStage is unavailable (silently catching getUserMedia errors)
   useEffect(() => {
     if (useZegoLive || !canToggleBroadcastCam || !cameraOn) {
       if (mediaStreamRef.current) {
@@ -641,14 +658,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         } catch {
           try {
             return await navigator.mediaDevices.getUserMedia({
-              video: true,
-              audio: true,
-            });
-          } catch {
-            return navigator.mediaDevices.getUserMedia({
-              video: true,
+              video: { facingMode: cameraFacing },
               audio: false,
             });
+          } catch {
+            return null;
           }
         }
       };
@@ -656,7 +670,12 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       acquireStream()
         .then((media) => {
           if (cancelled) {
-            media.getTracks().forEach((t) => t.stop());
+            if (media) media.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          if (!media) {
+            setCameraReady(false);
+            setIsSimulatedCam(true);
             return;
           }
           media.getAudioTracks().forEach((t) => {
@@ -1426,6 +1445,41 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           <div ref={chatEndRef} />
         </div>
 
+        {/* Live Emoji Picker Popup Drawer */}
+        {isLiveEmojiOpen && (
+          <div className="pointer-events-auto rounded-2xl bg-black/80 backdrop-blur-2xl border border-amber-400/40 p-3 shadow-2xl">
+            <div className="flex items-center justify-between mb-2 px-1">
+              <span className="text-[11px] font-extrabold text-amber-200">
+                Smaylik Seçin
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsLiveEmojiOpen(false)}
+                aria-label="Bağla"
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-6 gap-2">
+              {LIVE_CHAT_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => {
+                    setChatText((prev) => `${prev}${emoji}`);
+                    spawnHeart();
+                    setIsLiveEmojiOpen(false);
+                  }}
+                  className="min-h-[40px] rounded-xl bg-white/10 hover:bg-white/25 text-xl flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Real-time Beauty & Visual Effects Selector Bar (Host Only) */}
         {canToggleBroadcastCam && isEffectsMenuOpen && (
           <div className="pointer-events-auto rounded-2xl bg-black/75 backdrop-blur-xl border border-amber-300/35 p-2.5 shadow-2xl">
@@ -1495,11 +1549,15 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             <>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  if (mediaStreamRef.current) {
+                    mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+                    mediaStreamRef.current = null;
+                  }
                   setCameraFacing((prev) =>
                     prev === 'user' ? 'environment' : 'user'
-                  )
-                }
+                  );
+                }}
                 aria-label="Kameranı çevir"
                 title="Kameranı çevir"
                 className="min-w-[44px] min-h-[44px] rounded-full bg-black/55 backdrop-blur-md border border-white/20 hover:border-amber-300/60 text-white flex items-center justify-center cursor-pointer shrink-0"
@@ -1522,6 +1580,20 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               </button>
             </>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsLiveEmojiOpen((prev) => !prev)}
+            aria-label="Smayliklər"
+            title="Smayliklər"
+            className={`min-w-[44px] min-h-[44px] rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shrink-0 ${
+              isLiveEmojiOpen
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : 'bg-black/55 border-white/20 text-amber-300 hover:bg-black/75'
+            }`}
+          >
+            <Smile className="w-4 h-4" />
+          </button>
 
           {!useZegoLive && canToggleBroadcastCam && (
             <>
