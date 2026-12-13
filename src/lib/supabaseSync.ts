@@ -1,5 +1,5 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
-import { ASSETS, OWNER_EMAIL } from '../data/seedData';
+import { ASSETS, COINS_PER_AZN, OWNER_EMAIL } from '../data/seedData';
 import type {
   DirectChatMessage,
   FeedComment,
@@ -15,9 +15,18 @@ import type {
   VoiceRoom,
   VoiceRoomTheme,
   VoiceSeat,
+  WithdrawalRequest,
 } from '../types/pultok';
 import { sendOneSignalPushNotification } from './oneSignal';
-import { sanitizeSafeUrl, sanitizeText } from './security';
+import {
+  isWithinLast24Hours,
+  MAX_AUDIO_UPLOAD_BYTES,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_VIDEO_UPLOAD_BYTES,
+  sanitizeSafeUrl,
+  sanitizeText,
+  STORY_TTL_MS,
+} from './security';
 import { supabase } from './supabase';
 
 type SupabaseErrorListener = (message: string) => void;
@@ -53,6 +62,7 @@ const PROFILE_EXTRAS_KEY = 'pultok_profile_extras_v1';
 interface ProfileExtrasRecord {
   coverUrl?: string;
   socialLinks?: ProfileSocialLinks;
+  silverCoins?: number;
 }
 
 function readProfileExtrasMap(): Record<string, ProfileExtrasRecord> {
@@ -109,6 +119,23 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
   const rowCover = row.cover_url ? sanitizeSafeUrl(String(row.cover_url)) : '';
   const rowLinks = normalizeSocialLinks(row.social_links);
 
+  const rawGold =
+    row.gold_coins !== undefined && row.gold_coins !== null
+      ? Number(row.gold_coins)
+      : Number(row.coins ?? 0);
+  const rawSilver =
+    row.silver_coins !== undefined && row.silver_coins !== null
+      ? Number(row.silver_coins)
+      : cachedExtras?.silverCoins ?? 0;
+  const hasWithdrawableAzn =
+    row.withdrawable_azn !== undefined && row.withdrawable_azn !== null;
+  const withdrawableAzn = hasWithdrawableAzn
+    ? Number(row.withdrawable_azn)
+    : Number((Number(row.withdrawable_coins ?? 0) / COINS_PER_AZN).toFixed(2));
+  const withdrawableCoins = hasWithdrawableAzn
+    ? Math.round(withdrawableAzn * COINS_PER_AZN)
+    : Number(row.withdrawable_coins ?? 0);
+
   return {
     id,
     email,
@@ -118,8 +145,10 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
     avatarUrl: String(row.avatar_url || ASSETS.vipAvatar),
     coverUrl: rowCover || cachedExtras?.coverUrl || undefined,
     socialLinks: rowLinks || cachedExtras?.socialLinks || undefined,
-    coins: Number(row.coins ?? 1000),
-    withdrawableCoins: Number(row.withdrawable_coins ?? 0),
+    coins: rawGold,
+    silverCoins: rawSilver,
+    withdrawableCoins,
+    withdrawableAzn,
     diamonds: Number(row.diamonds ?? 0),
     followersCount: Number(row.followers_count ?? 0),
     followingCount: Number(row.following_count ?? 0),
@@ -131,7 +160,14 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
   };
 }
 
-export function mapProfileToRow(p: UserProfile) {
+function resolveProfileWithdrawableAzn(p: UserProfile): number {
+  if (p.withdrawableAzn !== undefined && Number.isFinite(p.withdrawableAzn)) {
+    return Number(Math.max(0, p.withdrawableAzn).toFixed(2));
+  }
+  return Number((Math.max(0, p.withdrawableCoins || 0) / COINS_PER_AZN).toFixed(2));
+}
+
+function buildBaseProfileRow(p: UserProfile) {
   return {
     id: p.id,
     email: p.email,
@@ -139,8 +175,6 @@ export function mapProfileToRow(p: UserProfile) {
     username: sanitizeText(p.username, 40) || 'istifadeci',
     bio: sanitizeText(p.bio, 300),
     avatar_url: sanitizeSafeUrl(p.avatarUrl) || ASSETS.vipAvatar,
-    coins: p.coins,
-    withdrawable_coins: p.withdrawableCoins,
     diamonds: p.diamonds,
     followers_count: p.followersCount,
     following_count: p.followingCount,
@@ -150,6 +184,15 @@ export function mapProfileToRow(p: UserProfile) {
     role: p.role || 'user',
     is_banned: Boolean(p.isBanned),
     updated_at: new Date().toISOString(),
+  };
+}
+
+export function mapProfileToRow(p: UserProfile) {
+  return {
+    ...buildBaseProfileRow(p),
+    gold_coins: Math.max(0, Math.floor(p.coins ?? 0)),
+    silver_coins: Math.max(0, Math.floor(p.silverCoins ?? 0)),
+    withdrawable_azn: resolveProfileWithdrawableAzn(p),
   };
 }
 
@@ -511,18 +554,131 @@ export function mapCoinOrderToRow(order: PaymentReceiptRequest) {
 }
 
 // Safe DB Operations (No-op gracefully if Supabase env vars aren't configured yet)
+function isMissingColumnError(err: { message?: string; code?: string } | null | undefined) {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    msg.includes('column') ||
+    msg.includes('schema cache') ||
+    err.code === '42703' ||
+    err.code === 'PGRST204'
+  );
+}
+
+async function tryUpdateOptionalBalanceColumn(
+  userId: string,
+  column: 'gold_coins' | 'silver_coins' | 'withdrawable_azn',
+  value: number
+) {
+  if (!supabase || !userId) return;
+  const { error } = await supabase
+    .from('profiles')
+    .update({
+      [column]: value,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', userId);
+  if (error && !isMissingColumnError(error)) {
+    console.warn(`[Supabase:profiles.update_${column}]`, error.message);
+  }
+}
+
+export async function syncTouchProfileOnline(
+  userId: string,
+  role?: UserProfile['role']
+) {
+  if (!supabase || !userId) return;
+  const payload: Record<string, unknown> = {
+    is_online: true,
+    updated_at: new Date().toISOString(),
+  };
+  if (role === 'owner') {
+    payload.role = 'owner';
+  }
+  const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
+  if (error) {
+    console.warn('[Supabase:profiles.touch_online]', error.message);
+  }
+}
+
+export async function syncAddSilverCoins(userId: string, nextSilverCoins: number) {
+  if (!userId) return;
+  const cleanSilver = Math.max(0, Math.floor(nextSilverCoins));
+  writeProfileExtras(userId, { silverCoins: cleanSilver });
+  if (!supabase) return;
+  await tryUpdateOptionalBalanceColumn(userId, 'silver_coins', cleanSilver);
+}
+
 export async function syncUpsertProfile(p: UserProfile) {
-  if (p.id && (p.coverUrl || p.socialLinks)) {
+  if (p.id) {
     writeProfileExtras(p.id, {
-      coverUrl: p.coverUrl,
-      socialLinks: p.socialLinks,
+      ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
+      ...(p.socialLinks ? { socialLinks: p.socialLinks } : {}),
+      silverCoins: Math.max(0, Math.floor(p.silverCoins ?? 0)),
     });
   }
   if (!supabase) return;
-  const { error } = await supabase
-    .from('profiles')
-    .upsert(mapProfileToRow(p), { onConflict: 'id' });
-  if (error) reportSupabaseError(error, 'profiles.upsert');
+
+  const baseCols = buildBaseProfileRow(p);
+  const goldCoins = Math.max(0, Math.floor(p.coins ?? 0));
+  const silverCoins = Math.max(0, Math.floor(p.silverCoins ?? 0));
+  const withdrawableAzn = resolveProfileWithdrawableAzn(p);
+  const withdrawableCoins = Math.max(0, Math.floor(p.withdrawableCoins ?? 0));
+
+  // 1. Try writing all dual-balance + legacy columns if both exist
+  const { error: dualAndLegacyErr } = await supabase.from('profiles').upsert(
+    {
+      ...baseCols,
+      gold_coins: goldCoins,
+      silver_coins: silverCoins,
+      withdrawable_azn: withdrawableAzn,
+      coins: goldCoins,
+      withdrawable_coins: withdrawableCoins,
+    },
+    { onConflict: 'id' }
+  );
+  if (!dualAndLegacyErr) return;
+
+  if (!isMissingColumnError(dualAndLegacyErr)) {
+    reportSupabaseError(dualAndLegacyErr, 'profiles.upsert');
+    return;
+  }
+
+  // 2. Try writing strictly the new schema columns (gold_coins, silver_coins, withdrawable_azn)
+  const { error: strictDualErr } = await supabase.from('profiles').upsert(
+    {
+      ...baseCols,
+      gold_coins: goldCoins,
+      silver_coins: silverCoins,
+      withdrawable_azn: withdrawableAzn,
+    },
+    { onConflict: 'id' }
+  );
+  if (!strictDualErr) return;
+
+  if (!isMissingColumnError(strictDualErr)) {
+    reportSupabaseError(strictDualErr, 'profiles.upsert');
+    return;
+  }
+
+  // 3. Fallback for partial schema (legacy coins/withdrawable_coins + optional dual columns)
+  const { error: legacyErr } = await supabase.from('profiles').upsert(
+    {
+      ...baseCols,
+      coins: goldCoins,
+      withdrawable_coins: withdrawableCoins,
+    },
+    { onConflict: 'id' }
+  );
+  if (legacyErr) {
+    reportSupabaseError(legacyErr, 'profiles.upsert');
+    return;
+  }
+  if (p.id) {
+    void tryUpdateOptionalBalanceColumn(p.id, 'gold_coins', goldCoins);
+    void tryUpdateOptionalBalanceColumn(p.id, 'silver_coins', silverCoins);
+    void tryUpdateOptionalBalanceColumn(p.id, 'withdrawable_azn', withdrawableAzn);
+  }
 }
 
 export async function syncUpdateProfileExtras(
@@ -614,10 +770,31 @@ export async function syncUpsertStory(story: StoryItem) {
       note_text: sanitizeText(story.noteText, 120),
       media_url: sanitizeSafeUrl(story.mediaUrl) || null,
       is_online: story.isOnline,
+      created_at: story.createdAt || new Date().toISOString(),
     },
     { onConflict: 'id' }
   );
   if (error) reportSupabaseError(error, 'stories.upsert');
+}
+
+export async function syncCleanupExpiredStories(currentUserId?: string | null) {
+  if (!supabase) return;
+  const cutoffIso = new Date(Date.now() - STORY_TTL_MS).toISOString();
+  try {
+    const { error } = await supabase
+      .from('stories')
+      .delete()
+      .lt('created_at', cutoffIso);
+    if (error && currentUserId) {
+      await supabase
+        .from('stories')
+        .delete()
+        .eq('user_id', currentUserId)
+        .lt('created_at', cutoffIso);
+    }
+  } catch {
+    // Ignore cleanup errors if RLS restricts global deletes
+  }
 }
 
 export async function syncUpsertVoiceRoom(room: VoiceRoom) {
@@ -775,6 +952,9 @@ export async function syncInsertDmMessage(
 ): Promise<boolean> {
   if (!supabase) return false;
   const safeMediaUrl = sanitizeSafeUrl(msg.mediaUrl) || null;
+  if (msg.mediaType === 'audio' && (!safeMediaUrl || safeMediaUrl.startsWith('blob:'))) {
+    return false;
+  }
   const cleanText = sanitizeText(msg.text, 1000);
   const payloadText =
     msg.mediaType === 'post_share' && msg.sharedPostPreview
@@ -890,6 +1070,130 @@ export async function syncUpsertCoinOrder(order: PaymentReceiptRequest) {
     .from('coin_orders')
     .upsert(mapCoinOrderToRow(order), { onConflict: 'id' });
   if (error) reportSupabaseError(error, 'coin_orders.upsert');
+}
+
+const WITHDRAWAL_STORAGE_KEY = 'pultok_withdrawal_requests_v1';
+
+export function readLocalWithdrawalRequests(): WithdrawalRequest[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(WITHDRAWAL_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WithdrawalRequest[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeLocalWithdrawalRequests(items: WithdrawalRequest[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      WITHDRAWAL_STORAGE_KEY,
+      JSON.stringify(items.slice(0, 100))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function isMissingTableError(err: { message?: string; code?: string } | null | undefined) {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    err.code === '42P01' ||
+    err.code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function syncUpsertWithdrawalRequest(req: WithdrawalRequest) {
+  const existing = readLocalWithdrawalRequests();
+  const next = [req, ...existing.filter((w) => w.id !== req.id)];
+  writeLocalWithdrawalRequests(next);
+
+  if (!supabase) return;
+  const { error } = await supabase.from('withdrawal_requests').upsert(
+    {
+      id: req.id,
+      user_id: req.userId,
+      user_name: req.userName,
+      user_username: req.userUsername,
+      amount_coins: req.amountCoins,
+      amount_azn: req.amountAzn,
+      method: req.method,
+      destination: req.destination,
+      status: req.status,
+      created_at_label: req.createdAt,
+    },
+    { onConflict: 'id' }
+  );
+  if (error && !isMissingTableError(error)) {
+    console.warn('[Supabase:withdrawal_requests.upsert]', error.message);
+  }
+}
+
+export async function fetchWithdrawalRequests(): Promise<WithdrawalRequest[]> {
+  const localItems = readLocalWithdrawalRequests();
+  if (!supabase) return localItems;
+
+  try {
+    const { data, error } = await supabase
+      .from('withdrawal_requests')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !Array.isArray(data)) {
+      return localItems;
+    }
+    const remoteItems: WithdrawalRequest[] = data.map((row) => {
+      const statusStr = String(row.status || 'Gözləmədə');
+      const status: WithdrawalRequest['status'] =
+        statusStr === 'Ödənildi' || statusStr === 'Rədd edildi'
+          ? statusStr
+          : 'Gözləmədə';
+      return {
+        id: String(row.id || ''),
+        userId: String(row.user_id || ''),
+        userName: String(row.user_name || ''),
+        userUsername: String(row.user_username || ''),
+        amountCoins: Number(row.amount_coins ?? 0),
+        amountAzn: Number(row.amount_azn ?? 0),
+        method:
+          row.method === 'm10' || row.method === 'binance'
+            ? row.method
+            : 'bank_card',
+        destination: String(row.destination || ''),
+        status,
+        createdAt: String(row.created_at_label || 'İndi'),
+      };
+    });
+    const mergedMap = new Map<string, WithdrawalRequest>();
+    for (const r of remoteItems) mergedMap.set(r.id, r);
+    for (const l of localItems) {
+      if (!mergedMap.has(l.id)) mergedMap.set(l.id, l);
+    }
+    const merged = Array.from(mergedMap.values());
+    writeLocalWithdrawalRequests(merged);
+    return merged;
+  } catch {
+    return localItems;
+  }
+}
+
+export async function syncFetchSingleProfile(
+  userId: string
+): Promise<UserProfile | null> {
+  if (!supabase || !userId) return null;
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return mapProfileFromRow(data as Record<string, unknown>);
 }
 
 export interface CallRow {
@@ -1013,7 +1317,7 @@ export function mergeRoomSeatsIntoRooms(
   const safeSeats = Array.isArray(allSeats) ? allSeats : [];
   return safeRooms.map((base) => {
     const roomSeatsRows = safeSeats.filter((s) => s && s.room_id === base.id);
-    const seats: VoiceSeat[] = Array.from({ length: 8 }, (_, idx) => {
+    const seats: VoiceSeat[] = Array.from({ length: 10 }, (_, idx) => {
       const found = roomSeatsRows.find((s) => s.seat_index === idx);
       if (found) {
         return {
@@ -1045,7 +1349,14 @@ export function mergeRoomSeatsIntoRooms(
 // Storage Media Upload (Supabase 'media' bucket) -> returns short public URL
 export async function uploadMediaToSupabaseStorage(
   file: File | Blob,
-  folder: 'posts' | 'stories' | 'chat' | 'direct_messages' | 'avatars' | 'covers' = 'posts'
+  folder:
+    | 'posts'
+    | 'stories'
+    | 'chat'
+    | 'direct_messages'
+    | 'voice'
+    | 'avatars'
+    | 'covers' = 'posts'
 ): Promise<string> {
   if (!supabase) {
     throw new Error('Supabase bağlantısı aktiv deyil.');
@@ -1053,6 +1364,24 @@ export async function uploadMediaToSupabaseStorage(
   const fileName = 'name' in file && typeof file.name === 'string' ? file.name : '';
   const rawExt = fileName.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || '';
   const baseMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const isVideoFile =
+    baseMime.startsWith('video/') ||
+    ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv'].includes(rawExt);
+  const isAudioFile =
+    folder === 'voice' ||
+    baseMime.startsWith('audio/') ||
+    ['mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(rawExt);
+
+  if (isVideoFile && file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 20 MB ola bilər.');
+  }
+  if (isAudioFile && file.size > MAX_AUDIO_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
+  }
+  if (!isVideoFile && !isAudioFile && file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Şəkil maksimum 3 MB ola bilər.');
+  }
+
   const fallbackExt = baseMime.startsWith('video/')
     ? 'mp4'
     : baseMime === 'audio/mp4' || baseMime === 'audio/x-m4a' || baseMime === 'audio/aac'
@@ -1067,14 +1396,17 @@ export async function uploadMediaToSupabaseStorage(
     ? 'webm'
     : 'jpg';
   const ext = rawExt || fallbackExt;
-  const filePath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
+  const filePath =
+    folder === 'voice'
+      ? `voice/v_${Date.now()}.webm`
+      : `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
 
   const { error: uploadError } = await supabase.storage
     .from('media')
     .upload(filePath, file, {
       cacheControl: '3600',
       upsert: true,
-      contentType: baseMime || undefined,
+      contentType: baseMime || (folder === 'voice' ? 'audio/webm' : undefined),
     });
 
   if (uploadError) {
@@ -1082,7 +1414,7 @@ export async function uploadMediaToSupabaseStorage(
   }
 
   const { data } = supabase.storage.from('media').getPublicUrl(filePath);
-  if (!data?.publicUrl) {
+  if (!data?.publicUrl || !/^https?:\/\//i.test(data.publicUrl)) {
     throw new Error('Media linki alına bilmədi.');
   }
   return data.publicUrl;
@@ -1410,7 +1742,8 @@ export async function syncToggleBookmarkRow(
 export async function syncSendGiftSecureRpc(
   senderId: string,
   receiverId: string,
-  giftCost: number
+  giftPrice: number,
+  coinType: 'gold' | 'silver' = 'gold'
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -1420,14 +1753,15 @@ export async function syncSendGiftSecureRpc(
   if (!supabase) {
     return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
   }
-  if (!senderId || !receiverId || giftCost <= 0) {
+  if (!senderId || !receiverId || giftPrice <= 0) {
     return { ok: false, error: 'Etibarsız hədiyyə sorğusu.' };
   }
 
   const { error: rpcError } = await supabase.rpc('send_gift_secure', {
     p_sender_id: senderId,
     p_receiver_id: receiverId,
-    p_gift_cost: giftCost,
+    p_gift_price: Math.floor(giftPrice),
+    p_coin_type: coinType,
   });
 
   if (rpcError) {
@@ -1452,6 +1786,7 @@ export async function syncSendGiftSecureRpc(
       const mapped = mapProfileFromRow(r as Record<string, unknown>);
       if (mapped.id === senderId) senderProfile = mapped;
       if (mapped.id === receiverId) receiverProfile = mapped;
+      writeProfileExtras(mapped.id, { silverCoins: mapped.silverCoins });
     }
   }
 
@@ -1472,7 +1807,7 @@ export async function syncBanUserProfile(userId: string) {
   if (error) reportSupabaseError(error, 'profiles.auto_ban');
 }
 
-// Referral Bonus (+200 coins to referrer by username)
+// Referral Bonus (+200 Silver Coins to referrer by username)
 export async function syncClaimReferralBonus(
   referrerUsername: string,
   newUserId: string
@@ -1483,7 +1818,7 @@ export async function syncClaimReferralBonus(
 
   const { data: refRow, error: findErr } = await supabase
     .from('profiles')
-    .select('id, full_name, coins')
+    .select('*')
     .ilike('username', cleanRef)
     .maybeSingle();
 
@@ -1491,23 +1826,20 @@ export async function syncClaimReferralBonus(
     return { ok: false };
   }
 
-  const nextCoins = Number(refRow.coins ?? 0) + 200;
-  const { error: updErr } = await supabase
-    .from('profiles')
-    .update({
-      coins: nextCoins,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', String(refRow.id));
+  const refId = String(refRow.id);
+  const cached = readProfileExtrasMap()[refId];
+  const currentSilver =
+    refRow.silver_coins !== undefined && refRow.silver_coins !== null
+      ? Number(refRow.silver_coins)
+      : cached?.silverCoins ?? 0;
+  const nextSilver = currentSilver + 200;
 
-  if (updErr) {
-    reportSupabaseError(updErr, 'profiles.referral_bonus');
-    return { ok: false };
-  }
+  writeProfileExtras(refId, { silverCoins: nextSilver });
+  await tryUpdateOptionalBalanceColumn(refId, 'silver_coins', nextSilver);
 
   return {
     ok: true,
-    referrerId: String(refRow.id),
+    referrerId: refId,
     referrerName: String(refRow.full_name || cleanRef),
   };
 }
@@ -1516,6 +1848,9 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
   if (!supabase) return null;
 
   try {
+    const storyCutoffIso = new Date(Date.now() - STORY_TTL_MS).toISOString();
+    void syncCleanupExpiredStories(currentUserId);
+
     const publicPromises = Promise.all([
       supabase.from('profiles').select('*').limit(100),
       supabase
@@ -1526,8 +1861,9 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
       supabase
         .from('stories')
         .select('*')
+        .gte('created_at', storyCutoffIso)
         .order('created_at', { ascending: false })
-        .limit(20),
+        .limit(50),
       supabase
         .from('live_rooms')
         .select('*')
@@ -1633,7 +1969,9 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
           })
         : null,
       stories: Array.isArray(storiesRes.data)
-        ? storiesRes.data.map((r) => mapStoryFromRow(r as Record<string, unknown>))
+        ? storiesRes.data
+            .map((r) => mapStoryFromRow(r as Record<string, unknown>))
+            .filter((s) => isWithinLast24Hours(s.createdAt))
         : null,
       voiceRooms: voiceRoomsMapped,
       liveStreams: Array.isArray(liveRoomsRes.data)

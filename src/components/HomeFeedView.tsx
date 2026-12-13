@@ -5,7 +5,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Coins,
   Copy,
   Disc3,
   ExternalLink,
@@ -33,6 +32,7 @@ import type {
   YouTubeTaskItem,
 } from '../types/pultok';
 import { ASSETS } from '../data/seedData';
+import { checkRateLimit } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface HomeFeedViewProps {
@@ -42,6 +42,7 @@ interface HomeFeedViewProps {
   stories?: StoryItem[];
   currentUser?: UserProfile;
   coins: number;
+  silverCoins?: number;
   isGuest?: boolean;
   unreadNotificationsCount?: number;
   announcementBanner?: string;
@@ -58,6 +59,8 @@ interface HomeFeedViewProps {
   onSharePostToFriend?: (post: FeedPost, friendId: string) => void;
   onReportPost?: (post: FeedPost, reason: string) => void;
   onToggleFollow: (authorId: string, authorName: string) => void;
+  onClaimYoutubeTask?: (task: YouTubeTaskItem) => boolean;
+  onEarnWatchSilverCoins?: (amount: number) => void;
   onOpenWallet: () => void;
   onOpenNotifications?: () => void;
   onOpenAuthPrompt?: () => void;
@@ -88,6 +91,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   stories = [],
   currentUser,
   coins,
+  silverCoins = 0,
   isGuest = false,
   unreadNotificationsCount = 0,
   announcementBanner,
@@ -104,6 +108,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onSharePostToFriend,
   onReportPost,
   onToggleFollow,
+  onClaimYoutubeTask,
+  onEarnWatchSilverCoins,
   onOpenWallet,
   onOpenNotifications,
   onOpenAuthPrompt,
@@ -117,6 +123,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [isCommentCooldown, setIsCommentCooldown] = useState(false);
   const [pausedPostIds, setPausedPostIds] = useState<Record<string, boolean>>({});
   const [isMuted, setIsMuted] = useState(false);
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
@@ -127,6 +134,20 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [storyProgress, setStoryProgress] = useState(0);
   const [isStoryPaused, setIsStoryPaused] = useState(false);
   const [storyReplyText, setStoryReplyText] = useState('');
+  const [claimedYtIds, setClaimedYtIds] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(
+        `pultok_claimed_yt_${currentUser?.id || 'guest'}`
+      );
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {};
+    } catch {
+      return {};
+    }
+  });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
@@ -154,6 +175,16 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     }
   }, [initialPostId]);
 
+  // Reward active feed video watching with Silver Coins every 20 seconds
+  useEffect(() => {
+    if (isGuest || !onEarnWatchSilverCoins || visiblePosts.length === 0) return;
+    const watchTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      onEarnWatchSilverCoins(15);
+    }, 20000);
+    return () => window.clearInterval(watchTimer);
+  }, [isGuest, onEarnWatchSilverCoins, visiblePosts.length]);
+
   const activeCommentPost =
     safePosts.find((p) => p.id === activeCommentPostId) || null;
 
@@ -179,9 +210,13 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCommentPost || !commentText.trim()) return;
+    if (!activeCommentPost || !commentText.trim() || isCommentCooldown) return;
+    const rl = checkRateLimit('feed_comment_btn', 1000);
+    if (!rl.allowed) return;
     const result = onAddComment(activeCommentPost.id, commentText.trim());
     if (result === false) return;
+    setIsCommentCooldown(true);
+    window.setTimeout(() => setIsCommentCooldown(false), 1000);
     setCommentText('');
   };
 
@@ -246,7 +281,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const handleStoryReplySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeStoryViewer || !storyReplyText.trim()) return;
+    if (!activeStoryViewer || !storyReplyText.trim() || isCommentCooldown) return;
+    const rl = checkRateLimit('story_reply_btn', 1000);
+    if (!rl.allowed) return;
+    setIsCommentCooldown(true);
+    window.setTimeout(() => setIsCommentCooldown(false), 1000);
     const targetUserId = activeStoryViewer.userId;
     setActiveStoryViewer(null);
     onOpenCreatorChat(targetUserId);
@@ -335,10 +374,17 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           <button
             type="button"
             onClick={onOpenWallet}
-            className="pointer-events-auto min-h-[36px] px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
+            className="pointer-events-auto min-h-[36px] px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
           >
-            <Coins className="w-3.5 h-3.5 text-amber-400" />
-            <span>{coins}</span>
+            <span className="inline-flex items-center gap-1 text-amber-300">
+              <span>🪙</span>
+              <span>{coins}</span>
+            </span>
+            <span className="w-px h-3 bg-white/20" />
+            <span className="inline-flex items-center gap-1 text-cyan-200">
+              <span>🥈</span>
+              <span>{silverCoins}</span>
+            </span>
           </button>
         )}
       </div>
@@ -731,14 +777,48 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                           Kanalımıza abunə olun, yeni videoları və canlı müsabiqələri ilk siz izləyin!
                         </p>
                       </div>
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-300/35 text-cyan-200 text-xs font-extrabold">
+                        <span>🥈</span>
+                        <span>
+                          {claimedYtIds[ytPromo.id]
+                            ? `+${ytPromo.rewardCoins} Gümüş Sikkə Alındı ✓`
+                            : `Mükafat: +${ytPromo.rewardCoins} Gümüş Sikkə`}
+                        </span>
+                      </div>
                       <a
                         href={resolveYoutubeHref(ytPromo)}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => {
+                          if (claimedYtIds[ytPromo.id]) return;
+                          if (isGuest && onOpenAuthPrompt) {
+                            onOpenAuthPrompt();
+                            return;
+                          }
+                          const claimed = onClaimYoutubeTask?.(ytPromo);
+                          if (claimed !== false) {
+                            setClaimedYtIds((prev) => {
+                              const next = { ...prev, [ytPromo.id]: true };
+                              try {
+                                window.localStorage.setItem(
+                                  `pultok_claimed_yt_${currentUser?.id || 'guest'}`,
+                                  JSON.stringify(next)
+                                );
+                              } catch {
+                                // Ignore storage errors
+                              }
+                              return next;
+                            });
+                          }
+                        }}
                         className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30"
                       >
                         <Youtube className="w-5 h-5" />
-                        <span>Abunə Ol</span>
+                        <span>
+                          {claimedYtIds[ytPromo.id]
+                            ? 'Kanala Bax'
+                            : `Abunə Ol (+${ytPromo.rewardCoins} Gümüş Sikkə)`}
+                        </span>
                         <ExternalLink className="w-4 h-4 opacity-80" />
                       </a>
                     </div>
@@ -1013,7 +1093,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               />
               <button
                 type="submit"
-                disabled={!commentText.trim()}
+                disabled={!commentText.trim() || isCommentCooldown}
                 aria-label="Şərh göndər"
                 className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors"
               >
@@ -1159,7 +1239,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 />
                 <button
                   type="submit"
-                  disabled={!storyReplyText.trim()}
+                  disabled={!storyReplyText.trim() || isCommentCooldown}
                   className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors shadow-lg"
                 >
                   <Send className="w-4 h-4" />

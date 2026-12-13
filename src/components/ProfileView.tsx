@@ -7,12 +7,12 @@ import {
   Edit3,
   FileText,
   Gem,
+  Gift,
   Globe,
   Image as ImageIcon,
   Link2,
   Loader2,
   Megaphone,
-  Plus,
   Send,
   ShieldCheck,
   Sparkles,
@@ -23,7 +23,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import { ASSETS, COINS_PER_AZN } from '../data/seedData';
-import { inspectMediaFileForNsfw } from '../lib/security';
+import {
+  canPublishWithinDailyQuota,
+  inspectMediaFileForNsfw,
+  isWithinLast24Hours,
+} from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   fetchUserBookmarks,
@@ -60,7 +64,8 @@ interface ProfileViewProps {
   canAccessAdmin?: boolean;
   hideAds?: boolean;
   onOpenWallet: (tab?: 'buy' | 'withdraw') => void;
-  onAddTestCoins: () => void;
+  onClaimDailyBonus?: () => void;
+  dailyBonusClaimedToday?: boolean;
   onOpenAuthModal: () => void;
   onUpdateAvatar?: (avatarUrl: string) => void;
   onUpdateProfileExtras?: (updates: {
@@ -91,7 +96,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   canAccessAdmin,
   hideAds = false,
   onOpenWallet,
-  onAddTestCoins,
+  onClaimDailyBonus,
+  dailyBonusClaimedToday = false,
   onOpenAuthModal,
   onUpdateAvatar,
   onUpdateProfileExtras,
@@ -248,7 +254,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [profile.likesCount, authoredPosts]);
 
   const withdrawableAzn = (
-    (profile.withdrawableCoins || 0) / COINS_PER_AZN
+    profile.withdrawableAzn !== undefined
+      ? profile.withdrawableAzn
+      : (profile.withdrawableCoins || 0) / COINS_PER_AZN
   ).toFixed(2);
 
   const referralLink =
@@ -271,7 +279,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       navigator.clipboard.writeText(referralLink).catch(() => {});
     }
     setCopiedRef(true);
-    onNotify?.('Dəvət linki kopyalandı! (+200 Sikkə bonusu)', 'success');
+    onNotify?.('Dəvət linki kopyalandı! (+200 Gümüş Sikkə bonusu)', 'success');
     window.setTimeout(() => setCopiedRef(false), 2500);
   };
 
@@ -345,6 +353,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !onCreateStory) return;
+
+    const myStories24hCount = (Array.isArray(stories) ? stories : []).filter(
+      (s) => s.userId === profile.id && isWithinLast24Hours(s.createdAt)
+    ).length;
+    const quota = canPublishWithinDailyQuota(
+      profile.id,
+      'story',
+      myStories24hCount
+    );
+    if (!quota.allowed) {
+      onNotify?.(
+        quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 5 hekayə (status) paylaşa bilərsiniz.',
+        'error'
+      );
+      return;
+    }
 
     setUploadingTarget('story');
     try {
@@ -474,29 +499,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onAddTestCoins}
-              className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/12 text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>+500 Test</span>
-            </button>
+            {onClaimDailyBonus && (
+              <button
+                type="button"
+                onClick={onClaimDailyBonus}
+                disabled={dailyBonusClaimedToday}
+                className={`min-h-[34px] px-3 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                  dailyBonusClaimedToday
+                    ? 'bg-white/5 border-white/10 text-slate-400 cursor-default'
+                    : 'bg-gradient-to-r from-cyan-400/20 to-slate-200/20 hover:brightness-110 border-cyan-300/45 text-cyan-200 cursor-pointer shadow'
+                }`}
+              >
+                <Gift className="w-3.5 h-3.5 text-cyan-300" />
+                <span>
+                  {dailyBonusClaimedToday
+                    ? 'Günlük Bonus Alındı ✓'
+                    : 'Günlük Bonus (+100 Gümüş)'}
+                </span>
+              </button>
+            )}
           </div>
 
-          {/* Two Glass Balance Sub-cards */}
-          <div className="relative grid grid-cols-2 gap-2.5">
+          {/* Three Glass Balance Sub-cards: Qızıl Sikkə, Gümüş Sikkə, Qazanc Balansı */}
+          <div className="relative grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             <div className="rounded-2xl border border-amber-300/25 bg-black/30 p-3">
-              <p className="text-[11px] font-semibold text-slate-300">
-                Qızıl Sikkə Balansı
+              <p className="text-[11px] font-semibold text-amber-200/90">
+                🪙 Qızıl Sikkə Balansı
               </p>
               <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-amber-300 flex items-center gap-1.5 mt-1">
                 <Coins className="w-5 h-5 text-amber-400 shrink-0" />
                 <span>{profile.coins}</span>
               </p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                Kart / m10 ilə alınan sikkələr
+              </p>
             </div>
 
-            <div className="rounded-2xl border border-emerald-400/25 bg-black/30 p-3">
+            <div className="rounded-2xl border border-cyan-300/25 bg-black/30 p-3">
+              <p className="text-[11px] font-semibold text-cyan-200/90">
+                🥈 Gümüş Sikkə Balansı
+              </p>
+              <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-cyan-200 flex items-center gap-1.5 mt-1">
+                <Coins className="w-5 h-5 text-cyan-300 shrink-0" />
+                <span>{profile.silverCoins ?? 0}</span>
+              </p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                Video, tapşırıq və bonuslardan
+              </p>
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 rounded-2xl border border-emerald-400/25 bg-black/30 p-3">
               <div className="flex items-center justify-between gap-1">
                 <p className="text-[11px] font-semibold text-slate-300">
                   Qazanc Balansı
@@ -506,11 +558,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {profile.diamonds}
                 </span>
               </div>
-              <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-emerald-300 mt-1">
-                {profile.withdrawableCoins || 0}
-                <span className="text-xs font-bold text-emerald-200/80 ml-1">
+              <p className="font-mono-num text-xl sm:text-2xl font-extrabold text-emerald-300 mt-1 flex flex-wrap items-baseline gap-x-1.5 leading-tight">
+                <span>{profile.withdrawableCoins || 0}</span>
+                <span className="text-xs sm:text-sm font-bold text-emerald-200/90 whitespace-nowrap">
                   ({withdrawableAzn} AZN)
                 </span>
+              </p>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                Çıxarıla bilən real qazanc
               </p>
             </div>
           </div>
@@ -544,7 +599,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span className="inline-flex items-center gap-2 min-w-0">
               <UserPlus className="w-4 h-4 text-emerald-300 shrink-0" />
               <span className="truncate">
-                Dostunu Dəvət Et (?ref={profile.username}, +200 Sikkə)
+                Dostunu Dəvət Et (?ref={profile.username}, +200 Gümüş Sikkə)
               </span>
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-emerald-400 text-slate-950 text-[11px] font-black shrink-0 inline-flex items-center gap-1">

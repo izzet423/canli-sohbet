@@ -62,11 +62,11 @@ export const GIFT_CATALOG: GiftDefinition[] = [
   { id: 'flower', order: 1, name: 'Qızılgül', emoji: '🌹', cost: 10, category: 'daily', categoryLabel: 'Gündəlik' },
   { id: 'coffee', order: 2, name: 'Qəhvə', emoji: '☕', cost: 15, category: 'daily', categoryLabel: 'Gündəlik' },
   { id: 'heart', order: 3, name: 'Ürək', emoji: '💖', cost: 50, category: 'daily', categoryLabel: 'Gündəlik' },
-  { id: 'mic', order: 4, name: 'Mikrofon', emoji: '🎤', cost: 80, category: 'luxury', categoryLabel: 'Lüks' },
-  { id: 'crown', order: 5, name: 'Qızıl Tac', emoji: '👑', cost: 200, category: 'luxury', categoryLabel: 'Lüks' },
-  { id: 'supercar', order: 6, name: 'İdman Maşını', emoji: '🏎️', cost: 500, category: 'luxury', categoryLabel: 'Lüks' },
-  { id: 'baku_towers', order: 7, name: 'Alov Qülləsi', emoji: '🌆', cost: 1000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
-  { id: 'dragon', order: 8, name: 'Qızıl Əjdaha', emoji: '🐉', cost: 1500, category: 'legendary', categoryLabel: 'Əfsanəvi' },
+  { id: 'mic', order: 4, name: 'Mikrofon', emoji: '🎤', cost: 100, category: 'luxury', categoryLabel: 'Lüks' },
+  { id: 'baku_towers', order: 5, name: 'Alov Qülləsi', emoji: '🌆', cost: 300, category: 'luxury', categoryLabel: 'Lüks' },
+  { id: 'supercar', order: 6, name: 'İdman Maşını', emoji: '🏎️', cost: 1000, category: 'luxury', categoryLabel: 'Lüks' },
+  { id: 'space_rocket', order: 7, name: 'Kosmik Raket', emoji: '🚀', cost: 5000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
+  { id: 'royal_crown', order: 8, name: 'Kral Tacı', emoji: '👑', cost: 10000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
 ];
 
 export const OWNER_EMAIL = 'izzetnovruzov898@gmail.com';
@@ -79,6 +79,7 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   bio: 'Bakıdan canlı yayımlar, musiqi və yeni dostluqlar ✨',
   avatarUrl: ASSETS.vipAvatar,
   coins: 1000,
+  silverCoins: 1000,
   withdrawableCoins: 1500,
   diamonds: 420,
   followersCount: 1240,
@@ -100,6 +101,7 @@ export const INITIAL_PLATFORM_USERS: UserProfile[] = [
     bio: 'Bakı həyat tərzi və canlı sual-cavab yayımları ✨',
     avatarUrl: ASSETS.avatarLeyla,
     coins: 850,
+    silverCoins: 1200,
     withdrawableCoins: 400,
     diamonds: 1280,
     followersCount: 3420,
@@ -118,6 +120,7 @@ export const INITIAL_PLATFORM_USERS: UserProfile[] = [
     bio: 'DJ Setlər & Akustik sessiyalar 🎧',
     avatarUrl: ASSETS.avatarMurad,
     coins: 1450,
+    silverCoins: 1500,
     withdrawableCoins: 900,
     diamonds: 2450,
     followersCount: 5180,
@@ -136,6 +139,7 @@ export const INITIAL_PLATFORM_USERS: UserProfile[] = [
     bio: 'Canlı vokal və Xəzər axşamları 🎤',
     avatarUrl: ASSETS.avatarNarmin,
     coins: 620,
+    silverCoins: 950,
     withdrawableCoins: 300,
     diamonds: 980,
     followersCount: 2890,
@@ -154,6 +158,7 @@ export const INITIAL_PLATFORM_USERS: UserProfile[] = [
     bio: 'Esport və turnir yayımları 🎮',
     avatarUrl: ASSETS.postGaming,
     coins: 410,
+    silverCoins: 1000,
     withdrawableCoins: 150,
     diamonds: 320,
     followersCount: 980,
@@ -299,8 +304,8 @@ export const INITIAL_FEED_POSTS: FeedPost[] = [
   },
 ];
 
-function buildEmptyEightSeats() {
-  return Array.from({ length: 8 }, (_, idx) => ({
+function buildEmptyTenSeats() {
+  return Array.from({ length: 10 }, (_, idx) => ({
     seatNumber: idx + 1,
     isMuted: true,
     isCameraOn: false,
@@ -320,7 +325,7 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     ownerName: 'PulTok Otaq',
     ownerAvatarUrl: ASSETS.vipAvatar,
     participantCount: 0,
-    seats: buildEmptyEightSeats(),
+    seats: buildEmptyTenSeats(),
     messages: [
       {
         id: 'vm_1',
@@ -342,7 +347,7 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     ownerName: 'PulTok Musiqi',
     ownerAvatarUrl: ASSETS.vipAvatar,
     participantCount: 0,
-    seats: buildEmptyEightSeats(),
+    seats: buildEmptyTenSeats(),
     messages: [
       {
         id: 'vm_3',
@@ -364,7 +369,7 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     ownerName: 'PulTok Dostluq',
     ownerAvatarUrl: ASSETS.vipAvatar,
     participantCount: 0,
-    seats: buildEmptyEightSeats(),
+    seats: buildEmptyTenSeats(),
     messages: [
       {
         id: 'vm_4',
@@ -386,7 +391,7 @@ export const INITIAL_VOICE_ROOMS: VoiceRoom[] = [
     ownerName: 'PulTok VIP',
     ownerAvatarUrl: ASSETS.vipAvatar,
     participantCount: 0,
-    seats: buildEmptyEightSeats(),
+    seats: buildEmptyTenSeats(),
     messages: [
       {
         id: 'vm_5',
@@ -573,7 +578,7 @@ export const INITIAL_INBOX_NOTIFICATIONS: InboxNotification[] = [
     id: 'notif_3',
     type: 'gift',
     title: 'Hədiyyə və Sistem',
-    body: 'Xoş gəldin bonusu: +1000 Sikkə aktivdir',
+    body: 'Xoş gəldin bonusu: +1000 Gümüş Sikkə aktivdir',
     timeLabel: 'Bu gün',
     unread: false,
   },
@@ -722,7 +727,8 @@ export const INITIAL_AFFILIATE_PRODUCTS = [
 export const INITIAL_INTEGRATIONS_CONFIG = {
   adSenseClientId: '',
   adSenseEnabled: false,
-  apkDownloadUrl: '',
+  apkDownloadUrl:
+    'https://github.com/izzet423/pultok-apk/releases/download/v1.0/PulTok-signed.apk',
   apkVersion: '1.0.0',
   nativeSponsorTitle: 'PulTok VIP Tərəfdaş',
   nativeSponsorUrl: '',

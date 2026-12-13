@@ -1,7 +1,7 @@
 /* PulTok Background Push Notification & Instant Auto-Cache-Clearing Service Worker */
 /* eslint-disable no-restricted-globals */
 
-const CACHE_VERSION = 'pultok-v2.0-' + Date.now();
+const CACHE_VERSION = 'pultok-v3-' + Date.now();
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -19,27 +19,25 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((cacheNames) =>
-        Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)))
+        Promise.all(
+          cacheNames
+            .filter((cacheName) => cacheName !== CACHE_VERSION)
+            .map((cacheName) => caches.delete(cacheName))
+        )
       )
-      .then(() => {
-        return self.clients.claim().then(() => {
-          // Notify all clients/tabs to reload/update instantly
-          return self.clients.matchAll({ type: 'window' }).then((clients) => {
-            clients.forEach((client) => {
-              client.postMessage({ type: 'PULTOK_FORCE_RELOAD' });
-            });
-          });
-        });
-      })
+      .then(() => self.clients.claim())
   );
 });
 
-// Intercept fetch requests: Network First with instant cache clearing on updates
+// Network-First strategy for silent auto-updates across Web & APK/TWA WebView
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+
   const url = new URL(event.request.url);
 
-  // Never cache Supabase API calls or Zegocloud requests
+  // Skip third-party APIs, streaming, and backend routes
   if (
+    url.origin !== self.location.origin ||
     url.hostname.includes('supabase.co') ||
     url.hostname.includes('zegocloud.com') ||
     url.pathname.includes('/api/')
@@ -47,16 +45,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For navigations, HTML, JS, CSS, and main assets: always try network first with 1s timeout fallback to fresh cache
-  if (
+  const isHtmlNavigation =
     event.request.mode === 'navigate' ||
-    url.pathname.endsWith('.html') ||
+    url.pathname === '/' ||
+    url.pathname.endsWith('.html');
+
+  const isAppAsset =
+    isHtmlNavigation ||
     url.pathname.endsWith('.js') ||
     url.pathname.endsWith('.css') ||
-    url.pathname === '/'
-  ) {
+    url.pathname.endsWith('.json');
+
+  if (isAppAsset) {
     event.respondWith(
-      fetch(event.request)
+      fetch(
+        isHtmlNavigation
+          ? new Request(event.request, { cache: 'no-store' })
+          : event.request
+      )
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const responseClone = networkResponse.clone();
@@ -69,7 +75,10 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cached = await caches.match(event.request);
           if (cached) return cached;
-          return caches.match('/');
+          if (isHtmlNavigation) {
+            return caches.match('/');
+          }
+          return Response.error();
         })
     );
   }

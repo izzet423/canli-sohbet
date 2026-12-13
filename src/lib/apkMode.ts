@@ -64,11 +64,14 @@ export function isApkOrStandalone(): boolean {
   }
 }
 
+export const DEFAULT_SIGNED_APK_URL =
+  'https://github.com/izzet423/pultok-apk/releases/download/v1.0/PulTok-signed.apk';
+
 export function getApkDownloadUrl(configuredUrl?: string | null): string {
   const fromConfig = String(configuredUrl || '').trim();
   if (fromConfig) return fromConfig;
   const fromEnv = String(
     (import.meta.env.VITE_APK_DOWNLOAD_URL as string | undefined) || ''
   ).trim();
-  return fromEnv;
+  return fromEnv || DEFAULT_SIGNED_APK_URL;
 }

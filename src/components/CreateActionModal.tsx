@@ -18,7 +18,10 @@ import {
   Type,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
-import { inspectMediaFileForNsfw } from '../lib/security';
+import {
+  canPublishWithinDailyQuota,
+  inspectMediaFileForNsfw,
+} from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import { EmojiPicker } from './EmojiPicker';
@@ -28,13 +31,15 @@ export type CreateModalStep = 'menu' | 'post' | 'story' | 'voice' | 'live';
 interface CreateActionModalProps {
   isOpen: boolean;
   initialStep?: CreateModalStep;
+  currentUserId?: string;
+  myActiveStoriesCount24h?: number;
   onClose: () => void;
   onCreatePost: (payload: {
     caption: string;
     mediaType: 'image' | 'video';
     mediaUrl: string;
     audioTitle: string;
-  }) => void;
+  }) => boolean | void;
   onCreateStory?: (payload: {
     noteText: string;
     mediaUrl?: string;
@@ -87,6 +92,8 @@ const ROOM_COUNTRIES = [
 export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   isOpen,
   initialStep = 'post',
+  currentUserId,
+  myActiveStoriesCount24h = 0,
   onClose,
   onCreatePost,
   onCreateStory,
@@ -190,6 +197,18 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
     e.preventDefault();
     if (!postCaption.trim() || isUploading) return;
 
+    if (postMediaType === 'video' && currentUserId) {
+      const quota = canPublishWithinDailyQuota(currentUserId, 'video_post');
+      if (!quota.allowed) {
+        const msg =
+          quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 3 video paylaşa bilərsiniz.';
+        setUploadError(msg);
+        onError?.(msg);
+        return;
+      }
+    }
+
     if (onValidateText) {
       if (!onValidateText(postCaption.trim(), 'Paylaşım açıqlaması')) return;
       if (postAudio.trim() && !onValidateText(postAudio.trim(), 'Musiqi adı')) return;
@@ -232,12 +251,13 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       ? `${postCaption.trim()} [${overlayText.trim()}]`
       : postCaption.trim();
 
-    onCreatePost({
+    const created = onCreatePost({
       caption: combinedCaption,
       mediaType: postMediaType,
       mediaUrl: finalMediaUrl,
       audioTitle: postAudio.trim() || 'Orijinal Səs · PulTok',
     });
+    if (created === false) return;
 
     setPostCaption('');
     setOverlayText('');
@@ -250,6 +270,22 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   const handleStorySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if ((!storyNote.trim() && !storyFile) || isStoryUploading) return;
+
+    if (currentUserId) {
+      const quota = canPublishWithinDailyQuota(
+        currentUserId,
+        'story',
+        myActiveStoriesCount24h
+      );
+      if (!quota.allowed) {
+        const msg =
+          quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 5 hekayə (status) paylaşa bilərsiniz.';
+        setUploadError(msg);
+        onError?.(msg);
+        return;
+      }
+    }
 
     if (storyNote.trim() && onValidateText) {
       if (!onValidateText(storyNote.trim(), 'Status mətni')) return;
@@ -283,11 +319,12 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       }
     }
 
-    onCreateStory?.({
+    const created = onCreateStory?.({
       noteText: storyNote.trim() || 'Yeni PulTok Statusu ✨',
       mediaUrl: finalMediaUrl,
       mediaType: storyMediaType,
     });
+    if (created === false) return;
 
     setStoryNote('');
     setStoryFile(null);
@@ -833,6 +870,15 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                     </button>
                   </div>
 
+                  {uploadError && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-rose-400/40 bg-rose-500/15 p-3 text-xs text-rose-200 font-bold"
+                    >
+                      {uploadError}
+                    </div>
+                  )}
+
                   {/* Filter Selector for Story */}
                   <div>
                     <label className="block text-xs font-black text-amber-200 mb-1.5 flex items-center gap-1.5">
@@ -1004,7 +1050,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                 className="w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 text-white text-sm font-black flex items-center justify-center gap-2.5 cursor-pointer shadow-xl shadow-violet-600/30 hover:scale-[1.01] transition"
               >
                 <Mic className="w-5 h-5" />
-                <span>Səsli Otağı İndi Başlat (8 Yer)</span>
+                <span>Səsli Otağı İndi Başlat (10 Yer)</span>
               </button>
             </form>
           )}

@@ -23,12 +23,11 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
     if (resolvedApkUrl) {
       const link = document.createElement('a');
       link.href = resolvedApkUrl;
-      link.setAttribute('download', 'PulTok.apk');
+      link.setAttribute('download', 'PulTok-signed.apk');
       link.rel = 'noopener noreferrer';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      setShowModal(true);
       return;
     }
 
@@ -39,20 +38,34 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
     setShowModal(true);
   };
 
+  const buttonClasses = `inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-extrabold shadow-lg shadow-amber-500/25 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer shrink-0 ${
+    compact
+      ? 'min-h-[34px] px-2.5 text-[11px]'
+      : 'min-h-[38px] px-3.5 text-xs'
+  } ${className}`;
+
   return (
     <>
-      <button
-        type="button"
-        onClick={handleTrigger}
-        className={`inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-extrabold shadow-lg shadow-amber-500/25 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer shrink-0 ${
-          compact
-            ? 'min-h-[34px] px-2.5 text-[11px]'
-            : 'min-h-[38px] px-3.5 text-xs'
-        } ${className}`}
-      >
-        <Zap className="w-3.5 h-3.5 fill-slate-950 text-slate-950 shrink-0" />
-        <span className="whitespace-nowrap">APK Yüklə</span>
-      </button>
+      {resolvedApkUrl ? (
+        <a
+          href={resolvedApkUrl}
+          download="PulTok-signed.apk"
+          rel="noopener noreferrer"
+          className={buttonClasses}
+        >
+          <Zap className="w-3.5 h-3.5 fill-slate-950 text-slate-950 shrink-0" />
+          <span className="whitespace-nowrap">APK Yüklə</span>
+        </a>
+      ) : (
+        <button
+          type="button"
+          onClick={handleTrigger}
+          className={buttonClasses}
+        >
+          <Zap className="w-3.5 h-3.5 fill-slate-950 text-slate-950 shrink-0" />
+          <span className="whitespace-nowrap">APK Yüklə</span>
+        </button>
+      )}
 
       {showModal && (
         <div
@@ -94,12 +107,12 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
                 </p>
                 <a
                   href={resolvedApkUrl}
-                  download="PulTok.apk"
+                  download="PulTok-signed.apk"
                   rel="noopener noreferrer"
                   className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>PulTok.apk Yüklə</span>
+                  <span>PulTok-signed.apk Yüklə</span>
                 </a>
               </div>
             ) : canInstall && !isInstalled ? (

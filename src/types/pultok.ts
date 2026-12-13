@@ -39,7 +39,9 @@ export interface UserProfile {
   coverUrl?: string;
   socialLinks?: ProfileSocialLinks;
   coins: number;
+  silverCoins: number;
   withdrawableCoins: number;
+  withdrawableAzn?: number;
   diamonds: number;
   followersCount: number;
   followingCount: number;

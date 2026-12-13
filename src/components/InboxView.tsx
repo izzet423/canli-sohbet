@@ -23,7 +23,12 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { inspectMediaFileForNsfw } from '../lib/security';
+import {
+  canPublishWithinDailyQuota,
+  checkRateLimit,
+  inspectMediaFileForNsfw,
+  isWithinLast24Hours,
+} from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
 import type {
@@ -34,7 +39,7 @@ import type {
   StoryItem,
   UserProfile,
 } from '../types/pultok';
-import { GiftDrawerSheet } from './GiftDrawerSheet';
+import { GiftDrawerSheet, type GiftCurrencyType } from './GiftDrawerSheet';
 import { EmojiPicker } from './EmojiPicker';
 
 const DM_EMOJIS = [
@@ -79,7 +84,11 @@ interface InboxViewProps {
   ) => boolean | void;
   onEditMessage?: (friendId: string, msgId: string, newText: string) => boolean | void;
   onDeleteMessage?: (friendId: string, msgId: string) => void;
-  onSendChatGift: (friendId: string, gift: GiftDefinition) => boolean | Promise<boolean>;
+  onSendChatGift: (
+    friendId: string,
+    gift: GiftDefinition,
+    currency: GiftCurrencyType
+  ) => boolean | Promise<boolean>;
   onOpenWallet: () => void;
   stories?: StoryItem[];
   onUpdateMyStory?: (payload: {
@@ -117,6 +126,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [voiceErrorAlert, setVoiceErrorAlert] = useState<string | null>(null);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
@@ -125,6 +135,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
+  const [isSendCooldown, setIsSendCooldown] = useState(false);
 
   // Story Editor & Viewer state
   const [isStoryEditorOpen, setIsStoryEditorOpen] = useState(false);
@@ -186,12 +197,19 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFriend || !messageText.trim()) return;
+    if (!activeFriend || !messageText.trim() || isSendCooldown) return;
+    const rl = checkRateLimit('dm_btn_send', 1000);
+    if (!rl.allowed) {
+      onNotify?.('Zəhmət olmasa 1 saniyə gözləyin.', 'info');
+      return;
+    }
     const allowed = onSendMessage(activeFriend.id, {
       text: messageText.trim(),
       mediaType: 'text',
     });
     if (allowed === false) return;
+    setIsSendCooldown(true);
+    window.setTimeout(() => setIsSendCooldown(false), 1000);
     setMessageText('');
     setIsEmojiOpen(false);
   };
@@ -199,20 +217,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const handleToggleVoiceRecord = async () => {
     if (!activeFriend) return;
     if (!isRecordingVoice) {
+      setVoiceErrorAlert(null);
       if (
         !navigator.mediaDevices?.getUserMedia ||
         typeof MediaRecorder === 'undefined'
       ) {
-        onNotify?.('Bu brauzerdə səsli mesaj yazma dəstəklənmir.', 'error');
+        const msg = 'Bu brauzerdə səsli mesaj yazma dəstəklənmir.';
+        setVoiceErrorAlert(msg);
+        onNotify?.(msg, 'error');
         return;
       }
 
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         const supportedTypes = [
-          'audio/mp4',
           'audio/webm;codecs=opus',
           'audio/webm',
+          'audio/mp4',
           'audio/ogg;codecs=opus',
         ];
         const mimeType =
@@ -252,36 +273,41 @@ export const InboxView: React.FC<InboxViewProps> = ({
           audioChunksRef.current = [];
 
           if (blob.size < 100) {
-            onNotify?.('Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.', 'error');
+            const msg = 'Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.';
+            setVoiceErrorAlert(msg);
+            onNotify?.(msg, 'error');
             return;
           }
 
-          if (isSupabaseConfigured) {
-            setIsUploadingMedia(true);
-            try {
-              const audioUrl = await uploadMediaToSupabaseStorage(
-                blob,
-                'direct_messages'
-              );
-              onSendMessage(targetFriendId, {
-                text: 'Səsli mesaj',
-                mediaType: 'audio',
-                mediaUrl: audioUrl,
-                audioDurationSec: duration,
-              });
-            } catch {
-              onNotify?.('Səsli mesaj yüklənə bilmədi. Yenidən cəhd edin.', 'error');
-            } finally {
-              setIsUploadingMedia(false);
+          if (!isSupabaseConfigured) {
+            const msg = 'Supabase Storage bağlantısı aktiv deyil. Səsli mesaj göndərilə bilmədi.';
+            setVoiceErrorAlert(msg);
+            onNotify?.(msg, 'error');
+            return;
+          }
+
+          setIsUploadingMedia(true);
+          try {
+            const audioUrl = await uploadMediaToSupabaseStorage(blob, 'voice');
+            if (!audioUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.startsWith('blob:')) {
+              throw new Error('Etibarlı HTTPS səs linki alına bilmədi.');
             }
-          } else {
-            const localUrl = URL.createObjectURL(blob);
+            setVoiceErrorAlert(null);
             onSendMessage(targetFriendId, {
               text: 'Səsli mesaj',
               mediaType: 'audio',
-              mediaUrl: localUrl,
+              mediaUrl: audioUrl,
               audioDurationSec: duration,
             });
+          } catch (err) {
+            const errMsg =
+              err instanceof Error && err.message
+                ? err.message
+                : 'Səsli mesaj Supabase Storage-a yüklənə bilmədi.';
+            setVoiceErrorAlert(errMsg);
+            onNotify?.(errMsg, 'error');
+          } finally {
+            setIsUploadingMedia(false);
           }
         };
 
@@ -291,7 +317,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
       } catch {
         mediaRecorderRef.current = null;
         setIsRecordingVoice(false);
-        onNotify?.('Səsli mesaj üçün mikrofon icazəsi tələb olunur.', 'error');
+        const msg = 'Səsli mesaj üçün mikrofon icazəsi tələb olunur.';
+        setVoiceErrorAlert(msg);
+        onNotify?.(msg, 'error');
       }
       return;
     }
@@ -364,6 +392,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const handleSubmitStory = async (e: React.FormEvent) => {
     e.preventDefault();
     if ((!storyDraft.trim() && !storyMediaFile) || !onUpdateMyStory || uploadingStory) {
+      return;
+    }
+
+    const myStories24hCount = safeStories.filter(
+      (s) => s.userId === currentUser.id && isWithinLast24Hours(s.createdAt)
+    ).length;
+    const quota = canPublishWithinDailyQuota(
+      currentUser.id,
+      'story',
+      myStories24hCount
+    );
+    if (!quota.allowed) {
+      onNotify?.(
+        quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 5 hekayə (status) paylaşa bilərsiniz.',
+        'error'
+      );
       return;
     }
 
@@ -588,61 +633,15 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       </span>
                     </button>
                   ) : msg.mediaType === 'audio' ? (
-                    msg.mediaUrl ? (
-                      <div
-                        className={`rounded-2xl px-3 py-2 flex flex-col gap-1 ${
-                          isMine
-                            ? 'bg-gradient-to-r from-violet-600 to-indigo-600'
-                            : 'bg-[#171E31] border border-white/10'
-                        }`}
-                      >
-                        <audio
-                          controls
-                          src={msg.mediaUrl}
-                          preload="metadata"
-                          className="w-52 sm:w-64 h-9"
-                        />
-                        {msg.audioDurationSec ? (
-                          <span className="text-[10px] text-white/75 font-mono-num px-1">
-                            🎤 Səsli mesaj · 0:{String(msg.audioDurationSec).padStart(2, '0')}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPlayingAudioId((prev) => (prev === msg.id ? null : msg.id))
-                        }
-                        className={`min-w-[168px] rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 cursor-pointer ${
-                          isMine
-                            ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white'
-                            : 'bg-[#171E31] border border-white/10 text-slate-100'
-                        }`}
-                      >
-                        <span className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
-                          {isPlaying ? (
-                            <Pause className="w-4 h-4" />
-                          ) : (
-                            <Play className="w-4 h-4 ml-0.5" />
-                          )}
-                        </span>
-                        <div className="flex-1 flex items-center gap-1 h-4">
-                          {[40, 75, 55, 95, 60, 85, 45, 70].map((h, i) => (
-                            <span
-                              key={i}
-                              style={{ height: `${h}%` }}
-                              className={`w-1 rounded-full bg-white/80 ${
-                                isPlaying ? 'animate-pulse' : ''
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <span className="text-[11px] font-mono-num opacity-90">
-                          0:{String(msg.audioDurationSec || 4).padStart(2, '0')}
-                        </span>
-                      </button>
-                    )
+                    <VoiceMessagePlayer
+                      msgId={msg.id}
+                      mediaUrl={msg.mediaUrl}
+                      fallbackDurationSec={msg.audioDurationSec || 4}
+                      isMine={isMine}
+                      activePlayingId={playingAudioId}
+                      onSetActivePlayingId={setPlayingAudioId}
+                      onError={(errText) => onNotify?.(errText, 'error')}
+                    />
                   ) : isEditing ? (
                     <form
                       onSubmit={(e) => {
@@ -766,6 +765,20 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
         {/* Bottom Composer: Mic + Image/Video + Emoji + Gift + Input + Send */}
         <footer className="px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#101626] shrink-0">
+          {voiceErrorAlert && (
+            <div className="mb-2 px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-100 text-xs flex items-center justify-between gap-2">
+              <span className="font-semibold">{voiceErrorAlert}</span>
+              <button
+                type="button"
+                onClick={() => setVoiceErrorAlert(null)}
+                aria-label="Xətanı bağla"
+                className="text-rose-200 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {isRecordingVoice && (
             <div className="mb-2 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs flex items-center justify-between">
               <span className="font-semibold">
@@ -850,7 +863,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               />
               <button
                 type="submit"
-                disabled={!messageText.trim()}
+                disabled={!messageText.trim() || isSendCooldown}
                 aria-label="Göndər"
                 className="min-w-[42px] min-h-[42px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
               >
@@ -864,9 +877,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
           isOpen={isGiftOpen}
           recipientName={activeFriend.name}
           coins={currentUser.coins}
+          silverCoins={currentUser.silverCoins ?? 0}
           gifts={giftCatalog}
           onClose={() => setIsGiftOpen(false)}
-          onSendGift={(gift) => onSendChatGift(activeFriend.id, gift)}
+          onSendGift={(gift, currency) =>
+            onSendChatGift(activeFriend.id, gift, currency)
+          }
           onOpenWallet={() => {
             setIsGiftOpen(false);
             onOpenWallet();
@@ -1296,3 +1312,183 @@ export const InboxView: React.FC<InboxViewProps> = ({
     </div>
   );
 };
+
+interface VoiceMessagePlayerProps {
+  msgId: string;
+  mediaUrl?: string;
+  fallbackDurationSec: number;
+  isMine: boolean;
+  activePlayingId: string | null;
+  onSetActivePlayingId: React.Dispatch<React.SetStateAction<string | null>>;
+  onError?: (message: string) => void;
+}
+
+const VoiceMessagePlayer: React.FC<VoiceMessagePlayerProps> = ({
+  msgId,
+  mediaUrl,
+  fallbackDurationSec,
+  isMine,
+  activePlayingId,
+  onSetActivePlayingId,
+  onError,
+}) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(fallbackDurationSec);
+  const isPlaying = activePlayingId === msgId;
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!isPlaying && !el.paused) {
+      el.pause();
+    }
+  }, [isPlaying]);
+
+  const effectiveDuration =
+    Number.isFinite(duration) && duration > 0 ? duration : Math.max(1, fallbackDurationSec);
+  const progressPct = Math.min(
+    100,
+    Math.max(0, (currentTime / effectiveDuration) * 100)
+  );
+
+  const formatSec = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const mins = Math.floor(safe / 60);
+    const rem = safe % 60;
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const handleTogglePlay = async () => {
+    const el = audioRef.current;
+    if (!mediaUrl || !el) {
+      onError?.('Səs faylı tapılmadı.');
+      return;
+    }
+
+    if (isPlaying) {
+      el.pause();
+      onSetActivePlayingId((prev) => (prev === msgId ? null : prev));
+      return;
+    }
+
+    try {
+      onSetActivePlayingId(msgId);
+      await el.play();
+    } catch {
+      onSetActivePlayingId((prev) => (prev === msgId ? null : prev));
+      onError?.('Səsli mesaj oxudula bilmədi.');
+    }
+  };
+
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = audioRef.current;
+    if (!el || !effectiveDuration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const targetTime = ratio * effectiveDuration;
+    el.currentTime = targetTime;
+    setCurrentTime(targetTime);
+  };
+
+  const bars = [35, 65, 48, 92, 60, 82, 42, 74, 56, 88, 50, 70, 44, 78];
+
+  return (
+    <div
+      className={`min-w-[220px] max-w-[280px] rounded-2xl px-3 py-2.5 flex items-center gap-2.5 shadow-md ${
+        isMine
+          ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-br-sm'
+          : 'bg-[#171E31] border border-white/12 text-slate-100 rounded-bl-sm'
+      }`}
+    >
+      {mediaUrl && (
+        <audio
+          ref={audioRef}
+          src={mediaUrl}
+          preload="auto"
+          playsInline
+          className="hidden"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDuration(d);
+          }}
+          onDurationChange={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDuration(d);
+          }}
+          onTimeUpdate={(e) => {
+            setCurrentTime(e.currentTarget.currentTime || 0);
+          }}
+          onEnded={() => {
+            setCurrentTime(0);
+            onSetActivePlayingId((prev) => (prev === msgId ? null : prev));
+          }}
+          onPause={() => {
+            onSetActivePlayingId((prev) => (prev === msgId ? null : prev));
+          }}
+        />
+      )}
+
+      <button
+        type="button"
+        onClick={handleTogglePlay}
+        aria-label={isPlaying ? 'Səsi dayandır' : 'Səsi dinlə'}
+        className="w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+      >
+        {isPlaying ? (
+          <Pause className="w-4 h-4 fill-current" />
+        ) : (
+          <Play className="w-4 h-4 ml-0.5 fill-current" />
+        )}
+      </button>
+
+      <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+        <div
+          onClick={handleSeek}
+          role="slider"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(effectiveDuration)}
+          aria-valuenow={Math.round(currentTime)}
+          tabIndex={0}
+          className="cursor-pointer py-1 space-y-1.5"
+        >
+          {/* Waveform bars */}
+          <div className="flex items-center gap-[3px] h-4">
+            {bars.map((h, i) => {
+              const barPct = ((i + 1) / bars.length) * 100;
+              const isPassed = progressPct >= barPct;
+              return (
+                <span
+                  key={i}
+                  style={{ height: `${h}%` }}
+                  className={`flex-1 rounded-full transition-colors ${
+                    isPassed
+                      ? 'bg-amber-300'
+                      : isMine
+                      ? 'bg-white/40'
+                      : 'bg-slate-500/60'
+                  } ${isPlaying ? 'animate-pulse' : ''}`}
+                />
+              );
+            })}
+          </div>
+
+          {/* Live progress bar */}
+          <div className="relative h-1.5 w-full rounded-full bg-black/25 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-amber-300 transition-[width] duration-100 ease-linear"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-[10px] font-mono-num opacity-85">
+          <span>{isPlaying ? formatSec(currentTime) : formatSec(effectiveDuration)}</span>
+          <span>🎤 Səs</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+

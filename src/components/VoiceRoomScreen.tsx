@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
   Camera,
   CameraOff,
   Check,
   Coins,
   Crown,
+  Dices,
+  Flag,
   Gift,
   Mic,
   MicOff,
@@ -15,9 +18,11 @@ import {
   Radio,
   RefreshCw,
   Send,
+  ShieldAlert,
   Smile,
   Sparkles,
   Swords,
+  UserX,
   Users,
   Volume2,
   VolumeX,
@@ -25,7 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
-import { sanitizeSafeUrl, sanitizeText } from '../lib/security';
+import { checkRateLimit, sanitizeSafeUrl, sanitizeText } from '../lib/security';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   fetchRoomMessages,
@@ -45,7 +50,11 @@ import type {
   VoiceRoom,
   VoiceRoomTheme,
 } from '../types/pultok';
-import { GiftDrawerSheet, type GiftRecipientOption } from './GiftDrawerSheet';
+import {
+  GiftDrawerSheet,
+  type GiftCurrencyType,
+  type GiftRecipientOption,
+} from './GiftDrawerSheet';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
@@ -238,6 +247,28 @@ const CHAT_EMOJIS = [
 
 const PK_DURATION_SEC = 180;
 const CHEST_DURATION_SEC = 180;
+const SPIN_WHEEL_COST = 50;
+
+export interface SpinWheelPrize {
+  id: string;
+  type: 'coins' | 'gift';
+  label: string;
+  emoji: string;
+  amountCoins: number;
+  giftId?: string;
+}
+
+const SPIN_WHEEL_PRIZES: SpinWheelPrize[] = [
+  { id: 'spin_c25', type: 'coins', label: '+25 Sikkə', emoji: '🪙', amountCoins: 25 },
+  { id: 'spin_g_rose', type: 'gift', label: 'Qızılgül', emoji: '🌹', amountCoins: 10, giftId: 'flower' },
+  { id: 'spin_c50', type: 'coins', label: '+50 Sikkə', emoji: '💰', amountCoins: 50 },
+  { id: 'spin_g_heart', type: 'gift', label: 'Ürək', emoji: '💖', amountCoins: 50, giftId: 'heart' },
+  { id: 'spin_c100', type: 'coins', label: '+100 Sikkə', emoji: '✨', amountCoins: 100 },
+  { id: 'spin_g_mic', type: 'gift', label: 'Mikrofon', emoji: '🎤', amountCoins: 100, giftId: 'mic' },
+  { id: 'spin_c200', type: 'coins', label: '+200 Sikkə', emoji: '💎', amountCoins: 200 },
+  { id: 'spin_g_tower', type: 'gift', label: 'Alov Qülləsi', emoji: '🌆', amountCoins: 300, giftId: 'baku_towers' },
+  { id: 'spin_c500', type: 'coins', label: '+500 Cekpot', emoji: '🏎️', amountCoins: 500 },
+];
 
 interface VoiceRoomScreenProps {
   room: VoiceRoom;
@@ -249,11 +280,29 @@ interface VoiceRoomScreenProps {
   onLeaveSeat: (roomId: string) => void;
   onToggleSeatMute: (roomId: string) => void;
   onToggleSeatCamera?: (roomId: string, isCameraOn: boolean) => void;
+  onHostToggleSeatMute?: (roomId: string, seatNumber: number, mute: boolean) => void;
+  onHostKickUser?: (
+    roomId: string,
+    seatNumber: number,
+    userId: string,
+    userName: string
+  ) => void;
+  onHostReportOrBlockUser?: (
+    roomId: string,
+    userId: string,
+    userName: string,
+    action: 'report' | 'block'
+  ) => void;
+  onSpinLuckyWheel?: (
+    roomId: string,
+    prize: SpinWheelPrize
+  ) => Promise<boolean> | boolean;
   onSendMessage: (roomId: string, text: string) => boolean | void;
   onSendGift: (
     roomId: string,
     gift: GiftDefinition,
-    recipientOverride?: { userId?: string; userName: string }
+    recipientOverride?: { userId?: string; userName: string },
+    currency?: GiftCurrencyType
   ) => boolean | Promise<boolean>;
   onUpdateRoomSettings?: (
     roomId: string,
@@ -285,6 +334,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onLeaveSeat,
   onToggleSeatMute,
   onToggleSeatCamera,
+  onHostToggleSeatMute,
+  onHostKickUser,
+  onHostReportOrBlockUser,
+  onSpinLuckyWheel,
   onSendMessage,
   onSendGift,
   onUpdateRoomSettings,
@@ -295,12 +348,30 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onOpenWallet,
 }) => {
   const [chatInput, setChatInput] = useState('');
+  const [isChatSendCooldown, setIsChatSendCooldown] = useState(false);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [dbRoomMessages, setDbRoomMessages] = useState<RoomChatMessage[]>([]);
+
+  const [moderationTarget, setModerationTarget] = useState<{
+    seatNumber: number;
+    userId: string;
+    userName: string;
+    avatarUrl?: string;
+    isMuted: boolean;
+  } | null>(null);
+
+  const [isSpinWheelOpen, setIsSpinWheelOpen] = useState(false);
+  const [spinActiveIndex, setSpinActiveIndex] = useState<number | null>(null);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [spinResult, setSpinResult] = useState<{
+    label: string;
+    emoji: string;
+    subtext: string;
+  } | null>(null);
 
   const [roomTheme, setRoomTheme] = useState<VoiceRoomTheme>(() =>
     normalizeVoiceRoomTheme(room.theme)
@@ -343,6 +414,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const stardustCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const entranceTimerRef = useRef<number | null>(null);
+  const spinTimersRef = useRef<number[]>([]);
   const pkComboTrackerRef = useRef<{
     side: 'red' | 'blue' | null;
     count: number;
@@ -352,13 +424,28 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const pkResultHideTimerRef = useRef<number | null>(null);
 
   const isRoomHost = currentUser.id === room.ownerId;
-  const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
+  const rawSeats = Array.isArray(room?.seats) ? room.seats : [];
+  const safeSeats = useMemo(
+    () =>
+      Array.from({ length: 10 }, (_, idx) => {
+        const found = rawSeats.find((s) => s.seatNumber === idx + 1) || rawSeats[idx];
+        return (
+          found || {
+            seatNumber: idx + 1,
+            isMuted: true,
+            isCameraOn: false,
+            isHost: false,
+          }
+        );
+      }),
+    [rawSeats]
+  );
   const mySeat = safeSeats.find((s) => s.occupantId === currentUser.id) || null;
   const isSeated = Boolean(mySeat);
   const isMicActive = Boolean(mySeat && !mySeat.isMuted);
+  const ownerSeat = safeSeats.find((s) => s.occupantId === room.ownerId) || null;
+  const isOwnerSpeaking = Boolean(ownerSeat && !ownerSeat.isMuted);
 
-  const throneSeat = safeSeats[0];
-  const vipSeats = safeSeats.slice(1, 8);
   const seat1 = safeSeats[0];
   const seat2 = safeSeats[1];
 
@@ -671,6 +758,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       if (pkResultHideTimerRef.current) {
         window.clearTimeout(pkResultHideTimerRef.current);
       }
+      spinTimersRef.current.forEach((id) => window.clearTimeout(id));
+      spinTimersRef.current = [];
     };
   }, []);
 
@@ -758,6 +847,15 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           const vipFlag = parts[2] === '1';
           if (joinedName) {
             showVipEntrance(m.id, joinedName, vipFlag);
+          }
+        }
+      } else if (m.text.startsWith('__KICK__:')) {
+        if (processedControlIdsRef.current.has(m.id)) continue;
+        processedControlIdsRef.current.add(m.id);
+        if (!isInitialBatch) {
+          const kickedUserId = m.text.replace('__KICK__:', '').trim();
+          if (kickedUserId && kickedUserId === currentUser.id) {
+            onExit();
           }
         }
       }
@@ -964,7 +1062,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           m.text.startsWith('__PK_END__:') ||
           m.text.startsWith('__THEME__:') ||
           m.text.startsWith('__MUSIC__:') ||
-          m.text.startsWith('__JOIN__:')
+          m.text.startsWith('__JOIN__:') ||
+          m.text.startsWith('__KICK__:')
         ) {
           continue;
         }
@@ -1011,15 +1110,30 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       onLeaveSeat(room.id);
       return;
     }
+    if (isRoomHost) {
+      const targetSeat = safeSeats.find((s) => s.seatNumber === seatNumber);
+      setModerationTarget({
+        seatNumber,
+        userId: occupantId,
+        userName: occupantName || 'İstifadəçi',
+        avatarUrl: targetSeat?.occupantAvatarUrl,
+        isMuted: Boolean(targetSeat?.isMuted),
+      });
+      return;
+    }
     onOpenPublicProfile?.(occupantId, occupantName);
   };
 
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || isChatSendCooldown) return;
+    const rl = checkRateLimit('voice_chat_btn', 1000);
+    if (!rl.allowed) return;
     const allowed = onSendMessage(room.id, trimmed);
     if (allowed === false) return;
+    setIsChatSendCooldown(true);
+    window.setTimeout(() => setIsChatSendCooldown(false), 1000);
 
     const msgId = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1183,6 +1297,56 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     window.setTimeout(() => setChestJustClaimed(false), 3500);
   };
 
+  const handleStartLuckySpin = async () => {
+    if (isSpinning) return;
+    const totalAvailable =
+      (currentUser.coins || 0) >= SPIN_WHEEL_COST ||
+      (currentUser.silverCoins ?? 0) >= SPIN_WHEEL_COST;
+    if (!totalAvailable) {
+      setSpinResult({
+        emoji: '🪙',
+        label: 'Balans kifayət deyil',
+        subtext: `Fırlatmaq üçün ${SPIN_WHEEL_COST} sikkə lazımdır.`,
+      });
+      return;
+    }
+
+    const winIndex = Math.floor(Math.random() * SPIN_WHEEL_PRIZES.length);
+    const winningPrize = SPIN_WHEEL_PRIZES[winIndex];
+    const ok = onSpinLuckyWheel ? await onSpinLuckyWheel(room.id, winningPrize) : true;
+    if (!ok) return;
+
+    spinTimersRef.current.forEach((id) => window.clearTimeout(id));
+    spinTimersRef.current = [];
+    setSpinResult(null);
+    setIsSpinning(true);
+
+    // 9-cell clockwise ring order around the 3x3 grid + center finish
+    const totalSteps = 18 + winIndex;
+    let accumulatedDelay = 0;
+    for (let step = 0; step <= totalSteps; step++) {
+      const idx = step === totalSteps ? winIndex : step % 9;
+      const progress = step / totalSteps;
+      const stepDelay = 60 + Math.round(progress * progress * 165);
+      accumulatedDelay += stepDelay;
+      const timerId = window.setTimeout(() => {
+        setSpinActiveIndex(idx);
+        if (step === totalSteps) {
+          setIsSpinning(false);
+          setSpinResult({
+            emoji: winningPrize.emoji,
+            label: `Təbriklər! ${winningPrize.label} qazandınız!`,
+            subtext:
+              winningPrize.type === 'coins'
+                ? `${winningPrize.amountCoins} sikkə balansınıza əlavə edildi`
+                : `${winningPrize.label} hədiyyəsi otaqda qeyd edildi!`,
+          });
+        }
+      }, accumulatedDelay);
+      spinTimersRef.current.push(timerId);
+    }
+  };
+
   const unlockRemoteAudio = () => {
     setAudioBlocked(false);
     const els = document.querySelectorAll<HTMLAudioElement>(
@@ -1221,7 +1385,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
 
   const handleRoomGiftSubmit = async (
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    currency: GiftCurrencyType
   ): Promise<boolean> => {
     const side = activeRecipientOption?.side;
     const recipientOverride =
@@ -1240,7 +1405,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             userName: room.ownerName,
           };
 
-    const ok = await onSendGift(room.id, gift, recipientOverride);
+    const ok = await onSendGift(room.id, gift, recipientOverride, currency);
     if (!ok) return false;
 
     if (pkState?.active && (side === 'red' || side === 'blue')) {
@@ -1457,20 +1622,22 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-base font-extrabold text-white truncate flex items-center gap-1.5">
-                <span>{room.countryFlag}</span>
+                <span className="shrink-0">{room.countryFlag}</span>
                 <span className="truncate">{room.title}</span>
               </h2>
-              <p className="text-[11px] text-amber-200/85 flex items-center gap-1.5 tabular-nums truncate">
-                <span className="inline-flex items-center gap-1">
-                  <Users className="w-3 h-3" />
-                  {room.participantCount} nəfər
+              <p className="text-[11px] text-amber-200/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums leading-tight mt-0.5">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <Users className="w-3 h-3 shrink-0" />
+                  <span>{room.participantCount} nəfər</span>
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{theme.label}</span>
+                <span className="whitespace-nowrap">{theme.label}</span>
                 {zegoStatus === 'connected' && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-emerald-300 font-semibold">Canlı</span>
+                    <span className="text-emerald-300 font-semibold whitespace-nowrap">
+                      Canlı
+                    </span>
                   </>
                 )}
               </p>
@@ -1710,33 +1877,49 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         <div className="lg:col-span-7 flex flex-col justify-start lg:justify-between shrink-0 lg:min-h-0 lg:overflow-y-auto no-scrollbar">
           {/* Treasure Chest & PK Bar */}
           <div className="px-3.5 lg:px-0 pt-2 lg:pt-0 space-y-2 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={handleClaimChest}
-                disabled={!chestReady}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-all ${
-                  chestReady
-                    ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 border-amber-200 shadow-lg shadow-amber-500/30 animate-bounce cursor-pointer'
-                    : `${theme.glassPanel} text-amber-200 cursor-default`
-                }`}
-              >
-                <span>🎁</span>
-                {chestReady ? (
-                  <span>Sandığı Aç (+20 Sikkə)</span>
-                ) : (
-                  <span className="font-mono-num">
-                    Sürpriz Sandıq · {chestMins}:{chestSecs}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleClaimChest}
+                  disabled={!chestReady}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                    chestReady
+                      ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 border-amber-200 shadow-lg shadow-amber-500/30 animate-bounce cursor-pointer'
+                      : `${theme.glassPanel} text-amber-200 cursor-default`
+                  }`}
+                >
+                  <span>🎁</span>
+                  {chestReady ? (
+                    <span>Sandığı Aç (+20 Sikkə)</span>
+                  ) : (
+                    <span className="font-mono-num">
+                      Sürpriz Sandıq · {chestMins}:{chestSecs}
+                    </span>
+                  )}
+                </button>
+
+                {chestJustClaimed && (
+                  <span className="px-3 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    <span>+20 Sikkə qazandın!</span>
                   </span>
                 )}
-              </button>
+              </div>
 
-              {chestJustClaimed && (
-                <span className="px-3 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  <span>+20 Sikkə qazandın!</span>
-                </span>
-              )}
+              {/* Corner Lucky Spin Wheel Trigger */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSpinResult(null);
+                  setIsSpinWheelOpen(true);
+                }}
+                aria-label="Şans Çarxı (Spin)"
+                className="min-h-[36px] px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-600 via-fuchsia-600 to-amber-500 border border-amber-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-[0_0_20px_rgba(251,191,36,0.4)] hover:brightness-110 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Dices className="w-3.5 h-3.5 text-amber-200 animate-pulse" />
+                <span>Şans Çarxı</span>
+              </button>
             </div>
 
             {pkState?.active && (
@@ -1751,11 +1934,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             )}
           </div>
 
-          {/* KRAL TAXTI / PK ARENA STAGE */}
+          {/* LUXURY GOLD-PURPLE VIP STAGE */}
           <section className="px-3.5 lg:px-0 py-2.5 lg:py-3 shrink-0">
-            <div
-              className={`rounded-3xl border p-3.5 sm:p-5 shadow-2xl ${theme.glassPanel}`}
-            >
+            <div className="relative rounded-3xl border border-amber-300/35 bg-gradient-to-b from-[#2A1144]/75 via-[#170A29]/85 to-[#0C0615]/90 backdrop-blur-xl p-3.5 sm:p-5 shadow-[0_0_42px_rgba(168,85,247,0.28)]">
               {pkState?.active && isVideoPkStage ? (
                 /* VIDEO PK MODE: 2 Equal Side-by-Side HD Video Panels + Electric VS Lightning + Seats 3..8 Below */
                 <div className="space-y-3.5">
@@ -1856,9 +2037,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Remaining Seats 3..8 below Video PK panels */}
+                  {/* Remaining Seats 3..10 below Video PK panels */}
                   <div className="flex flex-wrap items-start justify-center gap-x-2.5 sm:gap-x-4 gap-y-2.5 pt-1">
-                    {safeSeats.slice(2, 8).map((seat) => {
+                    {safeSeats.slice(2, 10).map((seat) => {
                       const isOccupied = Boolean(seat.occupantId);
                       const isSelf = seat.occupantId === currentUser.id;
                       const isSpeaking = isOccupied && !seat.isMuted;
@@ -1881,7 +2062,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                             {isSpeaking && (
                               <span
                                 aria-hidden="true"
-                                className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                                className="absolute -inset-1 rounded-full border-2 border-amber-300/95 animate-voice-wave-1"
                               />
                             )}
                             {isOccupied ? (
@@ -2021,9 +2202,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                     </div>
                   </div>
 
-                  {/* Remaining Seats 3..8 */}
+                  {/* Remaining Seats 3..10 */}
                   <div className="flex flex-wrap items-start justify-center gap-x-3 sm:gap-x-4 gap-y-2.5 pt-1">
-                    {safeSeats.slice(2, 8).map((seat) => {
+                    {safeSeats.slice(2, 10).map((seat) => {
                       const isOccupied = Boolean(seat.occupantId);
                       const isSelf = seat.occupantId === currentUser.id;
                       const isSpeaking = isOccupied && !seat.isMuted;
@@ -2046,7 +2227,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                             {isSpeaking && (
                               <span
                                 aria-hidden="true"
-                                className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                                className="absolute -inset-1 rounded-full border-2 border-amber-300/95 animate-voice-wave-1"
                               />
                             )}
                             {isOccupied ? (
@@ -2054,7 +2235,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                                 {renderSeatMedia(seat, 'w-full h-full', isSelf)}
                                 <span
                                   className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-[#0B0613] flex items-center justify-center ${
-                                    seat.isMuted ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white'
+                                    seat.isMuted ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950'
                                   }`}
                                 >
                                   {seat.isMuted ? (
@@ -2065,14 +2246,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                                 </span>
                               </div>
                             ) : (
-                              <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 hover:bg-white/15 flex flex-col items-center justify-center">
+                              <div className="w-full h-full rounded-full border border-dashed border-amber-200/35 bg-purple-950/35 hover:bg-purple-900/50 flex flex-col items-center justify-center">
                                 <Plus className="w-3.5 h-3.5 text-amber-200" />
                               </div>
                             )}
                           </button>
                           <div
                             aria-hidden="true"
-                            className={`w-10 h-1 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-white/10`}
+                            className={`w-10 h-1 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-amber-300/10`}
                           />
                           <span className="mt-1 text-[10px] font-semibold text-slate-100 truncate max-w-[66px] text-center">
                             {isOccupied
@@ -2088,131 +2269,114 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 </div>
               ) : (
                 <>
-                  {/* TOP CENTER: KRAL TAXTI (Seat 1) with Golden Wings & Crown */}
-                  {throneSeat && (
-                    <div className="flex flex-col items-center mb-3 sm:mb-4">
-                      <div className="relative flex items-center justify-center">
-                        {/* Left Golden Royal Wing SVG */}
-                        <svg
-                          viewBox="0 0 64 56"
-                          className="w-12 h-11 sm:w-14 sm:h-12 -mr-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] pointer-events-none"
-                          aria-hidden="true"
-                        >
-                          <path
-                            fill="currentColor"
-                            d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
-                          />
-                        </svg>
-
-                        {/* Throne Avatar + 3-Layer Sound Wave */}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleSeatClick(
-                              throneSeat.seatNumber,
-                              throneSeat.occupantId,
-                              throneSeat.occupantName
-                            )
-                          }
-                          aria-label={
-                            throneSeat.occupantId
-                              ? `${throneSeat.occupantName} (Kral Taxtı)`
-                              : 'Kral Taxtına əyləş'
-                          }
-                          className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full flex items-center justify-center cursor-pointer animate-throne-3d active:scale-95 transition-transform"
-                        >
-                          {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
-                          {throneSeat.occupantId && !throneSeat.isMuted && (
-                            <>
-                              <span
-                                aria-hidden="true"
-                                className="absolute -inset-1.5 rounded-full border-2 border-amber-300/90 animate-voice-wave-1"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="absolute -inset-3 rounded-full border-2 border-amber-400/65 animate-voice-wave-2"
-                              />
-                              <span
-                                aria-hidden="true"
-                                className="absolute -inset-4 rounded-full border border-yellow-200/45 animate-voice-wave-3"
-                              />
-                            </>
-                          )}
-
-                          {/* Crown Above Throne */}
-                          <span
-                            aria-hidden="true"
-                            className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.8)] border border-white/60 flex items-center gap-0.5"
-                          >
-                            <Crown className="w-3.5 h-3.5" />
-                          </span>
-
-                          {throneSeat.occupantId ? (
-                            <div
-                              className={`relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr ${theme.throneRing} shadow-[0_0_26px_rgba(251,191,36,0.5)]`}
-                            >
-                              {renderSeatMedia(
-                                throneSeat,
-                                'w-full h-full',
-                                throneSeat.occupantId === currentUser.id
-                              )}
-
-                              <span
-                                className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
-                                  throneSeat.isMuted
-                                    ? 'bg-rose-500 text-white'
-                                    : 'bg-emerald-500 text-white'
-                                }`}
-                              >
-                                {throneSeat.isMuted ? (
-                                  <MicOff className="w-3 h-3" />
-                                ) : (
-                                  <Mic className="w-3 h-3" />
-                                )}
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="w-full h-full rounded-full border-2 border-dashed border-amber-300/65 bg-amber-400/10 hover:bg-amber-400/20 flex flex-col items-center justify-center transition-colors shadow-[0_0_22px_rgba(251,191,36,0.28)]">
-                              <Plus className="w-5 h-5 text-amber-200" />
-                              <span className="text-[10px] font-extrabold text-amber-200 mt-0.5">
-                                Əyləş
-                              </span>
-                            </div>
-                          )}
-                        </button>
-
-                        {/* Right Golden Royal Wing SVG */}
-                        <svg
-                          viewBox="0 0 64 56"
-                          className="w-12 h-11 sm:w-14 sm:h-12 -ml-2 text-amber-300/90 drop-shadow-[0_0_12px_rgba(251,191,36,0.55)] -scale-x-100 pointer-events-none"
-                          aria-hidden="true"
-                        >
-                          <path
-                            fill="currentColor"
-                            d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
-                          />
-                        </svg>
-                      </div>
-
-                      {/* Luminous Throne Pedestal Ring */}
-                      <div
+                  {/* TOP CENTER: CROWNED ROOM OWNER PROFILE */}
+                  <div className="flex flex-col items-center mb-3.5 sm:mb-4">
+                    <div className="relative flex items-center justify-center">
+                      {/* Left Golden Royal Wing SVG */}
+                      <svg
+                        viewBox="0 0 64 56"
+                        className="w-11 h-10 sm:w-14 sm:h-12 -mr-2 text-amber-300/90 drop-shadow-[0_0_14px_rgba(251,191,36,0.65)] pointer-events-none"
                         aria-hidden="true"
-                        className={`w-24 h-2.5 -mt-1 rounded-full border ${theme.seatFloorGlow} bg-amber-300/15`}
-                      />
+                      >
+                        <path
+                          fill="currentColor"
+                          d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
+                        />
+                      </svg>
 
-                      <span className="mt-1 text-xs font-extrabold text-amber-200 truncate max-w-[160px] text-center">
-                        {throneSeat.occupantId
-                          ? throneSeat.occupantId === currentUser.id
-                            ? 'Sən · Kral Taxtı'
-                            : throneSeat.occupantName
-                          : 'Kral Taxtı · + Əyləş'}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenPublicProfile?.(room.ownerId, room.ownerName)
+                        }
+                        aria-label={`Otaq sahibi ${room.ownerName}`}
+                        className="relative w-[76px] h-[76px] sm:w-[88px] sm:h-[88px] rounded-full flex items-center justify-center cursor-pointer animate-throne-3d active:scale-95 transition-transform"
+                      >
+                        {/* Golden Sound Waves when Owner is Speaking */}
+                        {isOwnerSpeaking && (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="absolute -inset-1.5 rounded-full border-2 border-amber-300/95 animate-voice-wave-1"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute -inset-3 rounded-full border-2 border-yellow-400/70 animate-voice-wave-2"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute -inset-4 rounded-full border border-purple-300/50 animate-voice-wave-3"
+                            />
+                          </>
+                        )}
+
+                        {/* Crown Above Host */}
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.85)] border border-white/70 flex items-center gap-1 text-[10px] font-black whitespace-nowrap"
+                        >
+                          <Crown className="w-3 h-3" />
+                          <span>VIP Sahib</span>
+                        </span>
+
+                        <div className="relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr from-amber-300 via-purple-400 to-yellow-500 shadow-[0_0_28px_rgba(251,191,36,0.55)]">
+                          {room.ownerAvatarUrl ? (
+                            <img
+                              src={room.ownerAvatarUrl}
+                              alt={room.ownerName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full rounded-full object-cover border-2 border-[#120720]"
+                            />
+                          ) : (
+                            <div className="w-full h-full rounded-full bg-gradient-to-br from-purple-700 to-amber-500 border-2 border-[#120720] flex items-center justify-center font-display font-bold text-white text-xl">
+                              {(room.ownerName || 'P').slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full border-2 border-[#120720] flex items-center justify-center ${
+                              isOwnerSpeaking
+                                ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.8)]'
+                                : 'bg-purple-900 text-amber-200'
+                            }`}
+                          >
+                            {isOwnerSpeaking ? (
+                              <Mic className="w-3 h-3" />
+                            ) : (
+                              <Crown className="w-3 h-3" />
+                            )}
+                          </span>
+                        </div>
+                      </button>
+
+                      {/* Right Golden Royal Wing SVG */}
+                      <svg
+                        viewBox="0 0 64 56"
+                        className="w-11 h-10 sm:w-14 sm:h-12 -ml-2 text-amber-300/90 drop-shadow-[0_0_14px_rgba(251,191,36,0.65)] -scale-x-100 pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          fill="currentColor"
+                          d="M58 46C42 46 28 38 14 22c6 12 16 18 28 20-16 0-28-6-38-18 8 14 20 22 36 24-12 2-22 0-32-6 10 8 24 12 40 10l10-6z"
+                        />
+                      </svg>
                     </div>
-                  )}
 
-                  {/* VIP SEATS (Seats 2–8): 4 + 3 Symmetric Layout with Neon Floor Rings */}
-                  <div className="flex flex-wrap items-start justify-center gap-x-3 sm:gap-x-5 gap-y-3">
-                    {vipSeats.map((seat) => {
+                    <div
+                      aria-hidden="true"
+                      className="w-24 h-2 -mt-1 rounded-full border border-amber-300/50 bg-gradient-to-r from-purple-500/20 via-amber-300/35 to-purple-500/20 shadow-[0_6px_22px_rgba(251,191,36,0.45)]"
+                    />
+
+                    <span className="mt-1 text-xs font-extrabold text-amber-200 max-w-[200px] truncate text-center">
+                      {room.ownerId === currentUser.id
+                        ? `${room.ownerName} (Sən)`
+                        : room.ownerName}
+                    </span>
+                  </div>
+
+                  {/* 10 MICROPHONE SEATS (2 Rows x 5 Seats) with Golden Sound Waves */}
+                  <div className="grid grid-cols-5 gap-x-1.5 sm:gap-x-3 gap-y-3 justify-items-center">
+                    {safeSeats.map((seat) => {
                       const isOccupied = Boolean(seat.occupantId);
                       const isSelf = seat.occupantId === currentUser.id;
                       const isSpeaking = isOccupied && !seat.isMuted;
@@ -2222,7 +2386,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                       return (
                         <div
                           key={seat.seatNumber}
-                          className="w-[68px] sm:w-[78px] flex flex-col items-center"
+                          className="w-full max-w-[68px] flex flex-col items-center"
                         >
                           <button
                             type="button"
@@ -2235,25 +2399,25 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                             }
                             aria-label={
                               isOccupied
-                                ? `${seat.occupantName} (${seat.seatNumber}-ci yer)`
-                                : `${seat.seatNumber}-ci boş yerə otur`
+                                ? `${seat.occupantName} (${seat.seatNumber}-ci mikrofon)`
+                                : `${seat.seatNumber}-ci boş mikrofona otur`
                             }
-                            className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+                            className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
                           >
-                            {/* 3-Layer Live Pulse Equalizer Glow when Speaking */}
+                            {/* 3-Layer Golden Sound Wave Glow when Speaking */}
                             {isSpeaking && (
                               <>
                                 <span
                                   aria-hidden="true"
-                                  className="absolute -inset-1 rounded-full border-2 border-emerald-300/85 animate-voice-wave-1"
+                                  className="absolute -inset-1 rounded-full border-2 border-amber-300/95 animate-voice-wave-1 shadow-[0_0_16px_rgba(251,191,36,0.65)]"
                                 />
                                 <span
                                   aria-hidden="true"
-                                  className="absolute -inset-2 rounded-full border border-amber-300/65 animate-voice-wave-2"
+                                  className="absolute -inset-2 rounded-full border border-yellow-400/75 animate-voice-wave-2"
                                 />
                                 <span
                                   aria-hidden="true"
-                                  className="absolute -inset-3 rounded-full border border-white/40 animate-voice-wave-3"
+                                  className="absolute -inset-3 rounded-full border border-amber-200/45 animate-voice-wave-3"
                                 />
                               </>
                             )}
@@ -2261,22 +2425,26 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                             {isOccupied ? (
                               <div
                                 className={`relative w-full h-full rounded-full p-0.5 bg-gradient-to-tr ${
-                                  isSelf ? 'from-emerald-400 to-amber-300' : theme.seatRing
+                                  isSpeaking
+                                    ? 'from-amber-200 via-yellow-400 to-amber-500 shadow-[0_0_18px_rgba(251,191,36,0.55)]'
+                                    : isSelf
+                                    ? 'from-purple-400 to-amber-300'
+                                    : 'from-amber-400/80 via-purple-500/80 to-amber-500/80'
                                 }`}
                               >
                                 {renderSeatMedia(seat, 'w-full h-full', isSelf)}
 
                                 {isOwnerHere && (
-                                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-amber-300 text-slate-950 shadow">
+                                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded-full bg-amber-300 text-slate-950 shadow">
                                     <Crown className="w-2.5 h-2.5" />
                                   </span>
                                 )}
 
                                 <span
-                                  className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[#0B0613] flex items-center justify-center ${
+                                  className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 border-[#120720] flex items-center justify-center ${
                                     seat.isMuted
                                       ? 'bg-rose-500 text-white'
-                                      : 'bg-emerald-500 text-white'
+                                      : 'bg-amber-400 text-slate-950'
                                   }`}
                                 >
                                   {seat.isMuted ? (
@@ -2287,22 +2455,21 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                                 </span>
                               </div>
                             ) : (
-                              <div className="w-full h-full rounded-full border border-dashed border-white/35 bg-white/8 hover:bg-white/15 hover:border-amber-300/75 flex flex-col items-center justify-center transition-colors">
-                                <Plus className="w-4 h-4 text-amber-200" />
-                                <span className="text-[9px] text-white/80 font-bold leading-none mt-0.5">
-                                  + Əyləş
+                              <div className="w-full h-full rounded-full border border-dashed border-amber-300/40 bg-gradient-to-b from-purple-900/45 to-black/45 hover:border-amber-300/80 hover:from-purple-800/55 flex flex-col items-center justify-center transition-colors shadow-[inset_0_0_14px_rgba(168,85,247,0.28)]">
+                                <Mic className="w-3.5 h-3.5 text-amber-300/90" />
+                                <span className="text-[9px] text-amber-100/80 font-bold leading-none mt-0.5">
+                                  {seat.seatNumber}
                                 </span>
                               </div>
                             )}
                           </button>
 
-                          {/* Neon Floor Ring Underneath Each VIP Seat */}
                           <div
                             aria-hidden="true"
-                            className={`w-12 h-1.5 -mt-0.5 rounded-full border ${theme.seatFloorGlow} bg-white/10`}
+                            className="w-10 h-1 -mt-0.5 rounded-full border border-amber-400/35 bg-purple-400/15 shadow-[0_4px_14px_rgba(251,191,36,0.25)]"
                           />
 
-                          <span className="mt-1 text-[11px] font-semibold text-slate-100 truncate max-w-[74px] text-center">
+                          <span className="mt-1 text-[10px] sm:text-[11px] font-semibold text-amber-100/95 truncate max-w-full text-center px-0.5">
                             {isOccupied
                               ? isSelf
                                 ? 'Sən'
@@ -2488,8 +2655,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 {chatInput.trim() && (
                   <button
                     type="submit"
+                    disabled={isChatSendCooldown}
                     aria-label="Mesaj göndər"
-                    className="min-w-[44px] min-h-[44px] rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -2632,6 +2800,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         selectedRecipientId={selectedGiftTargetId}
         onSelectRecipient={(opt) => setSelectedGiftTargetId(opt.id)}
         coins={currentUser.coins}
+        silverCoins={currentUser.silverCoins ?? 0}
         gifts={giftCatalog}
         onClose={() => setIsGiftOpen(false)}
         onSendGift={handleRoomGiftSubmit}
@@ -2645,6 +2814,230 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         result={pkWinnerBanner}
         onClose={() => setPkWinnerBanner(null)}
       />
+
+      {/* Host Moderation Menu Modal (Mute / Kick / Report / Block) */}
+      {moderationTarget && isRoomHost && (
+        <div
+          onClick={() => setModerationTarget(null)}
+          className="fixed inset-0 z-[135] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl border border-amber-300/35 bg-[#150A24] p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-4 shadow-2xl animate-sheet-up"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {moderationTarget.avatarUrl ? (
+                  <img
+                    src={moderationTarget.avatarUrl}
+                    alt={moderationTarget.userName}
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-full object-cover border border-amber-300/50 shrink-0"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full bg-purple-800 flex items-center justify-center font-bold text-white shrink-0">
+                    {moderationTarget.userName.slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-extrabold text-white truncate">
+                    {moderationTarget.userName}
+                  </h3>
+                  <p className="text-[11px] text-amber-200/80">
+                    {moderationTarget.seatNumber}-ci mikrofon · Otaq Sahibi İdarəsi
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModerationTarget(null)}
+                aria-label="Bağla"
+                className="min-w-[36px] min-h-[36px] rounded-xl text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onHostToggleSeatMute?.(
+                    room.id,
+                    moderationTarget.seatNumber,
+                    !moderationTarget.isMuted
+                  );
+                  setModerationTarget(null);
+                }}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
+              >
+                {moderationTarget.isMuted ? (
+                  <>
+                    <Mic className="w-4 h-4 text-emerald-300" />
+                    <span>Mikrofonu Aç</span>
+                  </>
+                ) : (
+                  <>
+                    <MicOff className="w-4 h-4 text-amber-300" />
+                    <span>Mikrofonu Bağla (Mute)</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onHostKickUser?.(
+                    room.id,
+                    moderationTarget.seatNumber,
+                    moderationTarget.userId,
+                    moderationTarget.userName
+                  );
+                  setModerationTarget(null);
+                }}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
+              >
+                <UserX className="w-4 h-4 text-rose-400" />
+                <span>Otaqdan At (Kick)</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHostReportOrBlockUser?.(
+                      room.id,
+                      moderationTarget.userId,
+                      moderationTarget.userName,
+                      'report'
+                    );
+                    setModerationTarget(null);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Flag className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Şikayət Et</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHostReportOrBlockUser?.(
+                      room.id,
+                      moderationTarget.userId,
+                      moderationTarget.userName,
+                      'block'
+                    );
+                    setModerationTarget(null);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Ban className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Blokla</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = moderationTarget;
+                  setModerationTarget(null);
+                  onOpenPublicProfile?.(target.userId, target.userName);
+                }}
+                className="w-full min-h-[40px] px-4 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-purple-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Profilinə Bax</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 9-Cell Lucky Spin Wheel (Şans Çarxı - 50 Sikkə) Modal */}
+      {isSpinWheelOpen && (
+        <div
+          onClick={() => !isSpinning && setIsSpinWheelOpen(false)}
+          className="fixed inset-0 z-[135] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-amber-300/45 bg-gradient-to-b from-[#291046] via-[#170929] to-[#0D0518] p-5 space-y-4 shadow-[0_0_50px_rgba(251,191,36,0.3)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-400 to-purple-500 text-slate-950 flex items-center justify-center shadow-lg">
+                  <Dices className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-extrabold text-amber-200">
+                    Şans Çarxı (9 Xana)
+                  </h3>
+                  <p className="text-[11px] text-purple-200/80">
+                    1 fırlatma: {SPIN_WHEEL_COST} sikkə · Sikkə və ya Hədiyyə qazan
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSpinning}
+                onClick={() => setIsSpinWheelOpen(false)}
+                aria-label="Bağla"
+                className="min-w-[36px] min-h-[36px] rounded-xl text-slate-400 hover:text-white disabled:opacity-40 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {SPIN_WHEEL_PRIZES.map((cell, idx) => {
+                const isActive = spinActiveIndex === idx;
+                return (
+                  <div
+                    key={cell.id}
+                    className={`rounded-2xl border p-2.5 flex flex-col items-center justify-center text-center min-h-[82px] transition-all duration-150 ${
+                      isActive
+                        ? 'border-amber-300 bg-gradient-to-b from-amber-400/35 to-purple-600/50 scale-105 shadow-[0_0_24px_rgba(251,191,36,0.75)]'
+                        : 'border-amber-300/20 bg-white/[0.05]'
+                    }`}
+                  >
+                    <span className="text-2xl leading-none">{cell.emoji}</span>
+                    <span className="mt-1.5 text-[11px] font-extrabold text-white leading-tight">
+                      {cell.label}
+                    </span>
+                    <span className="text-[9px] text-amber-200/80 font-mono-num mt-0.5">
+                      {cell.type === 'gift' ? 'Hədiyyə' : 'Sikkə'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {spinResult && (
+              <div className="rounded-2xl border border-amber-300/45 bg-amber-400/15 px-3.5 py-2.5 text-center space-y-0.5">
+                <p className="text-xs font-extrabold text-amber-200">
+                  {spinResult.emoji} {spinResult.label}
+                </p>
+                <p className="text-[11px] text-slate-200">{spinResult.subtext}</p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isSpinning}
+              onClick={handleStartLuckySpin}
+              className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold shadow-lg shadow-amber-500/30 hover:brightness-105 disabled:opacity-55 active:scale-[0.99] transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {isSpinning
+                  ? 'Fırlanır...'
+                  : `Fırlat (${SPIN_WHEEL_COST} Sikkə)`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

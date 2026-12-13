@@ -559,20 +559,16 @@ async function inspectVideoFrame(file: File): Promise<boolean> {
   }
 }
 
+export const MAX_VIDEO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB
+export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+
 export async function inspectMediaFileForNsfw(
   file: File,
   options?: { allowAudio?: boolean }
 ): Promise<{ safe: boolean; reason?: string }> {
   if (!file) {
     return { safe: false, reason: 'Fayl tapılmadı.' };
-  }
-
-  const maxBytes = 65 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    return {
-      safe: false,
-      reason: 'Fayl ölçüsü 65 MB-dan böyük ola bilməz.',
-    };
   }
 
   const isImage = file.type.startsWith('image/');
@@ -582,6 +578,27 @@ export async function inspectMediaFileForNsfw(
     return {
       safe: false,
       reason: 'Yalnız dəstəklənən şəkil və ya video faylları yükləyə bilərsiniz.',
+    };
+  }
+
+  if (isVideo && file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    return {
+      safe: false,
+      reason: 'Fayl ölçüsü çox böyükdür! Video maksimum 20 MB ola bilər.',
+    };
+  }
+
+  if (isImage && file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    return {
+      safe: false,
+      reason: 'Fayl ölçüsü çox böyükdür! Şəkil maksimum 3 MB ola bilər.',
+    };
+  }
+
+  if (isAudio && file.size > MAX_AUDIO_UPLOAD_BYTES) {
+    return {
+      safe: false,
+      reason: 'Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.',
     };
   }
 
@@ -611,6 +628,114 @@ export async function inspectMediaFileForNsfw(
   }
 
   return { safe: true };
+}
+
+// --- 24-Hour Story Expiration & Daily Upload Quotas ---
+
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+export const DAILY_VIDEO_POST_LIMIT = 3;
+export const DAILY_STORY_LIMIT = 5;
+const DAILY_QUOTAS_STORAGE_PREFIX = 'pultok_daily_quotas_v1_';
+
+export type DailyQuotaKind = 'video_post' | 'story';
+
+interface StoredDailyQuotas {
+  video_post: number[];
+  story: number[];
+}
+
+export function isWithinLast24Hours(
+  createdAt?: string | number | null
+): boolean {
+  if (createdAt === undefined || createdAt === null || createdAt === '') {
+    return false;
+  }
+  const ts =
+    typeof createdAt === 'number' ? createdAt : Date.parse(String(createdAt));
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  return Date.now() - ts <= STORY_TTL_MS;
+}
+
+function loadUserDailyQuotas(userId: string): StoredDailyQuotas {
+  const empty: StoredDailyQuotas = { video_post: [], story: [] };
+  if (typeof window === 'undefined' || !userId) return empty;
+  const cutoff = Date.now() - STORY_TTL_MS;
+  try {
+    const raw = window.localStorage.getItem(
+      `${DAILY_QUOTAS_STORAGE_PREFIX}${userId}`
+    );
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<StoredDailyQuotas>;
+    return {
+      video_post: Array.isArray(parsed?.video_post)
+        ? parsed.video_post.filter((t) => typeof t === 'number' && t >= cutoff)
+        : [],
+      story: Array.isArray(parsed?.story)
+        ? parsed.story.filter((t) => typeof t === 'number' && t >= cutoff)
+        : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function saveUserDailyQuotas(
+  userId: string,
+  quotas: StoredDailyQuotas
+): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.localStorage.setItem(
+      `${DAILY_QUOTAS_STORAGE_PREFIX}${userId}`,
+      JSON.stringify(quotas)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function canPublishWithinDailyQuota(
+  userId: string | undefined | null,
+  kind: DailyQuotaKind,
+  extraKnownCount = 0
+): {
+  allowed: boolean;
+  used: number;
+  remaining: number;
+  limit: number;
+  reason?: string;
+} {
+  const limit =
+    kind === 'video_post' ? DAILY_VIDEO_POST_LIMIT : DAILY_STORY_LIMIT;
+  if (!userId) {
+    return { allowed: true, used: 0, remaining: limit, limit };
+  }
+  const quotas = loadUserDailyQuotas(userId);
+  const used = Math.max(quotas[kind].length, extraKnownCount);
+  const remaining = Math.max(0, limit - used);
+  if (used >= limit) {
+    return {
+      allowed: false,
+      used,
+      remaining: 0,
+      limit,
+      reason:
+        kind === 'video_post'
+          ? `Gündəlik limit dolub: 24 saat ərzində maksimum ${DAILY_VIDEO_POST_LIMIT} video paylaşa bilərsiniz.`
+          : `Gündəlik limit dolub: 24 saat ərzində maksimum ${DAILY_STORY_LIMIT} hekayə (status) paylaşa bilərsiniz.`,
+    };
+  }
+  return { allowed: true, used, remaining, limit };
+}
+
+export function recordDailyPublishQuota(
+  userId: string | undefined | null,
+  kind: DailyQuotaKind
+): void {
+  if (!userId) return;
+  const quotas = loadUserDailyQuotas(userId);
+  quotas[kind] = [...quotas[kind], Date.now()];
+  saveUserDailyQuotas(userId, quotas);
 }
 
 // --- Post Reports Persistence (Auto-hide at 3 reports) ---

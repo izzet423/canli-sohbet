@@ -88,9 +88,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [copiedField, setCopiedField] = useState<'card' | 'm10' | null>(null);
 
   const withdrawableCoins = profile.withdrawableCoins ?? 0;
-  const withdrawableAzn = (withdrawableCoins / COINS_PER_AZN).toFixed(2);
+  const withdrawableAznNum =
+    profile.withdrawableAzn !== undefined
+      ? profile.withdrawableAzn
+      : withdrawableCoins / COINS_PER_AZN;
+  const withdrawableAzn = withdrawableAznNum.toFixed(2);
   const [withdrawMethod, setWithdrawMethod] = useState<PaymentMethod>('bank_card');
-  const [withdrawCoins, setWithdrawCoins] = useState<number>(MIN_WITHDRAWAL_COINS);
+  const [withdrawAznInput, setWithdrawAznInput] = useState<string>('5');
   const [withdrawDestination, setWithdrawDestination] = useState('');
   const [withdrawError, setWithdrawError] = useState('');
 
@@ -113,6 +117,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const myWithdrawals = safeWithdrawalRequests.filter(
     (w) => w.userId === profile.id
   );
+  const pendingWithdrawCoins = myWithdrawals
+    .filter((w) => w.status === 'Gözləmədə')
+    .reduce((sum, w) => sum + (w.amountCoins || 0), 0);
+  const availableWithdrawableCoins = Math.max(
+    0,
+    withdrawableCoins - pendingWithdrawCoins
+  );
+  const availableWithdrawableAzn = (
+    availableWithdrawableCoins / COINS_PER_AZN
+  ).toFixed(2);
+  const parsedWithdrawAzn = Math.max(0, Number(withdrawAznInput) || 0);
+  const parsedWithdrawCoins = Math.round(parsedWithdrawAzn * COINS_PER_AZN);
 
   const adminCardNumber =
     paymentSettings.cardNumber?.trim() || DEFAULT_ADMIN_CARD_NUMBER;
@@ -200,7 +216,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setSenderProofInput('');
     setSenderNote('');
     setBuySuccessMsg(
-      `Təsdiq sorğunuz Admin Panelinə göndərildi (+${selectedPackage.coins} Sikkə · ${selectedPackage.aznPrice} AZN). Yoxlanıldıqdan dərhal sonra balansınıza yüklənəcək.`
+      `Təsdiq sorğunuz Admin Panelinə göndərildi (+${selectedPackage.coins} Qızıl Sikkə · ${selectedPackage.aznPrice} AZN). Yoxlanıldıqdan dərhal sonra balansınıza yüklənəcək.`
     );
   };
 
@@ -208,17 +224,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     e.preventDefault();
     setWithdrawError('');
 
-    const coinsNum = Math.floor(Number(withdrawCoins) || 0);
-    if (coinsNum < MIN_WITHDRAWAL_COINS) {
+    const aznNum = Number(withdrawAznInput);
+    if (!Number.isFinite(aznNum) || aznNum < 5) {
       setWithdrawError(
-        `Minimum çıxarış məbləği ${MIN_WITHDRAWAL_COINS} qazanılmış sikkədir (5.00 AZN).`
+        `Minimum çıxarış məbləği 5.00 AZN-dir (${MIN_WITHDRAWAL_COINS} qazanılmış sikkə).`
       );
       return;
     }
 
-    if (coinsNum > withdrawableCoins) {
+    const coinsNum = Math.round(aznNum * COINS_PER_AZN);
+    if (coinsNum > availableWithdrawableCoins) {
       setWithdrawError(
-        `Qazanılmış sikkə balansınız kifayət deyil (${withdrawableCoins} sikkə = ${withdrawableAzn} AZN).`
+        `Çıxarıla bilən balansınız kifayət deyil (${availableWithdrawableAzn} AZN · ${availableWithdrawableCoins} sikkə).`
       );
       return;
     }
@@ -246,6 +263,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     }
 
     setWithdrawDestination('');
+    setWithdrawAznInput('5');
   };
 
   return (
@@ -284,18 +302,28 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
         {/* Balance Strip + Mode Switch */}
         <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-white/10 bg-[#0D1323] space-y-3 shrink-0">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <div className="rounded-xl border border-amber-400/25 bg-[#090E1A] p-3">
-              <p className="text-[11px] text-slate-400">Mövcud Balans</p>
-              <p className="font-mono-num text-sm sm:text-lg font-bold text-amber-400 flex items-center gap-1.5 mt-0.5">
+              <p className="text-[11px] text-amber-200/90">🪙 Qızıl Sikkə</p>
+              <p className="font-mono-num text-sm sm:text-base font-bold text-amber-400 flex items-center gap-1.5 mt-0.5">
                 <Coins className="w-4 h-4 shrink-0" />
-                <span>{profile.coins} Sikkə</span>
+                <span>{profile.coins}</span>
               </p>
             </div>
-            <div className="rounded-xl border border-emerald-400/25 bg-[#090E1A] p-3">
-              <p className="text-[11px] text-slate-400">Qazanılmış (Çıxarıla bilən)</p>
-              <p className="font-mono-num text-sm sm:text-lg font-bold text-emerald-400 mt-0.5 truncate">
-                {withdrawableCoins} Sikkə ({withdrawableAzn} AZN)
+            <div className="rounded-xl border border-cyan-300/25 bg-[#090E1A] p-3">
+              <p className="text-[11px] text-cyan-200/90">🥈 Gümüş Sikkə</p>
+              <p className="font-mono-num text-sm sm:text-base font-bold text-cyan-300 flex items-center gap-1.5 mt-0.5">
+                <Coins className="w-4 h-4 shrink-0" />
+                <span>{profile.silverCoins ?? 0}</span>
+              </p>
+            </div>
+            <div className="col-span-2 sm:col-span-1 rounded-xl border border-emerald-400/25 bg-[#090E1A] p-3">
+              <p className="text-[11px] text-slate-400">Qazanc (Çıxarıla bilən)</p>
+              <p className="font-mono-num text-sm sm:text-base font-bold text-emerald-400 mt-0.5 flex flex-wrap items-baseline gap-x-1.5 leading-tight">
+                <span>{withdrawableCoins}</span>
+                <span className="text-xs sm:text-sm font-bold text-emerald-300 whitespace-nowrap">
+                  ({withdrawableAzn} AZN)
+                </span>
               </p>
             </div>
           </div>
@@ -364,7 +392,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           </span>
                         )}
                         <p className="font-mono-num text-sm sm:text-base font-extrabold text-white">
-                          {pkg.coins} Sikkə
+                          {pkg.coins} Qızıl
                         </p>
                         <p className="font-mono-num text-xs sm:text-sm font-bold text-emerald-300 mt-1">
                           {pkg.aznPrice}.00 AZN
@@ -553,7 +581,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 >
                   <ShieldCheck className="w-4 h-4 text-slate-950" />
                   <span>
-                    Ödənişi Təsdiqlə ({selectedPackage.coins} Sikkə ·{' '}
+                    Ödənişi Təsdiqlə ({selectedPackage.coins} Qızıl Sikkə ·{' '}
                     {selectedPackage.aznPrice}.00 AZN)
                   </span>
                 </button>
@@ -693,22 +721,40 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Çıxarılacaq Sikkə / Almaz (min {MIN_WITHDRAWAL_COINS})
+                      Çıxarılacaq Məbləğ (AZN · min 5 AZN)
                     </label>
                     <input
                       type="number"
-                      min={MIN_WITHDRAWAL_COINS}
-                      step={50}
-                      value={withdrawCoins}
+                      min={5}
+                      step="0.5"
+                      value={withdrawAznInput}
                       onChange={(e) => {
-                        setWithdrawCoins(Number(e.target.value));
+                        setWithdrawAznInput(e.target.value);
                         setWithdrawError('');
                       }}
+                      placeholder="Məs: 5"
                       className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#131A2A] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num focus:border-emerald-400 focus:outline-none"
                     />
-                    <p className="text-[11px] text-emerald-300 font-mono-num mt-1">
-                      Məbləğ: {((Number(withdrawCoins) || 0) / COINS_PER_AZN).toFixed(2)} AZN
-                    </p>
+                    <div className="flex items-center justify-between gap-2 mt-1.5">
+                      <p className="text-[11px] text-emerald-300 font-mono-num">
+                        {parsedWithdrawCoins} Almaz · Qalıq: {availableWithdrawableAzn} AZN
+                      </p>
+                      <div className="flex items-center gap-1">
+                        {[5, 10, 25].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setWithdrawAznInput(String(preset));
+                              setWithdrawError('');
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-emerald-400/20 text-[10px] font-bold text-slate-200 cursor-pointer"
+                          >
+                            {preset}₼
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   <div>
@@ -748,13 +794,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                 <button
                   type="submit"
-                  disabled={withdrawableCoins < MIN_WITHDRAWAL_COINS}
+                  disabled={availableWithdrawableCoins < MIN_WITHDRAWAL_COINS}
                   className="w-full min-h-[46px] py-2.5 px-4 rounded-xl bg-emerald-400 text-slate-950 text-xs sm:text-sm font-extrabold hover:bg-emerald-300 disabled:opacity-45 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ArrowDownToLine className="w-4 h-4" />
                   <span>
-                    Çıxarış Sorğusu Göndər (
-                    {((Number(withdrawCoins) || 0) / COINS_PER_AZN).toFixed(2)} AZN)
+                    Çıxarış Sorğusu Göndər ({parsedWithdrawAzn.toFixed(2)} AZN)
                   </span>
                 </button>
               </form>

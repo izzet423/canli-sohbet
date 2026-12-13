@@ -8,6 +8,7 @@ import { BottomNavBar } from './components/BottomNavBar';
 import { CreateActionModal, type CreateModalStep } from './components/CreateActionModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GiftCelebrationOverlay } from './components/GiftCelebrationOverlay';
+import type { GiftCurrencyType } from './components/GiftDrawerSheet';
 import { HomeFeedView } from './components/HomeFeedView';
 import { InboxView } from './components/InboxView';
 import { LiveStreamScreen } from './components/LiveStreamScreen';
@@ -16,7 +17,7 @@ import { PublicProfileModal } from './components/PublicProfileModal';
 import { ResetPasswordModal } from './components/ResetPasswordModal';
 import { RoomsHubView } from './components/RoomsHubView';
 import { SimpleAuthModal } from './components/SimpleAuthModal';
-import { VoiceRoomScreen } from './components/VoiceRoomScreen';
+import { VoiceRoomScreen, type SpinWheelPrize } from './components/VoiceRoomScreen';
 import { WalletModal } from './components/WalletModal';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { DmVideoCallModal } from './components/DmVideoCallModal';
@@ -53,13 +54,17 @@ import {
   showBackgroundSystemNotification,
 } from './lib/pushNotifications';
 import {
+  canPublishWithinDailyQuota,
   checkProfanity18Plus,
   checkRateLimit,
+  isWithinLast24Hours,
   loadPostReportsMap,
+  recordDailyPublishQuota,
   recordModerationStrike,
   sanitizeSafeUrl,
   sanitizeText,
   savePostReportsMap,
+  STORY_TTL_MS,
   type StoredPostReportRecord,
 } from './lib/security';
 import { isApkOrStandalone } from './lib/apkMode';
@@ -67,6 +72,7 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAllSupabaseCollections,
   fetchUserNotifications,
+  fetchWithdrawalRequests,
   mapCoinOrderFromRow,
   mapDmFromRow,
   mapLiveStreamFromRow,
@@ -75,12 +81,14 @@ import {
   mapStoryFromRow,
   mapVoiceRoomFromRow,
   mergeRoomSeatsIntoRooms,
+  readLocalWithdrawalRequests,
   reportSupabaseError,
   subscribePulTokRealtime,
   subscribeSupabaseErrors,
   syncAppendVoiceRoomMessage,
   syncBanUserProfile,
   syncClaimReferralBonus,
+  syncCleanupExpiredStories,
   syncCreateCall,
   syncDeleteDmMessage,
   syncDeleteLiveStream,
@@ -88,14 +96,17 @@ import {
   syncDeleteProfile,
   syncDeleteRoomSeat,
   syncDeleteVoiceRoom,
+  syncFetchSingleProfile,
   syncInsertDmMessage,
   syncInsertNotification,
   syncInsertRoomMessage,
   syncMarkAllNotificationsRead,
   syncMarkDmMessagesRead,
+  syncAddSilverCoins,
   syncSendGiftSecureRpc,
   syncToggleBookmarkRow,
   syncToggleFollowRow,
+  syncTouchProfileOnline,
   syncUpdateCallStatus,
   syncUpdateDmMessage,
   syncUpdateLiveRoomPkState,
@@ -108,6 +119,7 @@ import {
   syncUpsertRoomSeat,
   syncUpsertStory,
   syncUpsertVoiceRoom,
+  syncUpsertWithdrawalRequest,
   fetchUserFollowConnections,
   type DmMessageRow,
   type RoomSeatRow,
@@ -158,7 +170,9 @@ const GUEST_PROFILE: UserProfile = {
   fullName: 'Qonaq',
   username: 'qonaq',
   coins: 0,
+  silverCoins: 0,
   withdrawableCoins: 0,
+  withdrawableAzn: 0,
   diamonds: 0,
   followersCount: 0,
   followingCount: 0,
@@ -214,15 +228,20 @@ function stripLegacyFakeSeats(room: VoiceRoom): {
   room: VoiceRoom;
   changed: boolean;
 } {
-  const baseSeats: VoiceRoom['seats'] = Array.isArray(room?.seats)
-    ? room.seats
-    : Array.from({ length: 8 }, (_, idx) => ({
+  const existingSeats = Array.isArray(room?.seats) ? room.seats : [];
+  let changed = !Array.isArray(room?.seats) || existingSeats.length < 10;
+  const baseSeats: VoiceRoom['seats'] = Array.from({ length: 10 }, (_, idx) => {
+    const found =
+      existingSeats.find((s) => s.seatNumber === idx + 1) || existingSeats[idx];
+    return (
+      found || {
         seatNumber: idx + 1,
         isMuted: true,
         isCameraOn: false,
         isHost: false,
-      }));
-  let changed = !Array.isArray(room?.seats);
+      }
+    );
+  });
   const cleanedSeats = baseSeats.map((seat) => {
     if (seat.occupantId && LEGACY_FAKE_SEAT_IDS.has(seat.occupantId)) {
       changed = true;
@@ -361,7 +380,7 @@ export default function App() {
   >([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<
     WithdrawalRequest[]
-  >([]);
+  >(() => readLocalWithdrawalRequests());
   const [giftCatalog, setGiftCatalog] =
     useState<GiftDefinition[]>(GIFT_CATALOG);
   const [coinPackages, setCoinPackages] =
@@ -450,6 +469,7 @@ export default function App() {
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
   const [toast, setToast] = useState<ToastBanner | null>(null);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [dailyBonusClaimedDate, setDailyBonusClaimedDate] = useState<string>('');
   const toastTimerRef = useRef<number | null>(null);
 
   const notify = useCallback(
@@ -661,7 +681,7 @@ export default function App() {
             email === OWNER_EMAIL && mapped.role !== 'owner'
               ? { ...mapped, role: 'owner' as const, isOnline: true }
               : { ...mapped, isOnline: true };
-          void syncUpsertProfile(activeProfile);
+          void syncTouchProfileOnline(activeProfile.id, activeProfile.role);
           setProfile(activeProfile);
           setPlatformUsers((prev) => {
             const safePrev = Array.isArray(prev) ? prev : [];
@@ -681,8 +701,10 @@ export default function App() {
           fullName: fallbackName,
           username: fallbackUsername,
           avatarUrl: fallbackAvatar,
-          coins: 1000,
+          coins: 0,
+          silverCoins: 1000,
           withdrawableCoins: 0,
+          withdrawableAzn: 0,
           diamonds: 0,
           followersCount: 0,
           followingCount: 0,
@@ -717,11 +739,11 @@ export default function App() {
                 actorName: freshProfile.fullName,
                 actorAvatarUrl: freshProfile.avatarUrl,
                 type: 'follow',
-                title: 'Dəvət bonusu: +200 Sikkə!',
+                title: 'Dəvət bonusu: +200 Gümüş Sikkə!',
                 body: `@${freshProfile.username} sizin dəvət linkinizlə qeydiyyatdan keçdi.`,
               });
               notify(
-                `Dəvət linki ilə xoş gəldiniz! @${pendingRef} +200 Sikkə qazandı.`,
+                `Dəvət linki ilə xoş gəldiniz! @${pendingRef} +200 Gümüş Sikkə qazandı.`,
                 'success'
               );
             }
@@ -979,7 +1001,7 @@ export default function App() {
           setPosts(data.posts);
         }
         if (Array.isArray(data.stories)) {
-          setStories(data.stories);
+          setStories(data.stories.filter((s) => isWithinLast24Hours(s.createdAt)));
         }
         if (Array.isArray(data.voiceRooms)) {
           const cleanedRooms = data.voiceRooms.map((room) => {
@@ -1010,6 +1032,10 @@ export default function App() {
         }
         if (currentUserId && Array.isArray(data.coinOrders)) {
           setPaymentRequests(data.coinOrders);
+        }
+        const loadedWithdrawals = await fetchWithdrawalRequests();
+        if (active && Array.isArray(loadedWithdrawals)) {
+          setWithdrawalRequests(loadedWithdrawals);
         }
         if (currentUserId && Array.isArray(data.notifications)) {
           setNotifications(data.notifications);
@@ -1103,17 +1129,24 @@ export default function App() {
       },
       onStoriesChange: async () => {
         try {
+          const storyCutoffIso = new Date(Date.now() - STORY_TTL_MS).toISOString();
+          void syncCleanupExpiredStories(currentUserId);
           const { data, error } = await client
             .from('stories')
             .select('*')
+            .gte('created_at', storyCutoffIso)
             .order('created_at', { ascending: false })
-            .limit(20);
+            .limit(50);
           if (error) {
             reportSupabaseError(error, 'stories.realtime_select');
             return;
           }
           if (!active || !Array.isArray(data)) return;
-          setStories(data.map((r) => mapStoryFromRow(r as Record<string, unknown>)));
+          setStories(
+            data
+              .map((r) => mapStoryFromRow(r as Record<string, unknown>))
+              .filter((s) => isWithinLast24Hours(s.createdAt))
+          );
         } catch {
           // Ignore transient realtime sync error
         }
@@ -1500,7 +1533,29 @@ export default function App() {
 
   const safePlatformUsers = Array.isArray(platformUsers) ? platformUsers : [];
   const safePosts = Array.isArray(posts) ? posts : [];
-  const safeStories = Array.isArray(stories) ? stories : [];
+  const safeStories = useMemo(
+    () =>
+      Array.isArray(stories)
+        ? stories.filter((s) => isWithinLast24Hours(s.createdAt))
+        : [],
+    [stories]
+  );
+
+  // Periodic automatic cleanup for stories older than 24 hours
+  useEffect(() => {
+    const pruneExpired = () => {
+      setStories((prev) => {
+        if (!Array.isArray(prev) || prev.length === 0) return prev;
+        const fresh = prev.filter((s) => isWithinLast24Hours(s.createdAt));
+        return fresh.length === prev.length ? prev : fresh;
+      });
+      if (isSupabaseConfigured) {
+        void syncCleanupExpiredStories(currentUserId);
+      }
+    };
+    const timer = window.setInterval(pruneExpired, 60_000);
+    return () => window.clearInterval(timer);
+  }, [currentUserId]);
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
   const safeVoiceRooms = Array.isArray(voiceRooms) ? voiceRooms : [];
   const safeLiveStreams = Array.isArray(liveStreams) ? liveStreams : [];
@@ -1584,7 +1639,7 @@ export default function App() {
   const validateAndModerateText = useCallback(
     (rawText: string, contextLabel: string, rateKey?: string): string | null => {
       if (rateKey) {
-        const rl = checkRateLimit(rateKey, 2000);
+        const rl = checkRateLimit(rateKey, 1000);
         if (!rl.allowed) {
           notify(
             `Ardıcıl spamın qarşısını almaq üçün ${rl.waitSec} saniyə gözləyin.`,
@@ -1643,26 +1698,36 @@ export default function App() {
       gift: GiftDefinition,
       recipientUserId: string,
       recipientName: string,
-      locationLabel = 'Platforma'
+      locationLabel = 'Platforma',
+      currency: GiftCurrencyType = 'gold'
     ): Promise<boolean> => {
       if (!profile) return false;
-      const rl = checkRateLimit('send_gift', 2000);
+      const rl = checkRateLimit('send_gift', 1000);
       if (!rl.allowed) {
         notify(`Hədiyyə göndərmək üçün ${rl.waitSec} saniyə gözləyin.`, 'info');
-        return false;
-      }
-      if (profile.coins < gift.cost) {
-        notify('Balansınızda kifayət qədər sikkə yoxdur.', 'error');
         return false;
       }
 
       const targetReceiverId = recipientUserId || profile.id;
 
+      if (currency === 'silver') {
+        if ((profile.silverCoins || 0) < gift.cost) {
+          notify('Gümüş Sikkə balansınız kifayət deyil.', 'error');
+          return false;
+        }
+      } else {
+        if (profile.coins < gift.cost) {
+          notify('Qızıl Sikkə balansınız kifayət deyil.', 'error');
+          return false;
+        }
+      }
+
       if (isSupabaseConfigured) {
         const rpcRes = await syncSendGiftSecureRpc(
           profile.id,
           targetReceiverId,
-          gift.cost
+          gift.cost,
+          currency
         );
         if (!rpcRes.ok) {
           notify(
@@ -1689,11 +1754,80 @@ export default function App() {
             setProfile(rpcRes.receiverProfile);
           }
         }
+      } else if (currency === 'silver') {
+        const nextSilver = Math.max(0, (profile.silverCoins || 0) - gift.cost);
+        setProfile((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            silverCoins: nextSilver,
+            ...(targetReceiverId === prev.id
+              ? { diamonds: (prev.diamonds || 0) + gift.cost }
+              : {}),
+          };
+        });
+        setPlatformUsers((prev) =>
+          prev.map((u) => {
+            if (u.id === profile.id && targetReceiverId === profile.id) {
+              return {
+                ...u,
+                silverCoins: nextSilver,
+                diamonds: (u.diamonds || 0) + gift.cost,
+              };
+            }
+            if (u.id === profile.id) {
+              return { ...u, silverCoins: nextSilver };
+            }
+            if (u.id === targetReceiverId) {
+              return { ...u, diamonds: (u.diamonds || 0) + gift.cost };
+            }
+            return u;
+          })
+        );
       } else {
-        setProfile((prev) =>
-          prev
-            ? { ...prev, coins: Math.max(0, prev.coins - gift.cost) }
-            : prev
+        // 40% goes to recipient's withdrawable AZN balance; 60% platform commission
+        const receiverAznCoins = Math.round(gift.cost * 0.4);
+        setProfile((prev) => {
+          if (!prev) return prev;
+          const afterSpend = Math.max(0, prev.coins - gift.cost);
+          if (targetReceiverId === prev.id) {
+            const nextWdCoins = (prev.withdrawableCoins || 0) + receiverAznCoins;
+            return {
+              ...prev,
+              coins: afterSpend,
+              withdrawableCoins: nextWdCoins,
+              withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
+              diamonds: (prev.diamonds || 0) + gift.cost,
+            };
+          }
+          return { ...prev, coins: afterSpend };
+        });
+        setPlatformUsers((prev) =>
+          prev.map((u) => {
+            if (u.id === profile.id && targetReceiverId === profile.id) {
+              const nextWdCoins = (u.withdrawableCoins || 0) + receiverAznCoins;
+              return {
+                ...u,
+                coins: Math.max(0, u.coins - gift.cost),
+                withdrawableCoins: nextWdCoins,
+                withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
+                diamonds: (u.diamonds || 0) + gift.cost,
+              };
+            }
+            if (u.id === profile.id) {
+              return { ...u, coins: Math.max(0, u.coins - gift.cost) };
+            }
+            if (u.id === targetReceiverId) {
+              const nextWdCoins = (u.withdrawableCoins || 0) + receiverAznCoins;
+              return {
+                ...u,
+                withdrawableCoins: nextWdCoins,
+                withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
+                diamonds: (u.diamonds || 0) + gift.cost,
+              };
+            }
+            return u;
+          })
         );
       }
 
@@ -1709,7 +1843,7 @@ export default function App() {
           giftName: gift.name,
           giftEmoji: gift.emoji,
           cost: gift.cost,
-          location: locationLabel,
+          location: `${locationLabel} · ${currency === 'silver' ? 'Gümüş' : 'Qızıl'}`,
           createdAt: 'İndi',
         },
         ...prev.slice(0, 49),
@@ -1764,7 +1898,8 @@ export default function App() {
         fullName,
         username,
         email: normalizedEmail,
-        coins: 1000,
+        coins: 0,
+        silverCoins: 1000,
         withdrawableCoins: 0,
         diamonds: 0,
         role: isOwnerLogin ? 'owner' : 'user',
@@ -1782,7 +1917,9 @@ export default function App() {
           if (refOwner) {
             setPlatformUsers((prev) =>
               prev.map((u) =>
-                u.id === refOwner.id ? { ...u, coins: u.coins + 200 } : u
+                u.id === refOwner.id
+                  ? { ...u, silverCoins: (u.silverCoins || 0) + 200 }
+                  : u
               )
             );
           }
@@ -1838,6 +1975,7 @@ export default function App() {
         avatarUrl: fromPost.authorAvatarUrl || ASSETS.vipAvatar,
         bio: 'PulTok yaradıcısı ✨',
         coins: 0,
+        silverCoins: 0,
         withdrawableCoins: 0,
         diamonds: 0,
         followersCount: 0,
@@ -1861,6 +1999,7 @@ export default function App() {
         avatarUrl: fromFriend.avatarUrl || ASSETS.vipAvatar,
         bio: fromFriend.noteText || 'PulTok üzvü',
         coins: 0,
+        silverCoins: 0,
         withdrawableCoins: 0,
         diamonds: 0,
         followersCount: 0,
@@ -1882,6 +2021,7 @@ export default function App() {
       avatarUrl: ASSETS.vipAvatar,
       bio: 'PulTok üzvü',
       coins: 0,
+      silverCoins: 0,
       withdrawableCoins: 0,
       diamonds: 0,
       followersCount: 0,
@@ -1893,6 +2033,45 @@ export default function App() {
       isBanned: false,
     };
   }, [publicProfileTarget, profile, safePlatformUsers, safePosts, inboxFriends]);
+
+  const awardSilverCoinsToProfile = useCallback(
+    (amount: number, successMessage?: string) => {
+      if (!profile || amount <= 0) return;
+      const cleanAmt = Math.floor(amount);
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const nextSilver = (prev.silverCoins || 0) + cleanAmt;
+        const updated: UserProfile = {
+          ...prev,
+          silverCoins: nextSilver,
+        };
+        void syncAddSilverCoins(prev.id, nextSilver);
+        return updated;
+      });
+      setPlatformUsers((prev) =>
+        prev.map((u) =>
+          u.id === profile.id
+            ? { ...u, silverCoins: (u.silverCoins || 0) + cleanAmt }
+            : u
+        )
+      );
+      if (successMessage) {
+        notify(successMessage, 'success');
+      }
+    },
+    [profile, notify]
+  );
+
+  const handleEarnWatchSilverCoins = useCallback(
+    (amount: number) => {
+      if (!profile || amount <= 0) return;
+      awardSilverCoinsToProfile(
+        amount,
+        `+${amount} Gümüş Sikkə video izləmədən qazanıldı!`
+      );
+    },
+    [profile, awardSilverCoinsToProfile]
+  );
 
   // Brief session check spinner (then opens directly in PulTok Guest Mode if unauthenticated)
   if (authLoading) {
@@ -1922,20 +2101,34 @@ export default function App() {
 
   // Admin Handlers (Owner is untouchable)
   const handleAdminGiveCoins = (userId: string, amount: number) => {
+    let foundInList = false;
     setPlatformUsers((prev) =>
       prev.map((u) => {
         if (u.id !== userId) return u;
-        const updated = { ...u, coins: u.coins + amount };
+        foundInList = true;
+        const updated = { ...u, coins: Math.max(0, (u.coins || 0) + amount) };
         void syncUpsertProfile(updated);
         return updated;
       })
     );
     if (profile && profile.id === userId) {
-      const updatedSelf = { ...profile, coins: profile.coins + amount };
+      const updatedSelf = {
+        ...profile,
+        coins: Math.max(0, (profile.coins || 0) + amount),
+      };
       setProfile(updatedSelf);
       void syncUpsertProfile(updatedSelf);
+    } else if (!foundInList && isSupabaseConfigured) {
+      void syncFetchSingleProfile(userId).then((fetched) => {
+        if (!fetched) return;
+        const updated = {
+          ...fetched,
+          coins: Math.max(0, (fetched.coins || 0) + amount),
+        };
+        void syncUpsertProfile(updated);
+      });
     }
-    notify(`+${amount} Coin yükləndi!`, 'success');
+    notify(`+${amount} Qızıl Sikkə yükləndi!`, 'success');
   };
 
   const handleAdminToggleBan = (userId: string) => {
@@ -2051,6 +2244,17 @@ export default function App() {
     );
     void syncUpsertCoinOrder(updatedOrder);
     handleAdminGiveCoins(order.userId, order.packageCoins);
+    if (order.userId) {
+      void syncInsertNotification({
+        userId: order.userId,
+        actorId: profile?.id || order.userId,
+        actorName: 'PulTok Ödəniş Mərkəzi',
+        actorAvatarUrl: ASSETS.vipAvatar,
+        type: 'system',
+        title: 'Sikkə sifarişiniz təsdiqləndi!',
+        body: `+${order.packageCoins} Qızıl Sikkə balansınıza əlavə edildi.`,
+      });
+    }
   };
 
   const handleRejectPaymentOrder = (orderId: string) => {
@@ -2075,21 +2279,91 @@ export default function App() {
     const wd = withdrawalRequests.find((w) => w.id === withdrawalId);
     if (!wd || wd.status !== 'Gözləmədə') return;
 
+    const updatedReq: WithdrawalRequest = { ...wd, status };
     setWithdrawalRequests((prev) =>
-      prev.map((w) => (w.id === withdrawalId ? { ...w, status } : w))
+      prev.map((w) => (w.id === withdrawalId ? updatedReq : w))
     );
-    if (status === 'Rədd edildi' && profile && wd.userId === profile.id) {
-      const updatedSelf = {
-        ...profile,
-        withdrawableCoins: profile.withdrawableCoins + wd.amountCoins,
-      };
-      setProfile(updatedSelf);
-      void syncUpsertProfile(updatedSelf);
+    void syncUpsertWithdrawalRequest(updatedReq);
+
+    if (status === 'Ödənildi') {
+      let updatedTargetInList = false;
+      setPlatformUsers((prev) =>
+        prev.map((u) => {
+          if (u.id !== wd.userId) return u;
+          updatedTargetInList = true;
+          const nextWdCoins = Math.max(
+            0,
+            (u.withdrawableCoins || 0) - wd.amountCoins
+          );
+          const currentAzn =
+            u.withdrawableAzn !== undefined
+              ? u.withdrawableAzn
+              : (u.withdrawableCoins || 0) / COINS_PER_AZN;
+          const nextWdAzn = Number(Math.max(0, currentAzn - wd.amountAzn).toFixed(2));
+          const updatedUser: UserProfile = {
+            ...u,
+            withdrawableCoins: nextWdCoins,
+            withdrawableAzn: nextWdAzn,
+          };
+          void syncUpsertProfile(updatedUser);
+          return updatedUser;
+        })
+      );
+
+      if (profile && wd.userId === profile.id) {
+        const nextWdCoins = Math.max(
+          0,
+          (profile.withdrawableCoins || 0) - wd.amountCoins
+        );
+        const currentAzn =
+          profile.withdrawableAzn !== undefined
+            ? profile.withdrawableAzn
+            : (profile.withdrawableCoins || 0) / COINS_PER_AZN;
+        const nextWdAzn = Number(Math.max(0, currentAzn - wd.amountAzn).toFixed(2));
+        const updatedSelf: UserProfile = {
+          ...profile,
+          withdrawableCoins: nextWdCoins,
+          withdrawableAzn: nextWdAzn,
+        };
+        setProfile(updatedSelf);
+        void syncUpsertProfile(updatedSelf);
+      } else if (!updatedTargetInList && isSupabaseConfigured) {
+        void syncFetchSingleProfile(wd.userId).then((fetched) => {
+          if (!fetched) return;
+          const nextWdCoins = Math.max(
+            0,
+            (fetched.withdrawableCoins || 0) - wd.amountCoins
+          );
+          const currentAzn =
+            fetched.withdrawableAzn !== undefined
+              ? fetched.withdrawableAzn
+              : (fetched.withdrawableCoins || 0) / COINS_PER_AZN;
+          const nextWdAzn = Number(Math.max(0, currentAzn - wd.amountAzn).toFixed(2));
+          void syncUpsertProfile({
+            ...fetched,
+            withdrawableCoins: nextWdCoins,
+            withdrawableAzn: nextWdAzn,
+          });
+        });
+      }
+
+      if (wd.userId) {
+        void syncInsertNotification({
+          userId: wd.userId,
+          actorId: profile?.id || wd.userId,
+          actorName: 'PulTok Çıxarış Mərkəzi',
+          actorAvatarUrl: ASSETS.vipAvatar,
+          type: 'system',
+          title: 'Çıxarış sorğunuz ödənildi!',
+          body: `${wd.amountAzn.toFixed(2)} AZN məbləğində çıxarışınız təsdiqləndi və balansınızdan çıxıldı.`,
+        });
+      }
     }
+
     notify(
       status === 'Ödənildi'
-        ? 'Çıxarış ödənildi kimi işarələndi!'
-        : 'Çıxarış rədd edildi və balans geri qaytarıldı',
+        ? 'Çıxarış ödənildi və istifadəçinin balansından çıxıldı!'
+        : 'Çıxarış sorğusu rədd edildi',
       status === 'Ödənildi' ? 'success' : 'info'
     );
   };
@@ -2541,6 +2815,24 @@ export default function App() {
     mediaType?: 'image' | 'video';
   }): boolean => {
     if (!requireAuth('Hekayə paylaşmaq üçün daxil olun') || !profile) return false;
+
+    const activeOwnStoriesCount = safeStories.filter(
+      (s) => s.userId === profile.id && isWithinLast24Hours(s.createdAt)
+    ).length;
+    const quota = canPublishWithinDailyQuota(
+      profile.id,
+      'story',
+      activeOwnStoriesCount
+    );
+    if (!quota.allowed) {
+      notify(
+        quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 5 hekayə (status) paylaşa bilərsiniz.',
+        'error'
+      );
+      return false;
+    }
+
     const cleanedNote = validateAndModerateText(
       payload.noteText || '',
       'Hekayə mətni',
@@ -2549,7 +2841,7 @@ export default function App() {
     if (cleanedNote === null) return false;
 
     const story: StoryItem = {
-      id: `story_${profile.id}`,
+      id: `story_${profile.id}_${Date.now()}`,
       userId: profile.id,
       userName: profile.fullName,
       username: profile.username,
@@ -2562,8 +2854,11 @@ export default function App() {
     };
     setStories((prev) => [
       story,
-      ...prev.filter((s) => s.userId !== profile.id),
+      ...(Array.isArray(prev)
+        ? prev.filter((s) => isWithinLast24Hours(s.createdAt))
+        : []),
     ]);
+    recordDailyPublishQuota(profile.id, 'story');
     void syncUpsertStory(story);
     notify('Hekayəniz paylaşıldı!', 'success');
     return true;
@@ -2621,17 +2916,20 @@ export default function App() {
 
   const handleSendProfileGift = async (
     targetUser: UserProfile,
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    currency: GiftCurrencyType = 'gold'
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
     const ok = await executeSecureGiftTransfer(
       gift,
       targetUser.id,
       targetUser.fullName,
-      'VIP Profil'
+      'VIP Profil',
+      currency
     );
     if (!ok) return false;
 
+    const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     if (targetUser.id !== profile.id) {
       void syncInsertNotification({
         userId: targetUser.id,
@@ -2640,7 +2938,7 @@ export default function App() {
         actorAvatarUrl: profile.avatarUrl,
         type: 'gift',
         title: `${profile.fullName} sənə hədiyyə göndərdi`,
-        body: `${gift.emoji} ${gift.name} (${gift.cost} Sikkə) · VIP Profil`,
+        body: `${gift.emoji} ${gift.name} (${gift.cost} ${coinLabel}) · VIP Profil`,
       });
     }
     notify(`${targetUser.fullName} üçün ${gift.name} göndərildi!`, 'success');
@@ -2662,7 +2960,7 @@ export default function App() {
 
   const handleSitInSeat = (roomId: string, seatNumber: number) => {
     if (!requireAuth('Mikrofon yerinə oturmaq üçün daxil olun') || !profile) return;
-    const seatIndex = seatNumber - 1; // 0 to 7
+    const seatIndex = seatNumber - 1; // 0 to 9
     const currentRoom = voiceRooms.find((r) => r.id === roomId);
     if (!currentRoom) return;
 
@@ -2902,7 +3200,8 @@ export default function App() {
   const handleSendVoiceRoomGift = async (
     roomId: string,
     gift: GiftDefinition,
-    recipientOverride?: { userId?: string; userName: string }
+    recipientOverride?: { userId?: string; userName: string },
+    currency: GiftCurrencyType = 'gold'
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
     const room = voiceRooms.find((r) => r.id === roomId);
@@ -2914,12 +3213,14 @@ export default function App() {
       gift,
       targetUserId,
       targetName,
-      room.title
+      room.title,
+      currency
     );
     if (!ok) return false;
 
+    const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     const giftId = `rg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const giftText = `${targetName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`;
+    const giftText = `${targetName} üçün ${gift.name} göndərdi (${gift.cost} ${coinLabel})`;
     const newGiftMsg = {
       id: giftId,
       senderName: profile.fullName,
@@ -2952,7 +3253,7 @@ export default function App() {
         actorAvatarUrl: profile.avatarUrl,
         type: 'gift',
         title: `${profile.fullName} sənə hədiyyə göndərdi`,
-        body: `${gift.emoji} ${gift.name} (${gift.cost} Sikkə) · ${room.title}`,
+        body: `${gift.emoji} ${gift.name} (${gift.cost} ${coinLabel}) · ${room.title}`,
       });
     }
     return true;
@@ -2960,16 +3261,222 @@ export default function App() {
 
   const handleClaimTreasureChest = () => {
     if (!requireAuth('Sürpriz sandığı açmaq üçün daxil olun') || !profile) return;
+    awardSilverCoinsToProfile(
+      20,
+      '+20 Gümüş Sikkə sürpriz sandıqdan balansınıza əlavə edildi!'
+    );
+  };
+
+  const handleHostToggleSeatMute = (
+    roomId: string,
+    seatNumber: number,
+    mute: boolean
+  ) => {
+    if (!profile) return;
+    const room = voiceRooms.find((r) => r.id === roomId);
+    if (!room || room.ownerId !== profile.id) return;
+    const targetSeat = room.seats.find((s) => s.seatNumber === seatNumber);
+    if (!targetSeat?.occupantId) return;
+
+    const seatIndex = seatNumber - 1;
+    void syncUpsertRoomSeat({
+      id: `${roomId}:${seatIndex}`,
+      room_id: roomId,
+      seat_index: seatIndex,
+      user_id: targetSeat.occupantId,
+      user_name: targetSeat.occupantName || 'İstifadəçi',
+      user_avatar: targetSeat.occupantAvatarUrl || '',
+      is_muted: mute,
+      is_camera_on: Boolean(targetSeat.isCameraOn),
+    });
+
+    syncRoomSeatsAtomically(roomId, (r) => ({
+      ...r,
+      seats: r.seats.map((seat) =>
+        seat.seatNumber === seatNumber ? { ...seat, isMuted: mute } : seat
+      ),
+    }));
+    notify(
+      mute
+        ? `${targetSeat.occupantName || 'İstifadəçi'} mikrofonu bağlandı`
+        : `${targetSeat.occupantName || 'İstifadəçi'} mikrofonu açıldı`
+    );
+  };
+
+  const handleHostKickUser = (
+    roomId: string,
+    seatNumber: number,
+    userId: string,
+    userName: string
+  ) => {
+    if (!profile) return;
+    const room = voiceRooms.find((r) => r.id === roomId);
+    if (!room || room.ownerId !== profile.id) return;
+
+    void syncDeleteRoomSeat(`${roomId}:${seatNumber - 1}`);
+    syncRoomSeatsAtomically(roomId, (r) => {
+      const nextSeats = r.seats.map((seat) =>
+        seat.seatNumber === seatNumber || seat.occupantId === userId
+          ? {
+              seatNumber: seat.seatNumber,
+              isMuted: true,
+              isCameraOn: false,
+              isHost: false,
+            }
+          : seat
+      );
+      const kickMsg = {
+        id: `kick_${Date.now()}`,
+        senderName: 'Sistem',
+        text: `🚫 ${userName} otaq sahibi tərəfindən otaqdan çıxarıldı.`,
+        type: 'system' as const,
+        createdAt: 'İndi',
+      };
+      return {
+        ...r,
+        participantCount: nextSeats.filter((s) => Boolean(s.occupantId)).length,
+        seats: nextSeats,
+        messages: [...r.messages.slice(-59), kickMsg],
+      };
+    });
+
+    void syncInsertRoomMessage({
+      id: `kick_sig_${Date.now()}`,
+      room_id: roomId,
+      sender_id: profile.id,
+      sender_name: profile.fullName,
+      msg_type: 'system',
+      text: `__KICK__:${userId}`,
+    });
+    notify(`${userName} otaqdan çıxarıldı`, 'info');
+  };
+
+  const handleHostReportOrBlockUser = (
+    roomId: string,
+    userId: string,
+    userName: string,
+    action: 'report' | 'block'
+  ) => {
+    if (!profile) return;
+    const room = voiceRooms.find((r) => r.id === roomId);
+    if (!room || room.ownerId !== profile.id) return;
+
+    const newReport: PostReportItem = {
+      id: `rep_room_${Date.now()}`,
+      postId: roomId,
+      postCaption: `Səsli Otaq (${room.title}) · İstifadəçi: ${userName} (${userId})`,
+      reason:
+        action === 'block'
+          ? 'Otaq sahibi tərəfindən bloklandı'
+          : 'Otaq sahibi tərəfindən şikayət edildi',
+      reporterName: profile.fullName,
+      status: 'Açıq',
+      createdAt: 'İndi',
+    };
+    setPostReports((prev) => [newReport, ...prev]);
+
+    if (action === 'block') {
+      const occupiedSeat = room.seats.find((s) => s.occupantId === userId);
+      if (occupiedSeat) {
+        handleHostKickUser(roomId, occupiedSeat.seatNumber, userId, userName);
+      }
+      notify(`${userName} bloklandı və otaqdan çıxarıldı.`, 'info');
+    } else {
+      notify(`${userName} barədə şikayət Admin Panelinə göndərildi.`, 'success');
+    }
+  };
+
+  const handleSpinLuckyWheel = async (
+    roomId: string,
+    prize: SpinWheelPrize
+  ): Promise<boolean> => {
+    if (!requireAuth('Şans Çarxını fırlatmaq üçün daxil olun') || !profile) {
+      return false;
+    }
+    const SPIN_COST = 50;
+    const useGold = (profile.coins || 0) >= SPIN_COST;
+    const useSilver = !useGold && (profile.silverCoins ?? 0) >= SPIN_COST;
+    if (!useGold && !useSilver) {
+      notify(`Şans Çarxı üçün minimum ${SPIN_COST} sikkə lazımdır.`, 'error');
+      return false;
+    }
+
+    const room = voiceRooms.find((r) => r.id === roomId);
+    let nextGold = profile.coins || 0;
+    let nextSilver = profile.silverCoins ?? 0;
+
+    if (useGold) {
+      nextGold = Math.max(0, nextGold - SPIN_COST);
+    } else {
+      nextSilver = Math.max(0, nextSilver - SPIN_COST);
+    }
+
+    if (prize.type === 'coins') {
+      nextSilver += prize.amountCoins;
+    }
+
     const updatedSelf: UserProfile = {
       ...profile,
-      coins: profile.coins + 20,
+      coins: nextGold,
+      silverCoins: nextSilver,
     };
     setProfile(updatedSelf);
     setPlatformUsers((prev) =>
-      prev.map((u) => (u.id === profile.id ? updatedSelf : u))
+      prev.map((u) => (u.id === updatedSelf.id ? updatedSelf : u))
     );
     void syncUpsertProfile(updatedSelf);
-    notify('+20 Sikkə sürpriz sandıqdan balansınıza əlavə edildi!', 'success');
+
+    const spinMsgId = `spin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const winText = `🎰 Şans Çarxından ${prize.emoji} ${prize.label} qazandı!`;
+    const newSpinMsg = {
+      id: spinMsgId,
+      senderName: profile.fullName,
+      senderAvatarUrl: profile.avatarUrl,
+      text: winText,
+      type: (prize.type === 'gift' ? 'gift' : 'system') as 'gift' | 'system',
+      giftEmoji: prize.emoji,
+      createdAt: 'İndi',
+    };
+
+    if (room) {
+      syncRoomSeatsAtomically(roomId, (r) => ({
+        ...r,
+        messages: [...r.messages.slice(-59), newSpinMsg],
+      }));
+      void syncAppendVoiceRoomMessage(roomId, newSpinMsg, room);
+      void syncInsertRoomMessage({
+        id: spinMsgId,
+        room_id: roomId,
+        sender_id: profile.id,
+        sender_name: profile.fullName,
+        sender_avatar: profile.avatarUrl,
+        msg_type: prize.type === 'gift' ? 'gift' : 'system',
+        gift_emoji: prize.emoji,
+        text: winText,
+      });
+    }
+
+    if (prize.type === 'gift') {
+      const matchedGift =
+        safeGiftCatalog.find((g) => g.id === prize.giftId) || {
+          id: prize.id,
+          order: 1,
+          name: prize.label,
+          emoji: prize.emoji,
+          cost: prize.amountCoins,
+          category: 'luxury' as const,
+          categoryLabel: 'Lüks',
+        };
+      playGiftSound(matchedGift.category, true);
+      setGiftEvent({
+        id: spinMsgId,
+        senderName: profile.fullName,
+        creatorName: room?.ownerName || profile.fullName,
+        gift: matchedGift,
+      });
+    }
+
+    return true;
   };
 
   // Live Stream Handlers
@@ -3008,7 +3515,8 @@ export default function App() {
       side?: 'red' | 'blue';
       userId?: string;
       userName: string;
-    }
+    },
+    currency: GiftCurrencyType = 'gold'
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
     const stream = liveStreams.find((s) => s.id === streamId);
@@ -3021,14 +3529,16 @@ export default function App() {
       gift,
       targetUserId,
       targetName,
-      stream.title
+      stream.title,
+      currency
     );
     if (!ok) return false;
 
+    const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     const giftId = `lg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const giftText = recipientOverride
-      ? `${targetName} üçün ${gift.name} göndərdi (${gift.cost} Sikkə)`
-      : `${gift.name} göndərdi (${gift.cost} Sikkə)`;
+      ? `${targetName} üçün ${gift.name} göndərdi (${gift.cost} ${coinLabel})`
+      : `${gift.name} göndərdi (${gift.cost} ${coinLabel})`;
 
     setLiveStreams((prev) =>
       prev.map((s) => {
@@ -3078,7 +3588,7 @@ export default function App() {
         actorAvatarUrl: profile.avatarUrl,
         type: 'gift',
         title: `${profile.fullName} canlı yayımda hədiyyə göndərdi`,
-        body: `${gift.emoji} ${gift.name} (${gift.cost} Sikkə)`,
+        body: `${gift.emoji} ${gift.name} (${gift.cost} ${coinLabel})`,
       });
     }
     return true;
@@ -3090,8 +3600,21 @@ export default function App() {
     mediaType: 'image' | 'video';
     mediaUrl: string;
     audioTitle: string;
-  }) => {
-    if (!requireAuth('Paylaşım etmək üçün daxil olun') || !profile) return;
+  }): boolean => {
+    if (!requireAuth('Paylaşım etmək üçün daxil olun') || !profile) return false;
+
+    if (payload.mediaType === 'video') {
+      const quota = canPublishWithinDailyQuota(profile.id, 'video_post');
+      if (!quota.allowed) {
+        notify(
+          quota.reason ||
+            'Gündəlik limit dolub: 24 saat ərzində maksimum 3 video paylaşa bilərsiniz.',
+          'error'
+        );
+        return false;
+      }
+    }
+
     const cleanCaption = sanitizeText(payload.caption, 800);
     const cleanAudio = sanitizeText(payload.audioTitle, 120) || 'Orijinal Səs · PulTok';
     const safeUrl = sanitizeSafeUrl(payload.mediaUrl, true) || ASSETS.feedNightDrive;
@@ -3116,6 +3639,9 @@ export default function App() {
       createdAt: 'İndi',
     };
     setPosts((prev) => [newPost, ...prev]);
+    if (payload.mediaType === 'video') {
+      recordDailyPublishQuota(profile.id, 'video_post');
+    }
     void syncUpsertPost(newPost);
     void fetchUserFollowConnections(profile.id).then(({ followerIds }) => {
       followerIds.forEach((followerId) => {
@@ -3134,6 +3660,7 @@ export default function App() {
     setFocusPostId(newPost.id);
     setActiveTab('home');
     notify('Yeni paylaşım əlavə edildi!', 'success');
+    return true;
   };
 
   const handleCreateVoiceRoom = (payload: {
@@ -3144,6 +3671,13 @@ export default function App() {
     coverUrl: string;
   }) => {
     if (!requireAuth('Səsli otaq açmaq üçün daxil olun') || !profile) return;
+
+    // Max 1 active voice room per user: closing any previous room owned by this user
+    const existingOwnRooms = voiceRooms.filter((r) => r.ownerId === profile.id);
+    existingOwnRooms.forEach((oldRoom) => {
+      void syncDeleteVoiceRoom(oldRoom.id);
+    });
+
     const roomId = `voice_${Date.now()}`;
     const newRoom: VoiceRoom = {
       id: roomId,
@@ -3156,7 +3690,7 @@ export default function App() {
       ownerName: profile.fullName,
       ownerAvatarUrl: profile.avatarUrl,
       participantCount: 1,
-      seats: Array.from({ length: 8 }, (_, idx) =>
+      seats: Array.from({ length: 10 }, (_, idx) =>
         idx === 0
           ? {
               seatNumber: 1,
@@ -3176,14 +3710,17 @@ export default function App() {
         {
           id: `sys_${Date.now()}`,
           senderName: 'Sistem',
-          text: 'Səsli otağınız yaradıldı! Boş oturacaqlar qonaqlar üçün açıqdır.',
+          text: 'Səsli otağınız yaradıldı! 10 mikrofon yeri qonaqlar üçün açıqdır.',
           type: 'system',
           createdAt: 'İndi',
         },
       ],
     };
 
-    setVoiceRooms((prev) => [newRoom, ...prev]);
+    setVoiceRooms((prev) => [
+      newRoom,
+      ...prev.filter((r) => r.ownerId !== profile.id),
+    ]);
     void syncUpsertVoiceRoom(newRoom);
     void syncUpsertRoomSeat({
       id: `${roomId}:0`,
@@ -3197,7 +3734,12 @@ export default function App() {
     });
     setActiveTab('rooms');
     setActiveVoiceRoomId(roomId);
-    notify('Səsli otaq açıldı!', 'success');
+    notify(
+      existingOwnRooms.length > 0
+        ? 'Yeni otaq açıldı! Əvvəlki otağınız bağlandı.'
+        : 'Səsli otaq açıldı!',
+      'success'
+    );
   };
 
   const handleStartLiveStream = (payload: {
@@ -3370,9 +3912,17 @@ export default function App() {
       if (!checked) return false;
       finalText = checked;
     } else {
-      const rl = checkRateLimit('dm_send', 500);
+      const rl = checkRateLimit('dm_send', 1000);
       if (!rl.allowed) {
-        notify(`Zəhmət olmasa bir an gözləyin.`, 'info');
+        notify(`Mesaj göndərmək üçün ${rl.waitSec} saniyə gözləyin.`, 'info');
+        return false;
+      }
+    }
+
+    if (payload.mediaType === 'audio') {
+      const cleanAudioUrl = sanitizeSafeUrl(payload.mediaUrl, false);
+      if (!cleanAudioUrl || cleanAudioUrl.startsWith('blob:')) {
+        notify('Səsli mesaj linki yaradılmadı. Yenidən cəhd edin.', 'error');
         return false;
       }
     }
@@ -3387,7 +3937,8 @@ export default function App() {
       senderId: profile.id,
       text: finalText,
       mediaType: payload.mediaType,
-      mediaUrl: sanitizeSafeUrl(payload.mediaUrl, true) || undefined,
+      mediaUrl:
+        sanitizeSafeUrl(payload.mediaUrl, payload.mediaType !== 'audio') || undefined,
       audioDurationSec: payload.audioDurationSec,
       createdAt: nowTime,
       isRead: false,
@@ -3491,7 +4042,8 @@ export default function App() {
 
   const handleSendChatGift = async (
     friendId: string,
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    currency: GiftCurrencyType = 'gold'
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
     const friendObj = inboxFriends.find((f) => f.id === friendId);
@@ -3501,10 +4053,12 @@ export default function App() {
       gift,
       friendId,
       friendObj.name,
-      'Şəxsi Mesaj'
+      'Şəxsi Mesaj',
+      currency
     );
     if (!ok) return false;
 
+    const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     const nowTime = new Date().toLocaleTimeString('az-AZ', {
       hour: '2-digit',
       minute: '2-digit',
@@ -3544,21 +4098,49 @@ export default function App() {
       actorAvatarUrl: profile.avatarUrl,
       type: 'gift',
       title: `${profile.fullName} sənə hədiyyə göndərdi`,
-      body: `${gift.emoji} ${gift.name} (${gift.cost} Sikkə)`,
+      body: `${gift.emoji} ${gift.name} (${gift.cost} ${coinLabel})`,
     });
     return true;
   };
 
-  // Section 5: Wallet & Auth Handlers
-  const handleAddTestCoins = () => {
-    if (!profile) return;
-    const updatedSelf = {
-      ...profile,
-      coins: profile.coins + 500,
-    };
-    setProfile(updatedSelf);
-    void syncUpsertProfile(updatedSelf);
-    notify('+500 Test Sikkəsi balansınıza əlavə edildi!', 'success');
+  // Section 5: Silver Coin Earners (Daily Bonus, YouTube Task, Video Watch) & Wallet
+  const todayDateKey = new Date().toISOString().slice(0, 10);
+  const dailyBonusStorageKey = profile
+    ? `pultok_daily_bonus_v1_${profile.id}`
+    : '';
+  const dailyBonusClaimedToday = Boolean(
+    profile &&
+      (dailyBonusClaimedDate === todayDateKey ||
+        (typeof window !== 'undefined' &&
+          window.localStorage.getItem(dailyBonusStorageKey) === todayDateKey))
+  );
+
+  const handleClaimDailyBonus = () => {
+    if (!requireAuth('Günlük bonus almaq üçün daxil olun') || !profile) return;
+    if (dailyBonusClaimedToday) {
+      notify('Günlük bonus bu gün artıq alınıb. Sabah yenidən yoxlayın!', 'info');
+      return;
+    }
+    try {
+      window.localStorage.setItem(dailyBonusStorageKey, todayDateKey);
+    } catch {
+      // Ignore storage error
+    }
+    setDailyBonusClaimedDate(todayDateKey);
+    awardSilverCoinsToProfile(
+      100,
+      '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!'
+    );
+  };
+
+  const handleClaimYoutubeTask = (task: YouTubeTaskItem): boolean => {
+    if (!requireAuth('YouTube mükafatı üçün daxil olun') || !profile) return false;
+    const reward = Math.max(10, Math.floor(task.rewardCoins || 100));
+    awardSilverCoinsToProfile(
+      reward,
+      `+${reward} Gümüş Sikkə YouTube tapşırığından qazanıldı!`
+    );
+    return true;
   };
 
   const handleSubmitPaymentReceipt = (payload: {
@@ -3600,11 +4182,19 @@ export default function App() {
     if (payload.amountCoins < MIN_WITHDRAWAL_COINS) {
       return {
         ok: false,
-        error: `Minimum çıxarış ${MIN_WITHDRAWAL_COINS} sikkədir.`,
+        error: `Minimum çıxarış 5.00 AZN (${MIN_WITHDRAWAL_COINS} sikkə)-dir.`,
       };
     }
-    if ((profile.withdrawableCoins || 0) < payload.amountCoins) {
-      return { ok: false, error: 'Qazanılmış balans kifayət deyil.' };
+
+    const pendingCoins = withdrawalRequests
+      .filter((w) => w.userId === profile.id && w.status === 'Gözləmədə')
+      .reduce((sum, w) => sum + (w.amountCoins || 0), 0);
+    const availableCoins = Math.max(
+      0,
+      (profile.withdrawableCoins || 0) - pendingCoins
+    );
+    if (availableCoins < payload.amountCoins) {
+      return { ok: false, error: 'Çıxarıla bilən balans kifayət deyil.' };
     }
 
     const req: WithdrawalRequest = {
@@ -3613,24 +4203,16 @@ export default function App() {
       userName: profile.fullName,
       userUsername: profile.username,
       amountCoins: payload.amountCoins,
-      amountAzn: payload.amountCoins / COINS_PER_AZN,
+      amountAzn: Number((payload.amountCoins / COINS_PER_AZN).toFixed(2)),
       method: payload.method,
       destination: payload.destination,
       status: 'Gözləmədə',
       createdAt: 'İndi',
     };
 
-    const updatedSelf = {
-      ...profile,
-      withdrawableCoins: Math.max(
-        0,
-        profile.withdrawableCoins - payload.amountCoins
-      ),
-    };
-    setProfile(updatedSelf);
-    void syncUpsertProfile(updatedSelf);
     setWithdrawalRequests((prev) => [req, ...prev]);
-    notify('Çıxarış sorğunuz göndərildi!', 'success');
+    void syncUpsertWithdrawalRequest(req);
+    notify('Çıxarış sorğunuz Admin Panelinə göndərildi!', 'success');
     return { ok: true };
   };
 
@@ -3691,6 +4273,7 @@ export default function App() {
               stories={safeStories}
               currentUser={profile || undefined}
               coins={activeProfile.coins}
+              silverCoins={activeProfile.silverCoins ?? 0}
               isGuest={isGuest}
               unreadNotificationsCount={unreadNotificationsCount}
               announcementBanner={siteSettings?.announcementBanner}
@@ -3711,6 +4294,8 @@ export default function App() {
               onSharePostToFriend={handleSharePostToFriend}
               onReportPost={handleReportPost}
               onToggleFollow={handleToggleFollow}
+              onClaimYoutubeTask={handleClaimYoutubeTask}
+              onEarnWatchSilverCoins={handleEarnWatchSilverCoins}
               onOpenWallet={() => {
                 if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
                 setIsWalletOpen(true);
@@ -3741,6 +4326,7 @@ export default function App() {
               voiceRooms={safeVoiceRooms}
               liveStreams={safeLiveStreams}
               coins={activeProfile.coins}
+              silverCoins={activeProfile.silverCoins ?? 0}
               onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
               onOpenCreateVoiceRoom={() => {
@@ -3837,7 +4423,8 @@ export default function App() {
                 setWalletInitialTab(tab || 'buy');
                 setIsWalletOpen(true);
               }}
-              onAddTestCoins={handleAddTestCoins}
+              onClaimDailyBonus={handleClaimDailyBonus}
+              dailyBonusClaimedToday={dailyBonusClaimedToday}
               onOpenAuthModal={() => setIsAuthOpen(true)}
               onUpdateAvatar={handleUpdateAvatar}
               onUpdateProfileExtras={handleUpdateProfileExtras}
@@ -3881,6 +4468,10 @@ export default function App() {
             onLeaveSeat={handleLeaveSeat}
             onToggleSeatMute={handleToggleSeatMute}
             onToggleSeatCamera={handleToggleSeatCamera}
+            onHostToggleSeatMute={handleHostToggleSeatMute}
+            onHostKickUser={handleHostKickUser}
+            onHostReportOrBlockUser={handleHostReportOrBlockUser}
+            onSpinLuckyWheel={handleSpinLuckyWheel}
             onSendMessage={handleSendVoiceRoomMessage}
             onSendGift={handleSendVoiceRoomGift}
             onUpdateRoomSettings={handleUpdateVoiceRoomSettings}
@@ -3975,6 +4566,7 @@ export default function App() {
           posts={safePosts}
           allUsers={safePlatformUsers}
           currentUserCoins={activeProfile.coins}
+          currentUserSilverCoins={activeProfile.silverCoins ?? 0}
           currentUserId={profile?.id || ''}
           myFollowingIds={safeFollowingIds}
           stories={safeStories}
@@ -4024,6 +4616,8 @@ export default function App() {
         <CreateActionModal
           isOpen={isCreateOpen && Boolean(profile)}
           initialStep={createInitialStep}
+          currentUserId={profile?.id}
+          myActiveStoriesCount24h={safeStories.filter((s) => s.userId === profile?.id).length}
           onClose={() => setIsCreateOpen(false)}
           onCreatePost={handleCreatePost}
           onCreateStory={handleUpdateMyStory}

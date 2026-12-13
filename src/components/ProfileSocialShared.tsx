@@ -742,6 +742,7 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
         bio: '',
         avatarUrl: ASSETS.vipAvatar,
         coins: 0,
+        silverCoins: 0,
         withdrawableCoins: 0,
         diamonds: 0,
         followersCount: 0,

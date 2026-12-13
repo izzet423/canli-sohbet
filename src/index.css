@@ -125,7 +125,7 @@
 }
 
 .animate-gift-lifecycle {
-  animation: gift-overlay-lifecycle 4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: gift-overlay-lifecycle 3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-gift-shockwave {

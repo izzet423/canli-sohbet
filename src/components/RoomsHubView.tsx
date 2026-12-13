@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Coins, Eye, Mic, Plus, Radio, Users, Video } from 'lucide-react';
+import { Eye, Mic, Plus, Radio, Users, Video } from 'lucide-react';
 import type { LiveStreamRoom, VoiceRoom } from '../types/pultok';
 
 interface RoomsHubViewProps {
   voiceRooms: VoiceRoom[];
   liveStreams: LiveStreamRoom[];
   coins: number;
+  silverCoins?: number;
   onJoinVoiceRoom: (roomId: string) => void;
   onJoinLiveStream: (streamId: string) => void;
   onOpenCreateVoiceRoom: () => void;
@@ -17,6 +18,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   voiceRooms,
   liveStreams,
   coins,
+  silverCoins = 0,
   onJoinVoiceRoom,
   onJoinLiveStream,
   onOpenCreateVoiceRoom,
@@ -54,10 +56,17 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenWallet}
-                className="min-h-[38px] px-3 rounded-xl bg-white/8 border border-amber-400/35 text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                className="min-h-[38px] px-3 rounded-xl bg-white/8 border border-amber-400/35 text-xs font-bold inline-flex items-center gap-2 cursor-pointer tabular-nums"
               >
-                <Coins className="w-3.5 h-3.5 text-amber-400" />
-                <span>{coins}</span>
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <span>🪙</span>
+                  <span>{coins}</span>
+                </span>
+                <span className="w-px h-3 bg-white/20" />
+                <span className="inline-flex items-center gap-1 text-cyan-200">
+                  <span>🥈</span>
+                  <span>{silverCoins}</span>
+                </span>
               </button>
             </div>
           </div>
@@ -105,7 +114,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                 Aktiv səsli otaq yoxdur
               </h2>
               <p className="text-xs text-slate-400 leading-relaxed">
-                İlk 8 nəfərlik səsli söhbət otağını yaradın və dostları dəvət edin.
+                İlk 10 nəfərlik səsli söhbət otağını yaradın və dostları dəvət edin.
               </p>
               <button
                 type="button"
@@ -185,7 +194,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                             />
                           ))}
                           <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-bold flex items-center justify-center">
-                            8
+                            10
                           </span>
                         </div>
                       </div>

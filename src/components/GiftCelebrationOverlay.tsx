@@ -76,7 +76,7 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
     if (!event) return;
     const timer = window.setTimeout(() => {
       onCompleteRef.current();
-    }, 4000);
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [event]);
 
@@ -343,10 +343,16 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
       <canvas ref={canvasRef} className="absolute inset-0 pointer-events-none" />
 
       <div className="relative mx-auto flex flex-col items-center justify-center text-center max-w-xl w-full">
-        <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64">
+        <div className="relative flex items-center justify-center w-64 h-64 sm:w-72 sm:h-72">
           <div
-            className={`absolute inset-2 rounded-full blur-3xl opacity-95 ${palette.glowClass}`}
+            className={`absolute -inset-4 rounded-full blur-3xl opacity-95 ${palette.glowClass}`}
           />
+          {event.gift.cost >= 1000 && (
+            <div
+              aria-hidden="true"
+              className="absolute -inset-8 rounded-full bg-gradient-to-tr from-amber-400/35 via-purple-500/25 to-yellow-300/35 blur-3xl animate-pulse"
+            />
+          )}
           {/* 3D Rotating Perspective Orbital Pedestal Ring */}
           <div
             aria-hidden="true"
@@ -378,7 +384,11 @@ export const GiftCelebrationOverlay: React.FC<GiftCelebrationOverlayProps> = ({
             <span
               role="img"
               aria-label={event.gift.name}
-              className="block text-8xl sm:text-9xl drop-shadow-[0_12px_36px_rgba(251,191,36,0.85)]"
+              className={`block drop-shadow-[0_14px_42px_rgba(251,191,36,0.92)] ${
+                event.gift.cost >= 1000
+                  ? 'text-[108px] sm:text-[132px]'
+                  : 'text-8xl sm:text-9xl'
+              }`}
             >
               {event.gift.emoji}
             </span>

@@ -20,7 +20,7 @@ import type {
   StoryItem,
   UserProfile,
 } from '../types/pultok';
-import { GiftDrawerSheet } from './GiftDrawerSheet';
+import { GiftDrawerSheet, type GiftCurrencyType } from './GiftDrawerSheet';
 import {
   buildReceivedGiftShowcase,
   FollowListModal,
@@ -35,6 +35,7 @@ interface PublicProfileModalProps {
   posts: FeedPost[];
   allUsers?: UserProfile[];
   currentUserCoins?: number;
+  currentUserSilverCoins?: number;
   currentUserId?: string;
   myFollowingIds?: string[];
   stories?: StoryItem[];
@@ -47,7 +48,8 @@ interface PublicProfileModalProps {
   onSendMessage: (userId: string) => void;
   onSendGift?: (
     targetUser: UserProfile,
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    currency?: GiftCurrencyType
   ) => boolean | Promise<boolean>;
   onSelectPost: (postId: string) => void;
   onSelectUserProfile?: (userId: string, fallbackName?: string) => void;
@@ -60,6 +62,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   posts,
   allUsers = [],
   currentUserCoins = 0,
+  currentUserSilverCoins = 0,
   currentUserId = '',
   myFollowingIds = [],
   stories = [],
@@ -330,11 +333,12 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
           isOpen={isGiftSheetOpen}
           recipientName={user.fullName}
           coins={currentUserCoins}
+          silverCoins={currentUserSilverCoins}
           gifts={giftCatalog}
           onClose={() => setIsGiftSheetOpen(false)}
-          onSendGift={async (gift) => {
+          onSendGift={async (gift, currency) => {
             if (!onSendGift) return false;
-            return onSendGift(user, gift);
+            return onSendGift(user, gift, currency);
           }}
           onOpenWallet={() => {
             setIsGiftSheetOpen(false);

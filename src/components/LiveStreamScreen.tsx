@@ -23,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
-import { sanitizeText } from '../lib/security';
+import { checkRateLimit, sanitizeText } from '../lib/security';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   fetchRoomMessages,
@@ -40,7 +40,11 @@ import type {
   UserProfile,
 } from '../types/pultok';
 import { EmojiPicker } from './EmojiPicker';
-import { GiftDrawerSheet, type GiftRecipientOption } from './GiftDrawerSheet';
+import {
+  GiftDrawerSheet,
+  type GiftCurrencyType,
+  type GiftRecipientOption,
+} from './GiftDrawerSheet';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
@@ -166,7 +170,8 @@ interface LiveStreamScreenProps {
       side?: 'red' | 'blue';
       userId?: string;
       userName: string;
-    }
+    },
+    currency?: GiftCurrencyType
   ) => boolean | Promise<boolean>;
   onUpdateStreamPkState?: (
     streamId: string,
@@ -202,6 +207,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   onNotify,
 }) => {
   const [chatText, setChatText] = useState('');
+  const [isChatSendCooldown, setIsChatSendCooldown] = useState(false);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
   const isInitialHost = Boolean(
@@ -833,9 +839,13 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatText.trim();
-    if (!trimmed) return;
+    if (!trimmed || isChatSendCooldown) return;
+    const rl = checkRateLimit('live_chat_btn', 1000);
+    if (!rl.allowed) return;
     const allowed = onSendMessage(stream.id, trimmed);
     if (allowed === false) return;
+    setIsChatSendCooldown(true);
+    window.setTimeout(() => setIsChatSendCooldown(false), 1000);
 
     if (isSupabaseConfigured) {
       const msgId = `lm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -968,7 +978,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
 
   const handleLiveGiftSubmit = async (
-    gift: GiftDefinition
+    gift: GiftDefinition,
+    currency: GiftCurrencyType
   ): Promise<boolean> => {
     const side = pkState?.active
       ? activeRecipientOption?.side === 'blue'
@@ -991,7 +1002,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           }
         : undefined;
 
-    const ok = await onSendGift(stream.id, gift, recipientOverride);
+    const ok = await onSendGift(stream.id, gift, recipientOverride, currency);
     if (!ok) return false;
 
     if (pkState?.active && side) {
@@ -1677,8 +1688,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             {chatText.trim() && (
               <button
                 type="submit"
+                disabled={isChatSendCooldown}
                 aria-label="Göndər"
-                className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
+                className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1804,6 +1816,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         selectedRecipientId={selectedGiftTargetId}
         onSelectRecipient={(opt) => setSelectedGiftTargetId(opt.id)}
         coins={currentUser.coins}
+        silverCoins={currentUser.silverCoins ?? 0}
         gifts={giftCatalog}
         onClose={() => setIsGiftOpen(false)}
         onSendGift={handleLiveGiftSubmit}

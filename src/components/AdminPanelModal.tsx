@@ -500,7 +500,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             <p className="text-[11px] text-slate-400 truncate">
                               @{u.username} · {u.email} ·{' '}
                               <span className="text-amber-300 font-mono-num font-bold">
-                                {u.coins} Sikkə
+                                🪙 {u.coins} Qızıl
+                              </span>{' '}
+                              ·{' '}
+                              <span className="text-cyan-300 font-mono-num font-bold">
+                                🥈 {u.silverCoins ?? 0} Gümüş
                               </span>
                             </p>
                             {u.bio && (
@@ -735,12 +739,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               </div>
 
               {/* Çıxarış Sorğuları */}
-              {withdrawalRequests.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold text-emerald-300">
-                    Qazanc Çıxarışı Sorğuları ({withdrawalRequests.length})
-                  </h3>
-                  {withdrawalRequests.map((w) => (
+              <div className="space-y-2.5">
+                <h3 className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-1.5">
+                  <Coins className="w-4 h-4" />
+                  <span>Çıxarış Sorğuları ({withdrawalRequests.length})</span>
+                </h3>
+                {withdrawalRequests.length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 text-center text-xs text-slate-400">
+                    Hələ istifadəçilərdən çıxarış sorğusu daxil olmayıb.
+                  </div>
+                ) : (
+                  withdrawalRequests.map((w) => (
                     <div
                       key={w.id}
                       className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2"
@@ -748,13 +757,21 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-white">
-                            {w.userName} · {w.amountCoins} Sikkə ({w.amountAzn.toFixed(2)} AZN)
+                            {w.userName} (@{w.userUsername}) · {w.amountAzn.toFixed(2)} AZN ({w.amountCoins} sikkə)
                           </p>
-                          <p className="text-[11px] text-slate-400 font-mono-num truncate">
-                            {w.method} · {w.destination} · {w.createdAt}
+                          <p className="text-[11px] text-slate-400 font-mono-num break-all">
+                            {w.method === 'm10' ? 'm10' : w.method === 'bank_card' ? 'Bank Kartı' : 'Binance'} · {w.destination} · {w.createdAt}
                           </p>
                         </div>
-                        <span className="text-[11px] font-bold text-amber-300">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                            w.status === 'Ödənildi'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : w.status === 'Rədd edildi'
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 'bg-amber-400/20 text-amber-300'
+                          }`}
+                        >
                           {w.status}
                         </span>
                       </div>
@@ -763,23 +780,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                           <button
                             type="button"
                             onClick={() => onUpdateWithdrawalStatus(w.id, 'Ödənildi')}
-                            className="min-h-[34px] px-3 rounded-xl bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                            className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
                           >
-                            Ödənildi Et
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Ödənildi</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onUpdateWithdrawalStatus(w.id, 'Rədd edildi')}
-                            className="min-h-[34px] px-3 rounded-xl bg-rose-500/20 text-rose-300 text-xs font-bold cursor-pointer"
+                            className="min-h-[36px] px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer"
                           >
-                            Rədd et (Geri Qaytar)
+                            Rədd et
                           </button>
                         </div>
                       )}
                     </div>
-                  ))}
-                </div>
-              )}
+                  ))
+                )}
+              </div>
 
               {/* Ödəniş Kartı / Hesab Ayarı */}
               <form
