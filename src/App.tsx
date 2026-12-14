@@ -5,7 +5,8 @@ import { AdminPanelModal } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { BottomNavBar } from './components/BottomNavBar';
-import { CreateActionModal, type CreateModalStep } from './components/CreateActionModal';
+import { CreatePostModal, type CreatePostModalMode } from './components/CreatePostModal';
+import { CreateRoomModal, type RoomCreateMode } from './components/CreateRoomModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GiftCelebrationOverlay } from './components/GiftCelebrationOverlay';
 import type { GiftCurrencyType } from './components/GiftDrawerSheet';
@@ -56,7 +57,6 @@ import {
 import {
   canPublishWithinDailyQuota,
   checkProfanity18Plus,
-  checkRateLimit,
   isWithinLast24Hours,
   loadPostReportsMap,
   recordDailyPublishQuota,
@@ -446,8 +446,11 @@ export default function App() {
   } | null>(null);
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [createInitialStep, setCreateInitialStep] =
-    useState<CreateModalStep>('menu');
+  const [createInitialMode, setCreateInitialMode] =
+    useState<CreatePostModalMode>('post');
+  const [roomCreateMode, setRoomCreateMode] = useState<RoomCreateMode | null>(
+    null
+  );
   const [isWalletOpen, setIsWalletOpen] = useState(false);
   const [walletInitialTab, setWalletInitialTab] = useState<'buy' | 'withdraw'>('buy');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -623,6 +626,7 @@ export default function App() {
       setActiveChatFriendId(null);
       setPublicProfileTarget(null);
       setIsCreateOpen(false);
+      setRoomCreateMode(null);
       setIsWalletOpen(false);
       setIsAdminOpen(false);
       setIsAuthGateModalOpen(false);
@@ -650,6 +654,7 @@ export default function App() {
       Boolean(activeLiveStreamId) ||
       Boolean(activeChatFriendId) ||
       isCreateOpen ||
+      Boolean(roomCreateMode) ||
       isWalletOpen ||
       isAdminOpen ||
       activeTab !== 'home';
@@ -666,6 +671,7 @@ export default function App() {
     activeLiveStreamId,
     activeChatFriendId,
     isCreateOpen,
+    roomCreateMode,
     isWalletOpen,
     isAdminOpen,
     activeTab,
@@ -1794,18 +1800,7 @@ export default function App() {
   );
 
   const validateAndModerateText = useCallback(
-    (rawText: string, contextLabel: string, rateKey?: string): string | null => {
-      if (rateKey) {
-        const rl = checkRateLimit(rateKey, 1000);
-        if (!rl.allowed) {
-          notify(
-            `Ardıcıl spamın qarşısını almaq üçün ${rl.waitSec} saniyə gözləyin.`,
-            'info'
-          );
-          return null;
-        }
-      }
-
+    (rawText: string, contextLabel: string, _rateKey?: string): string | null => {
       const cleaned = sanitizeText(rawText, 1500);
       const profanity = checkProfanity18Plus(cleaned);
       if (profanity.flagged) {
@@ -1820,6 +1815,7 @@ export default function App() {
             setActiveLiveStreamId(null);
             setActiveChatFriendId(null);
             setIsCreateOpen(false);
+            setRoomCreateMode(null);
             setIsWalletOpen(false);
             setIsAdminOpen(false);
             try {
@@ -1859,11 +1855,6 @@ export default function App() {
       currency: GiftCurrencyType = 'gold'
     ): Promise<boolean> => {
       if (!profile) return false;
-      const rl = checkRateLimit('send_gift', 1000);
-      if (!rl.allowed) {
-        notify(`Hədiyyə göndərmək üçün ${rl.waitSec} saniyə gözləyin.`, 'info');
-        return false;
-      }
 
       const targetReceiverId = recipientUserId || profile.id;
       if (targetReceiverId !== profile.id && isUserBlockedBetween(targetReceiverId)) {
@@ -2933,11 +2924,6 @@ export default function App() {
 
   const handleReportPost = (post: FeedPost, reason: string) => {
     if (!requireAuth('Şikayət etmək üçün daxil olun') || !profile) return;
-    const rl = checkRateLimit('report_post', 2000);
-    if (!rl.allowed) {
-      notify(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`, 'info');
-      return;
-    }
 
     const existing = postReportsMap[post.id] || { count: 0, reporterIds: [] };
     if (existing.reporterIds.includes(profile.id)) {
@@ -3881,39 +3867,53 @@ export default function App() {
   };
 
   // Section 3: Create Flows
-  const handleCreatePost = (payload: {
+  const handlePublishPostFromModal = async (payload: {
     caption: string;
     mediaType: 'image' | 'video';
     mediaUrl: string;
-    audioTitle: string;
-  }): boolean => {
-    if (!requireAuth('Paylaşım etmək üçün daxil olun') || !profile) return false;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!requireAuth('Paylaşım etmək üçün daxil olun') || !profile) {
+      return { ok: false, error: 'Paylaşım etmək üçün daxil olmalısınız.' };
+    }
 
     if (payload.mediaType === 'video') {
       const quota = canPublishWithinDailyQuota(profile.id, 'video_post');
       if (!quota.allowed) {
-        notify(
+        const msg =
           quota.reason ||
-            'Gündəlik limit dolub: 24 saat ərzində maksimum 3 video paylaşa bilərsiniz.',
-          'error'
-        );
-        return false;
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 3 video paylaşa bilərsiniz.';
+        return { ok: false, error: msg };
       }
     }
 
-    const cleanCaption = sanitizeText(payload.caption, 800);
-    const cleanAudio = sanitizeText(payload.audioTitle, 120) || 'Orijinal Səs · PulTok';
-    const safeUrl = sanitizeSafeUrl(payload.mediaUrl, true) || ASSETS.feedNightDrive;
+    const moderatedCaption = payload.caption.trim()
+      ? validateAndModerateText(payload.caption, 'Paylaşım açıqlaması')
+      : '';
+    if (moderatedCaption === null) {
+      return {
+        ok: false,
+        error: 'Açıqlama mətnində qadağan olunmuş ifadə aşkarlandı.',
+      };
+    }
+
+    const safeUrl = sanitizeSafeUrl(payload.mediaUrl, false);
+    if (!safeUrl) {
+      return {
+        ok: false,
+        error: `Media linki etibarsızdır: ${payload.mediaUrl || 'boş link'}`,
+      };
+    }
+
     const newPost: FeedPost = {
       id: `post_${Date.now()}`,
       authorId: profile.id,
       authorName: profile.fullName,
       authorUsername: profile.username,
       authorAvatarUrl: profile.avatarUrl,
-      caption: cleanCaption,
+      caption: moderatedCaption,
       mediaType: payload.mediaType,
       mediaUrl: safeUrl,
-      audioTitle: cleanAudio,
+      audioTitle: 'Orijinal Səs · PulTok',
       likesCount: 0,
       commentsCount: 0,
       bookmarksCount: 0,
@@ -3924,11 +3924,21 @@ export default function App() {
       comments: [],
       createdAt: 'İndi',
     };
+
+    const syncRes = await syncUpsertPost(newPost);
+    if (!syncRes.ok) {
+      return {
+        ok: false,
+        error:
+          syncRes.error ||
+          'Paylaşım Supabase bazasına yazılarkən xəta baş verdi.',
+      };
+    }
+
     setPosts((prev) => [newPost, ...prev]);
     if (payload.mediaType === 'video') {
       recordDailyPublishQuota(profile.id, 'video_post');
     }
-    void syncUpsertPost(newPost);
     void fetchUserFollowConnections(profile.id).then(({ followerIds }) => {
       followerIds.forEach((followerId) => {
         void syncInsertNotification({
@@ -3938,7 +3948,8 @@ export default function App() {
           actorAvatarUrl: profile.avatarUrl,
           type: 'system',
           title: `${profile.fullName} yeni paylaşım etdi!`,
-          body: cleanCaption.slice(0, 90) || 'Yeni şəkil və ya video paylaşımı',
+          body:
+            moderatedCaption.slice(0, 90) || 'Yeni şəkil və ya video paylaşımı',
           postId: newPost.id,
         });
       });
@@ -3946,7 +3957,86 @@ export default function App() {
     setFocusPostId(newPost.id);
     setActiveTab('home');
     notify('Yeni paylaşım əlavə edildi!', 'success');
-    return true;
+    return { ok: true };
+  };
+
+  const handlePublishStoryFromModal = async (payload: {
+    noteText: string;
+    mediaUrl: string;
+    mediaType: 'image' | 'video';
+  }): Promise<{ ok: boolean; error?: string }> => {
+    if (!requireAuth('Status paylaşmaq üçün daxil olun') || !profile) {
+      return { ok: false, error: 'Status paylaşmaq üçün daxil olmalısınız.' };
+    }
+
+    const activeOwnStoriesCount = safeStories.filter(
+      (s) => s.userId === profile.id && isWithinLast24Hours(s.createdAt)
+    ).length;
+    const quota = canPublishWithinDailyQuota(
+      profile.id,
+      'story',
+      activeOwnStoriesCount
+    );
+    if (!quota.allowed) {
+      return {
+        ok: false,
+        error:
+          quota.reason ||
+          'Gündəlik limit dolub: 24 saat ərzində maksimum 5 status paylaşa bilərsiniz.',
+      };
+    }
+
+    const cleanedNote = payload.noteText.trim()
+      ? validateAndModerateText(payload.noteText, 'Status açıqlaması')
+      : '';
+    if (cleanedNote === null) {
+      return {
+        ok: false,
+        error: 'Status mətnində qadağan olunmuş ifadə aşkarlandı.',
+      };
+    }
+
+    const safeUrl = sanitizeSafeUrl(payload.mediaUrl, false);
+    if (!safeUrl) {
+      return {
+        ok: false,
+        error: `Status media linki etibarsızdır: ${payload.mediaUrl || 'boş link'}`,
+      };
+    }
+
+    const story: StoryItem = {
+      id: `story_${profile.id}_${Date.now()}`,
+      userId: profile.id,
+      userName: profile.fullName,
+      username: profile.username,
+      avatarUrl: profile.avatarUrl,
+      noteText: cleanedNote,
+      mediaUrl: safeUrl,
+      mediaType: payload.mediaType,
+      isOnline: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    const syncRes = await syncUpsertStory(story);
+    if (!syncRes.ok) {
+      return {
+        ok: false,
+        error:
+          syncRes.error ||
+          'Status Supabase bazasına yazılarkən xəta baş verdi.',
+      };
+    }
+
+    setStories((prev) => [
+      story,
+      ...(Array.isArray(prev)
+        ? prev.filter((s) => isWithinLast24Hours(s.createdAt))
+        : []),
+    ]);
+    recordDailyPublishQuota(profile.id, 'story');
+    setActiveTab('home');
+    notify('Statusunuz paylaşıldı!', 'success');
+    return { ok: true };
   };
 
   const handleCreateVoiceRoom = (payload: {
@@ -4118,11 +4208,6 @@ export default function App() {
       notify('Bloklanmış istifadəçiyə zəng edilə bilməz.', 'error');
       return;
     }
-    const rl = checkRateLimit('start_call', 2000);
-    if (!rl.allowed) {
-      notify(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`, 'info');
-      return;
-    }
     const friendObj = inboxFriends.find((f) => f.id === friendId);
     if (!friendObj) return;
 
@@ -4210,12 +4295,6 @@ export default function App() {
       const checked = validateAndModerateText(payload.text, 'Mesaj', 'dm_send');
       if (!checked) return false;
       finalText = checked;
-    } else {
-      const rl = checkRateLimit('dm_send', 1000);
-      if (!rl.allowed) {
-        notify(`Mesaj göndərmək üçün ${rl.waitSec} saniyə gözləyin.`, 'info');
-        return false;
-      }
     }
 
     if (payload.mediaType === 'audio' || payload.mediaType === 'video') {
@@ -4581,8 +4660,8 @@ export default function App() {
             setActiveTab(tab);
           }}
           onOpenCreateMenu={() => {
-            if (!requireAuth('Paylaşım və ya otaq açmaq üçün daxil olun')) return;
-            setCreateInitialStep('menu');
+            if (!requireAuth('Paylaşım etmək üçün daxil olun')) return;
+            setCreateInitialMode('post');
             setIsCreateOpen(true);
           }}
           onOpenAdminPanel={() => setIsAdminOpen(true)}
@@ -4611,7 +4690,7 @@ export default function App() {
               initialPostId={focusPostId}
               onOpenCreateStory={() => {
                 if (!requireAuth('Status paylaşmaq üçün daxil olun')) return;
-                setCreateInitialStep('story');
+                setCreateInitialMode('story');
                 setIsCreateOpen(true);
               }}
               onToggleLike={handleToggleLike}
@@ -4660,13 +4739,11 @@ export default function App() {
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
               onOpenCreateVoiceRoom={() => {
                 if (!requireAuth('Səsli otaq açmaq üçün daxil olun')) return;
-                setCreateInitialStep('voice');
-                setIsCreateOpen(true);
+                setRoomCreateMode('voice');
               }}
               onOpenCreateLiveStream={() => {
                 if (!requireAuth('Canlı yayım açmaq üçün daxil olun')) return;
-                setCreateInitialStep('live');
-                setIsCreateOpen(true);
+                setRoomCreateMode('live');
               }}
               onOpenWallet={() => {
                 if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
@@ -4956,25 +5033,36 @@ export default function App() {
         />
       </ErrorBoundary>
 
-      {/* Center "+" Create Modal */}
+      {/* Center "+" TikTok/Reels Create Post & Status Modal */}
       <ErrorBoundary
         fallbackTitle="Paylaşım pəncərəsi bağlandı"
         onReset={() => setIsCreateOpen(false)}
       >
-        <CreateActionModal
+        <CreatePostModal
           isOpen={isCreateOpen && Boolean(profile)}
-          initialStep={createInitialStep}
+          initialMode={createInitialMode}
           currentUserId={profile?.id}
           myActiveStoriesCount24h={safeStories.filter((s) => s.userId === profile?.id).length}
           onClose={() => setIsCreateOpen(false)}
-          onCreatePost={handleCreatePost}
-          onCreateStory={handleUpdateMyStory}
+          onPublishPost={handlePublishPostFromModal}
+          onPublishStory={handlePublishStoryFromModal}
+        />
+      </ErrorBoundary>
+
+      {/* Voice Room / Live Stream Creation Modal (Rooms Hub) */}
+      <ErrorBoundary
+        fallbackTitle="Otaq yaratma pəncərəsi bağlandı"
+        onReset={() => setRoomCreateMode(null)}
+      >
+        <CreateRoomModal
+          isOpen={roomCreateMode !== null && Boolean(profile)}
+          mode={roomCreateMode || 'voice'}
+          onClose={() => setRoomCreateMode(null)}
           onCreateVoiceRoom={handleCreateVoiceRoom}
           onStartLiveStream={handleStartLiveStream}
           onValidateText={(text, label) =>
-            validateAndModerateText(text, label, 'create_action') !== null
+            validateAndModerateText(text, label) !== null
           }
-          onError={(msg) => notify(msg, 'error')}
         />
       </ErrorBoundary>
 
@@ -5146,7 +5234,13 @@ export default function App() {
             onCloseVoiceRoom={handleAdminCloseVoiceRoom}
             onUpdateLiveStream={handleAdminUpdateLiveStream}
             onCloseLiveStream={handleAdminCloseLiveStream}
-            onCreatePost={handleCreatePost}
+            onCreatePost={(payload) => {
+              void handlePublishPostFromModal(payload).then((res) => {
+                if (!res.ok && res.error) {
+                  notify(res.error, 'error');
+                }
+              });
+            }}
             onUpdatePost={handleAdminUpdatePost}
             onDeletePost={handleAdminDeletePost}
             onResolvePostReport={handleResolvePostReport}

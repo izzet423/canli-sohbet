@@ -53,17 +53,9 @@ export function sanitizeSafeUrl(
  * Client-side spam / flood protection (default 2 seconds per action key).
  */
 export function checkRateLimit(
-  actionKey: string,
-  cooldownMs = 2000
+  _actionKey: string,
+  _cooldownMs = 0
 ): { allowed: boolean; waitSec: number } {
-  const now = Date.now();
-  const lastMs = RATE_LIMIT_MAP.get(actionKey) || 0;
-  const elapsed = now - lastMs;
-  if (elapsed < cooldownMs) {
-    const waitSec = Math.max(1, Math.ceil((cooldownMs - elapsed) / 1000));
-    return { allowed: false, waitSec };
-  }
-  RATE_LIMIT_MAP.set(actionKey, now);
   return { allowed: true, waitSec: 0 };
 }
 

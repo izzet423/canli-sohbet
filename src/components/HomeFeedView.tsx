@@ -32,7 +32,6 @@ import type {
   YouTubeTaskItem,
 } from '../types/pultok';
 import { ASSETS } from '../data/seedData';
-import { checkRateLimit } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
 import { SponsoredAdSlot } from './SponsoredAdSlot';
 
@@ -124,7 +123,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentText, setCommentText] = useState('');
-  const [isCommentCooldown, setIsCommentCooldown] = useState(false);
   const [pausedPostIds, setPausedPostIds] = useState<Record<string, boolean>>({});
   const [isMuted, setIsMuted] = useState(false);
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
@@ -211,13 +209,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeCommentPost || !commentText.trim() || isCommentCooldown) return;
-    const rl = checkRateLimit('feed_comment_btn', 1000);
-    if (!rl.allowed) return;
+    if (!activeCommentPost || !commentText.trim()) return;
     const result = onAddComment(activeCommentPost.id, commentText.trim());
     if (result === false) return;
-    setIsCommentCooldown(true);
-    window.setTimeout(() => setIsCommentCooldown(false), 1000);
     setCommentText('');
   };
 
@@ -282,11 +276,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const handleStoryReplySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeStoryViewer || !storyReplyText.trim() || isCommentCooldown) return;
-    const rl = checkRateLimit('story_reply_btn', 1000);
-    if (!rl.allowed) return;
-    setIsCommentCooldown(true);
-    window.setTimeout(() => setIsCommentCooldown(false), 1000);
+    if (!activeStoryViewer || !storyReplyText.trim()) return;
     const targetUserId = activeStoryViewer.userId;
     setActiveStoryViewer(null);
     onOpenCreatorChat(targetUserId);
@@ -1108,7 +1098,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               />
               <button
                 type="submit"
-                disabled={!commentText.trim() || isCommentCooldown}
+                disabled={!commentText.trim()}
                 aria-label="Şərh göndər"
                 className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors"
               >
@@ -1254,7 +1244,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 />
                 <button
                   type="submit"
-                  disabled={!storyReplyText.trim() || isCommentCooldown}
+                  disabled={!storyReplyText.trim()}
                   className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors shadow-lg"
                 >
                   <Send className="w-4 h-4" />

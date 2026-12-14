@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, KeyRound, Loader2, Lock, X } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { checkRateLimit } from '../lib/security';
 
 interface ResetPasswordModalProps {
   isOpen: boolean;
@@ -26,12 +25,6 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setDoneMsg('');
-
-    const rl = checkRateLimit('auth_update_password', 2000);
-    if (!rl.allowed) {
-      setErrorMsg(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`);
-      return;
-    }
 
     if (newPassword.length < 6) {
       setErrorMsg('Yeni şifrə minimum 6 simvol olmalıdır.');

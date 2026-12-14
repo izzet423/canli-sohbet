@@ -26,7 +26,6 @@ import {
 } from 'lucide-react';
 import {
   canPublishWithinDailyQuota,
-  checkRateLimit,
   inspectMediaFileForNsfw,
   isWithinLast24Hours,
   MAX_VIDEO_UPLOAD_BYTES,
@@ -156,7 +155,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
-  const [isSendCooldown, setIsSendCooldown] = useState(false);
   const [isChatMenuOpen, setIsChatMenuOpen] = useState(false);
   const [confirmClearChat, setConfirmClearChat] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -239,19 +237,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeFriend || !messageText.trim() || isSendCooldown) return;
-    const rl = checkRateLimit('dm_btn_send', 1000);
-    if (!rl.allowed) {
-      onNotify?.('Zəhmət olmasa 1 saniyə gözləyin.', 'info');
-      return;
-    }
+    if (!activeFriend || !messageText.trim()) return;
     const allowed = onSendMessage(activeFriend.id, {
       text: messageText.trim(),
       mediaType: 'text',
     });
     if (allowed === false) return;
-    setIsSendCooldown(true);
-    window.setTimeout(() => setIsSendCooldown(false), 1000);
     setMessageText('');
     setIsEmojiOpen(false);
   };
@@ -1096,7 +1087,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   />
                   <button
                     type="submit"
-                    disabled={!messageText.trim() || isSendCooldown}
+                    disabled={!messageText.trim()}
                     aria-label="Göndər"
                     className="min-w-[42px] min-h-[42px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
                   >

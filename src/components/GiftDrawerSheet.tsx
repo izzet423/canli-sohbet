@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Coins, Crown, Gift, Send, Sparkles, X } from 'lucide-react';
 import { GIFT_CATALOG } from '../data/seedData';
-import { checkRateLimit } from '../lib/security';
 import type { GiftDefinition } from '../types/pultok';
 import { LuxuryGiftIcon3D } from './LuxuryGiftIcon3D';
 
@@ -50,16 +49,6 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
   const [selectedGiftId, setSelectedGiftId] = useState<string>(activeGifts[0].id);
   const [currency, setCurrency] = useState<GiftCurrencyType>('gold');
   const [isSending, setIsSending] = useState(false);
-  const [isCooldown, setIsCooldown] = useState(false);
-  const cooldownTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (cooldownTimerRef.current) {
-        window.clearTimeout(cooldownTimerRef.current);
-      }
-    };
-  }, []);
 
   if (!isOpen) return null;
 
@@ -69,20 +58,9 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
   const canAfford = activeBalance >= selectedGift.cost;
 
   const handleSend = async () => {
-    if (isSending || isCooldown) return;
-    const rl = checkRateLimit('gift_send_btn', 1000);
-    if (!rl.allowed) return;
+    if (isSending) return;
 
     setIsSending(true);
-    setIsCooldown(true);
-    if (cooldownTimerRef.current) {
-      window.clearTimeout(cooldownTimerRef.current);
-    }
-    cooldownTimerRef.current = window.setTimeout(() => {
-      setIsCooldown(false);
-      cooldownTimerRef.current = null;
-    }, 1000);
-
     try {
       const ok = await onSendGift(selectedGift, currency);
       if (ok) {
@@ -307,7 +285,7 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
           <button
             type="button"
             onClick={() => void handleSend()}
-            disabled={!canAfford || isSending || isCooldown}
+            disabled={!canAfford || isSending}
             className={`flex-1 min-h-[46px] px-3.5 rounded-xl text-slate-950 text-xs sm:text-sm font-extrabold disabled:opacity-45 inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg ${
               currency === 'gold'
                 ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 shadow-amber-500/20'
@@ -318,8 +296,6 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
             <span className="truncate">
               {isSending
                 ? 'Göndərilir...'
-                : isCooldown
-                ? 'Gözləyin...'
                 : canAfford
                 ? `${currency === 'gold' ? 'Qızıl' : 'Gümüş'} ilə Göndər (${selectedGift.cost})`
                 : `${currency === 'gold' ? 'Qızıl' : 'Gümüş'} Sikkə Çatışmır`}

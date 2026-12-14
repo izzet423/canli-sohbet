@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { checkRateLimit, sanitizeText } from '../lib/security';
+import { sanitizeText } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
 
 interface AuthGateScreenProps {
@@ -87,12 +87,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setErrorMsg('');
     setInfoMsg('');
 
-    const rl = checkRateLimit('auth_forgot_password', 2000);
-    if (!rl.allowed) {
-      setErrorMsg(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`);
-      return;
-    }
-
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setErrorMsg('Zəhmət olmasa etibarlı Gmail / E-poçt ünvanı daxil edin.');
@@ -128,12 +122,6 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     e.preventDefault();
     setErrorMsg('');
     setInfoMsg('');
-
-    const rl = checkRateLimit('auth_submit', 2000);
-    if (!rl.allowed) {
-      setErrorMsg(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`);
-      return;
-    }
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || password.length < 6) {

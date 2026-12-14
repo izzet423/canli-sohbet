@@ -30,7 +30,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useZegoVoiceRoom } from '../hooks/useZegoVoiceRoom';
-import { checkRateLimit, sanitizeSafeUrl, sanitizeText } from '../lib/security';
+import { sanitizeSafeUrl, sanitizeText } from '../lib/security';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   fetchRoomMessages,
@@ -355,7 +355,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onOpenWallet,
 }) => {
   const [chatInput, setChatInput] = useState('');
-  const [isChatSendCooldown, setIsChatSendCooldown] = useState(false);
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -1187,13 +1186,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatInput.trim();
-    if (!trimmed || isChatSendCooldown) return;
-    const rl = checkRateLimit('voice_chat_btn', 1000);
-    if (!rl.allowed) return;
+    if (!trimmed) return;
     const allowed = onSendMessage(room.id, trimmed);
     if (allowed === false) return;
-    setIsChatSendCooldown(true);
-    window.setTimeout(() => setIsChatSendCooldown(false), 1000);
 
     const msgId = `rm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -2825,7 +2820,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 {chatInput.trim() && (
                   <button
                     type="submit"
-                    disabled={isChatSendCooldown}
                     aria-label="Mesaj göndər"
                     className="min-w-[44px] min-h-[44px] rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
                   >

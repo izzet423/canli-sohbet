@@ -23,7 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
-import { checkRateLimit, sanitizeText } from '../lib/security';
+import { sanitizeText } from '../lib/security';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   fetchRoomMessages,
@@ -213,7 +213,6 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   onNotify,
 }) => {
   const [chatText, setChatText] = useState('');
-  const [isChatSendCooldown, setIsChatSendCooldown] = useState(false);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
   const [floatingHearts, setFloatingHearts] = useState<FloatingHeart[]>([]);
   const isInitialHost = Boolean(
@@ -881,13 +880,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const handleChatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = chatText.trim();
-    if (!trimmed || isChatSendCooldown) return;
-    const rl = checkRateLimit('live_chat_btn', 1000);
-    if (!rl.allowed) return;
+    if (!trimmed) return;
     const allowed = onSendMessage(stream.id, trimmed);
     if (allowed === false) return;
-    setIsChatSendCooldown(true);
-    window.setTimeout(() => setIsChatSendCooldown(false), 1000);
 
     if (isSupabaseConfigured) {
       const msgId = `lm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1783,7 +1778,6 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             {chatText.trim() && (
               <button
                 type="submit"
-                disabled={isChatSendCooldown}
                 aria-label="Göndər"
                 className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
               >

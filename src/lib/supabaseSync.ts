@@ -751,12 +751,39 @@ export async function syncDeleteProfile(userId: string) {
   if (error) reportSupabaseError(error, 'profiles.delete');
 }
 
-export async function syncUpsertPost(post: FeedPost) {
-  if (!supabase) return;
+function formatSupabaseErrorText(error: {
+  code?: string;
+  message?: string;
+  details?: string;
+  hint?: string;
+}): string {
+  return [
+    error.code ? `[${error.code}]` : '',
+    error.message || 'Naməlum Supabase xətası',
+    error.details ? `(${error.details})` : '',
+    error.hint ? `Hint: ${error.hint}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export async function syncUpsertPost(
+  post: FeedPost
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı konfiqurasiya edilməyib (VITE_SUPABASE_URL / ANON_KEY).',
+    };
+  }
   const { error } = await supabase
     .from('posts')
     .upsert(mapPostToRow(post), { onConflict: 'id' });
-  if (error) reportSupabaseError(error, 'posts.upsert');
+  if (error) {
+    reportSupabaseError(error, 'posts.upsert');
+    return { ok: false, error: formatSupabaseErrorText(error) };
+  }
+  return { ok: true };
 }
 
 export async function syncDeletePost(postId: string) {
@@ -765,8 +792,15 @@ export async function syncDeletePost(postId: string) {
   if (error) reportSupabaseError(error, 'posts.delete');
 }
 
-export async function syncUpsertStory(story: StoryItem) {
-  if (!supabase) return;
+export async function syncUpsertStory(
+  story: StoryItem
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı konfiqurasiya edilməyib (VITE_SUPABASE_URL / ANON_KEY).',
+    };
+  }
   const { error } = await supabase.from('stories').upsert(
     {
       id: story.id,
@@ -781,7 +815,11 @@ export async function syncUpsertStory(story: StoryItem) {
     },
     { onConflict: 'id' }
   );
-  if (error) reportSupabaseError(error, 'stories.upsert');
+  if (error) {
+    reportSupabaseError(error, 'stories.upsert');
+    return { ok: false, error: formatSupabaseErrorText(error) };
+  }
+  return { ok: true };
 }
 
 export async function syncCleanupExpiredStories(currentUserId?: string | null) {
