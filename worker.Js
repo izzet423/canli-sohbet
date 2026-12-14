@@ -32,12 +32,15 @@ export default {
         }
 
         const cleanName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-        const fileName = ${Date.now()}-${cleanName};
+        const fileName = Date.now() + "-" + cleanName;
 
         await env.PULTOK_BUCKET.put(fileName, file.stream(), {
           httpMetadata: { contentType: file.type },
         });
-const publicUrl = "https://r2.dev" + fileName;
+
+        const r2Domain = "pub-de25f6b40237485a845ef0d7fc3c7cd8.r2.dev";
+        const publicUrl = "https://" + r2Domain + "/" + fileName;
+
         return new Response(JSON.stringify({ url: publicUrl }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
