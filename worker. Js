@@ -37,9 +37,7 @@ export default {
         await env.PULTOK_BUCKET.put(fileName, file.stream(), {
           httpMetadata: { contentType: file.type },
         });
-
-        const publicUrl = "https://r2.dev" + fileName;
-
+const publicUrl = "https://r2.dev" + fileName;
         return new Response(JSON.stringify({ url: publicUrl }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
