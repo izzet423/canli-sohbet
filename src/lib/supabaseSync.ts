@@ -12,6 +12,7 @@ import type {
   RoomChatMessage,
   StoryItem,
   UserProfile,
+  UserReportItem,
   VoiceRoom,
   VoiceRoomTheme,
   VoiceSeat,
@@ -1053,7 +1054,10 @@ export async function syncInsertDmMessage(
 ): Promise<boolean> {
   if (!supabase) return false;
   const safeMediaUrl = sanitizeSafeUrl(msg.mediaUrl) || null;
-  if (msg.mediaType === 'audio' && (!safeMediaUrl || safeMediaUrl.startsWith('blob:'))) {
+  if (
+    (msg.mediaType === 'audio' || msg.mediaType === 'video') &&
+    (!safeMediaUrl || safeMediaUrl.startsWith('blob:'))
+  ) {
     return false;
   }
   const cleanText = sanitizeText(msg.text, 1000);
@@ -1142,13 +1146,36 @@ export async function syncUpdateDmMessage(msgId: string, newText: string) {
   if (error) reportSupabaseError(error, 'direct_messages.edit');
 }
 
-export async function syncDeleteDmMessage(msgId: string) {
-  if (!supabase) return;
+export async function syncDeleteDmMessage(msgId: string): Promise<boolean> {
+  if (!supabase || !msgId) return false;
   const { error } = await supabase
     .from('direct_messages')
     .delete()
     .eq('id', msgId);
-  if (error) reportSupabaseError(error, 'direct_messages.delete');
+  if (error) {
+    reportSupabaseError(error, 'direct_messages.delete');
+    return false;
+  }
+  return true;
+}
+
+export async function syncClearDmConversation(
+  userId: string,
+  friendId: string
+): Promise<boolean> {
+  if (!supabase || !userId || !friendId) return false;
+  const quotePg = (id: string) => `"${String(id).replace(/"/g, '')}"`;
+  const u = quotePg(userId);
+  const f = quotePg(friendId);
+  const { error } = await supabase
+    .from('direct_messages')
+    .delete()
+    .or(`and(sender_id.eq.${u},recipient_id.eq.${f}),and(sender_id.eq.${f},recipient_id.eq.${u})`);
+  if (error) {
+    reportSupabaseError(error, 'direct_messages.clear_conversation');
+    return false;
+  }
+  return true;
 }
 
 export async function syncMarkDmMessagesRead(
@@ -1447,9 +1474,108 @@ export function mergeRoomSeatsIntoRooms(
   });
 }
 
+// Upload media (audio .webm/.mp3, video max 50MB, or image) to Cloudflare R2 bucket via Worker, with Supabase Storage fallback
+export async function uploadMediaToR2(
+  file: File | Blob,
+  folder:
+    | 'posts'
+    | 'stories'
+    | 'chat'
+    | 'direct_messages'
+    | 'voice'
+    | 'avatars'
+    | 'covers' = 'direct_messages',
+  explicitExt?: string
+): Promise<string> {
+  const existingName =
+    'name' in file && typeof file.name === 'string' ? file.name.trim() : '';
+  const rawExt =
+    explicitExt ||
+    existingName.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') ||
+    '';
+  const baseMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const isVideoFile =
+    baseMime.startsWith('video/') ||
+    ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv'].includes(rawExt);
+  const isAudioFile =
+    folder === 'voice' ||
+    baseMime.startsWith('audio/') ||
+    ['mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(rawExt);
+
+  if (isVideoFile && file.size > MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.');
+  }
+  if (isAudioFile && file.size > MAX_AUDIO_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
+  }
+  if (!isVideoFile && !isAudioFile && file.size > MAX_IMAGE_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Şəkil maksimum 3 MB ola bilər.');
+  }
+
+  const resolvedExt =
+    rawExt ||
+    (isAudioFile
+      ? baseMime === 'audio/mpeg'
+        ? 'mp3'
+        : baseMime === 'audio/mp4' || baseMime === 'audio/x-m4a'
+        ? 'm4a'
+        : 'webm'
+      : isVideoFile
+      ? 'mp4'
+      : 'jpg');
+  const resolvedType =
+    baseMime ||
+    (isAudioFile
+      ? resolvedExt === 'mp3'
+        ? 'audio/mpeg'
+        : 'audio/webm'
+      : isVideoFile
+      ? 'video/mp4'
+      : 'image/jpeg');
+  const resolvedName =
+    existingName ||
+    `${folder}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${resolvedExt}`;
+
+  const uploadFile =
+    file instanceof File && file.name
+      ? file
+      : new File([file], resolvedName, { type: resolvedType });
+
+  const endpoints = ['https://pultok.com/upload', 'https://pultok.com'];
+  for (const endpoint of endpoints) {
+    try {
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) continue;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) continue;
+      const data = await res.json();
+      if (
+        data &&
+        typeof data.url === 'string' &&
+        /^https?:\/\//i.test(data.url) &&
+        !data.url.startsWith('blob:')
+      ) {
+        return data.url;
+      }
+    } catch {
+      // Try next endpoint or Supabase fallback
+    }
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    return uploadMediaToSupabaseStorage(uploadFile, folder);
+  }
+  throw new Error('Media faylı Cloudflare R2 yaddaşına yüklənə bilmədi.');
+}
+
 // Upload image via FormData with 'file' key to https://pultok.com (or /upload worker route), with Supabase Storage fallback
 export async function uploadImageToPultokServer(file: File | Blob): Promise<string> {
-  const endpoints = ['https://pultok.com', 'https://pultok.com/upload'];
+  const endpoints = ['https://pultok.com/upload', 'https://pultok.com'];
   for (const endpoint of endpoints) {
     try {
       const formData = new FormData();
@@ -1507,7 +1633,7 @@ export async function uploadMediaToSupabaseStorage(
     ['mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(rawExt);
 
   if (isVideoFile && file.size > MAX_VIDEO_UPLOAD_BYTES) {
-    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 20 MB ola bilər.');
+    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.');
   }
   if (isAudioFile && file.size > MAX_AUDIO_UPLOAD_BYTES) {
     throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
@@ -1532,7 +1658,7 @@ export async function uploadMediaToSupabaseStorage(
   const ext = rawExt || fallbackExt;
   const filePath =
     folder === 'voice'
-      ? `voice/v_${Date.now()}.webm`
+      ? `voice/v_${Date.now()}.${ext === 'mp3' ? 'mp3' : 'webm'}`
       : `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
 
   const { error: uploadError } = await supabase.storage
@@ -1877,6 +2003,7 @@ export async function syncSendGiftSecureRpc(
   senderId: string,
   receiverId: string,
   giftPrice: number,
+  giftName = 'Hədiyyə',
   coinType: 'gold' | 'silver' = 'gold'
 ): Promise<{
   ok: boolean;
@@ -1887,16 +2014,42 @@ export async function syncSendGiftSecureRpc(
   if (!supabase) {
     return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
   }
-  if (!senderId || !receiverId || giftPrice <= 0) {
+  const cleanSenderId = String(senderId || '').trim();
+  const cleanReceiverId = String(receiverId || '').trim();
+  const cleanAmount = Math.floor(Number(giftPrice) || 0);
+  const cleanGiftName = sanitizeText(String(giftName || 'Hədiyyə'), 80) || 'Hədiyyə';
+
+  if (!cleanSenderId || !cleanReceiverId || cleanAmount <= 0) {
     return { ok: false, error: 'Etibarsız hədiyyə sorğusu.' };
   }
 
-  const { error: rpcError } = await supabase.rpc('send_gift_secure', {
-    p_sender_id: senderId,
-    p_receiver_id: receiverId,
-    p_gift_price: Math.floor(giftPrice),
-    p_coin_type: coinType,
-  });
+  let { error: rpcError } =
+    coinType === 'silver'
+      ? await supabase.rpc('send_gift_secure', {
+          p_sender_id: cleanSenderId,
+          p_receiver_id: cleanReceiverId,
+          p_gift_price: cleanAmount,
+          p_coin_type: 'silver',
+        })
+      : await supabase.rpc('send_gift_secure', {
+          p_receiver_id: cleanReceiverId,
+          p_gift_amount: cleanAmount,
+          p_gift_name: cleanGiftName,
+        });
+
+  if (
+    rpcError &&
+    coinType === 'gold' &&
+    (rpcError.code === 'PGRST202' || rpcError.code === '42883')
+  ) {
+    const fallbackRes = await supabase.rpc('send_gift_secure', {
+      p_sender_id: cleanSenderId,
+      p_receiver_id: cleanReceiverId,
+      p_gift_price: cleanAmount,
+      p_coin_type: 'gold',
+    });
+    rpcError = fallbackRes.error;
+  }
 
   if (rpcError) {
     reportSupabaseError(rpcError, 'rpc.send_gift_secure');
@@ -1907,7 +2060,10 @@ export async function syncSendGiftSecureRpc(
   }
 
   // Re-fetch authoritative sender & receiver profiles from Supabase
-  const ids = senderId === receiverId ? [senderId] : [senderId, receiverId];
+  const ids =
+    cleanSenderId === cleanReceiverId
+      ? [cleanSenderId]
+      : [cleanSenderId, cleanReceiverId];
   const { data: refreshedRows } = await supabase
     .from('profiles')
     .select('*')
@@ -1918,13 +2074,334 @@ export async function syncSendGiftSecureRpc(
   if (Array.isArray(refreshedRows)) {
     for (const r of refreshedRows) {
       const mapped = mapProfileFromRow(r as Record<string, unknown>);
-      if (mapped.id === senderId) senderProfile = mapped;
-      if (mapped.id === receiverId) receiverProfile = mapped;
+      if (mapped.id === cleanSenderId) senderProfile = mapped;
+      if (mapped.id === cleanReceiverId) receiverProfile = mapped;
       writeProfileExtras(mapped.id, { silverCoins: mapped.silverCoins });
     }
   }
 
   return { ok: true, senderProfile, receiverProfile };
+}
+
+// Tamper-Proof Admin Gold Coin Grant via Supabase RPC (admin_add_coins)
+export async function syncAdminAddCoinsRpc(
+  targetUserId: string,
+  goldAmount: number
+): Promise<{ ok: boolean; error?: string; updatedProfile?: UserProfile }> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+  }
+  const cleanUserId = String(targetUserId || '').trim();
+  const cleanAmount = Math.floor(Number(goldAmount) || 0);
+  if (!cleanUserId || cleanAmount <= 0) {
+    return { ok: false, error: 'Etibarsız istifadəçi və ya sikkə məbləği.' };
+  }
+
+  const { error } = await supabase.rpc('admin_add_coins', {
+    p_target_user_id: cleanUserId,
+    p_gold_amount: cleanAmount,
+  });
+
+  if (error) {
+    reportSupabaseError(error, 'rpc.admin_add_coins');
+    return {
+      ok: false,
+      error: error.message || 'Sikkə əlavə edilə bilmədi.',
+    };
+  }
+
+  const updatedProfile = await syncFetchSingleProfile(cleanUserId);
+  return { ok: true, updatedProfile: updatedProfile || undefined };
+}
+
+// User Blocking (user_blocks table: blocker_id, blocked_id)
+const USER_BLOCKS_STORAGE_KEY = 'pultok_user_blocks_v1';
+
+function readLocalBlocksMap(): Record<string, string[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(USER_BLOCKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string[]>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalBlocksMap(map: Record<string, string[]>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(USER_BLOCKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchUserBlocks(userId: string): Promise<{
+  blockedByMe: string[];
+  blockedMe: string[];
+}> {
+  const localMap = readLocalBlocksMap();
+  const localBlockedByMe = Array.isArray(localMap[userId]) ? localMap[userId] : [];
+  const localBlockedMe = Object.entries(localMap)
+    .filter(([blocker, list]) => blocker !== userId && Array.isArray(list) && list.includes(userId))
+    .map(([blocker]) => blocker);
+
+  if (!supabase || !userId) {
+    return { blockedByMe: localBlockedByMe, blockedMe: localBlockedMe };
+  }
+
+  try {
+    const cleanId = `"${String(userId).replace(/"/g, '')}"`;
+    const { data, error } = await supabase
+      .from('user_blocks')
+      .select('blocker_id, blocked_id')
+      .or(`blocker_id.eq.${cleanId},blocked_id.eq.${cleanId}`)
+      .limit(200);
+
+    if (error || !Array.isArray(data)) {
+      if (error && !isMissingTableError(error)) {
+        console.warn('[Supabase:user_blocks.select]', error.message);
+      }
+      return { blockedByMe: localBlockedByMe, blockedMe: localBlockedMe };
+    }
+
+    const blockedByMeSet = new Set<string>();
+    const blockedMeSet = new Set<string>();
+    for (const row of data) {
+      const blocker = String((row as { blocker_id?: string }).blocker_id || '');
+      const blocked = String((row as { blocked_id?: string }).blocked_id || '');
+      if (blocker === userId && blocked) blockedByMeSet.add(blocked);
+      if (blocked === userId && blocker) blockedMeSet.add(blocker);
+    }
+
+    const blockedByMe = Array.from(blockedByMeSet);
+    const nextMap = { ...localMap, [userId]: blockedByMe };
+    writeLocalBlocksMap(nextMap);
+
+    return {
+      blockedByMe,
+      blockedMe: Array.from(blockedMeSet),
+    };
+  } catch {
+    return { blockedByMe: localBlockedByMe, blockedMe: localBlockedMe };
+  }
+}
+
+export async function syncBlockUser(
+  blockerId: string,
+  blockedId: string
+): Promise<boolean> {
+  if (!blockerId || !blockedId || blockerId === blockedId) return false;
+  const localMap = readLocalBlocksMap();
+  const prev = Array.isArray(localMap[blockerId]) ? localMap[blockerId] : [];
+  if (!prev.includes(blockedId)) {
+    writeLocalBlocksMap({ ...localMap, [blockerId]: [...prev, blockedId] });
+  }
+
+  if (!supabase) return true;
+  const { error } = await supabase.from('user_blocks').upsert(
+    {
+      blocker_id: String(blockerId),
+      blocked_id: String(blockedId),
+    },
+    { onConflict: 'blocker_id,blocked_id' }
+  );
+
+  if (error) {
+    const insertRes = await supabase.from('user_blocks').insert({
+      blocker_id: String(blockerId),
+      blocked_id: String(blockedId),
+    });
+    if (insertRes.error && insertRes.error.code !== '23505') {
+      if (!isMissingTableError(insertRes.error)) {
+        reportSupabaseError(insertRes.error, 'user_blocks.insert');
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function syncUnblockUser(
+  blockerId: string,
+  blockedId: string
+): Promise<boolean> {
+  if (!blockerId || !blockedId) return false;
+  const localMap = readLocalBlocksMap();
+  const prev = Array.isArray(localMap[blockerId]) ? localMap[blockerId] : [];
+  writeLocalBlocksMap({
+    ...localMap,
+    [blockerId]: prev.filter((id) => id !== blockedId),
+  });
+
+  if (!supabase) return true;
+  const { error } = await supabase
+    .from('user_blocks')
+    .delete()
+    .eq('blocker_id', String(blockerId))
+    .eq('blocked_id', String(blockedId));
+  if (error && !isMissingTableError(error)) {
+    reportSupabaseError(error, 'user_blocks.delete');
+    return false;
+  }
+  return true;
+}
+
+// User Reports (user_reports table)
+const USER_REPORTS_STORAGE_KEY = 'pultok_user_reports_v1';
+
+function readLocalUserReports(): UserReportItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(USER_REPORTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UserReportItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalUserReports(items: UserReportItem[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      USER_REPORTS_STORAGE_KEY,
+      JSON.stringify(items.slice(0, 100))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchUserReports(): Promise<UserReportItem[]> {
+  const localItems = readLocalUserReports();
+  if (!supabase) return localItems;
+
+  try {
+    const { data, error } = await supabase
+      .from('user_reports')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !Array.isArray(data)) {
+      return localItems;
+    }
+    const localById = new Map(localItems.map((item) => [item.id, item]));
+    const remoteItems: UserReportItem[] = data.map((row) => {
+      const id = String(row.id || `urep_${row.reported_user_id || ''}_${row.created_at || ''}`);
+      const cached = localById.get(id);
+      const rawStatus = String(row.status || 'Açıq').toLowerCase();
+      const status: UserReportItem['status'] =
+        rawStatus === 'resolved' || rawStatus === 'həll edildi'
+          ? 'Həll edildi'
+          : 'Açıq';
+      return {
+        id,
+        reporterId: String(row.reporter_id || cached?.reporterId || ''),
+        reporterName: String(row.reporter_name || cached?.reporterName || row.reporter_id || 'İstifadəçi'),
+        reportedUserId: String(row.reported_user_id || row.reported_id || cached?.reportedUserId || ''),
+        reportedUserName: String(
+          row.reported_user_name || cached?.reportedUserName || row.reported_user_id || 'İstifadəçi'
+        ),
+        reportedUserUsername: row.reported_user_username
+          ? String(row.reported_user_username)
+          : cached?.reportedUserUsername,
+        reason: String(row.reason || cached?.reason || 'Spam'),
+        details: row.details ? String(row.details) : cached?.details,
+        status,
+        createdAt: row.created_at ? formatTimeAgo(String(row.created_at)) : cached?.createdAt || 'İndi',
+      };
+    });
+
+    const mergedMap = new Map<string, UserReportItem>();
+    for (const r of remoteItems) mergedMap.set(r.id, r);
+    for (const l of localItems) {
+      if (!mergedMap.has(l.id)) mergedMap.set(l.id, l);
+    }
+    const merged = Array.from(mergedMap.values());
+    writeLocalUserReports(merged);
+    return merged;
+  } catch {
+    return localItems;
+  }
+}
+
+export async function syncCreateUserReport(payload: {
+  reporterId: string;
+  reporterName: string;
+  reportedUserId: string;
+  reportedUserName: string;
+  reportedUserUsername?: string;
+  reason: string;
+  details?: string;
+}): Promise<UserReportItem> {
+  const newItem: UserReportItem = {
+    id: `urep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    reporterId: String(payload.reporterId),
+    reporterName: sanitizeText(payload.reporterName, 80) || 'İstifadəçi',
+    reportedUserId: String(payload.reportedUserId),
+    reportedUserName: sanitizeText(payload.reportedUserName, 80) || 'İstifadəçi',
+    reportedUserUsername: payload.reportedUserUsername
+      ? sanitizeText(payload.reportedUserUsername, 40)
+      : undefined,
+    reason: sanitizeText(payload.reason, 80) || 'Spam',
+    details: payload.details ? sanitizeText(payload.details, 300) : undefined,
+    status: 'Açıq',
+    createdAt: 'İndi',
+  };
+
+  const existing = readLocalUserReports();
+  writeLocalUserReports([newItem, ...existing]);
+
+  if (supabase) {
+    const richInsert = await supabase.from('user_reports').insert({
+      id: newItem.id,
+      reporter_id: newItem.reporterId,
+      reporter_name: newItem.reporterName,
+      reported_user_id: newItem.reportedUserId,
+      reported_user_name: newItem.reportedUserName,
+      reason: newItem.reason,
+      details: newItem.details || '',
+      status: 'Açıq',
+    });
+    if (richInsert.error) {
+      // Fallback to minimal schema (reporter_id, reported_user_id, reason, status)
+      const minInsert = await supabase.from('user_reports').insert({
+        reporter_id: newItem.reporterId,
+        reported_user_id: newItem.reportedUserId,
+        reason: newItem.details
+          ? `${newItem.reason}: ${newItem.details}`
+          : newItem.reason,
+        status: 'open',
+      });
+      if (minInsert.error && !isMissingTableError(minInsert.error)) {
+        console.warn('[Supabase:user_reports.insert]', minInsert.error.message);
+      }
+    }
+  }
+
+  return newItem;
+}
+
+export async function syncResolveUserReport(reportId: string): Promise<void> {
+  const existing = readLocalUserReports();
+  writeLocalUserReports(
+    existing.map((r) => (r.id === reportId ? { ...r, status: 'Həll edildi' } : r))
+  );
+
+  if (!supabase || !reportId) return;
+  const { error } = await supabase
+    .from('user_reports')
+    .update({ status: 'Həll edildi' })
+    .eq('id', reportId);
+  if (error && !isMissingTableError(error)) {
+    console.warn('[Supabase:user_reports.update]', error.message);
+  }
 }
 
 // Auto-ban user in Supabase profiles table
@@ -2152,6 +2629,8 @@ export function subscribePulTokRealtime(handlers: {
   onDirectMessagesChange: (payload: RealtimePayloadInfo) => void;
   onCallsChange: (payload: RealtimePayloadInfo) => void;
   onNotificationsChange?: (payload: RealtimePayloadInfo) => void;
+  onUserBlocksChange?: () => void;
+  onUserReportsChange?: () => void;
   onCoinOrdersChange: () => void;
 }): RealtimeChannel | null {
   if (!supabase) return null;
@@ -2215,6 +2694,22 @@ export function subscribePulTokRealtime(handlers: {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'notifications' },
         (payload) => handlers.onNotificationsChange?.(extractPayload(payload))
+      );
+    }
+
+    if (handlers.onUserBlocksChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_blocks' },
+        handlers.onUserBlocksChange
+      );
+    }
+
+    if (handlers.onUserReportsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_reports' },
+        handlers.onUserReportsChange
       );
     }
 

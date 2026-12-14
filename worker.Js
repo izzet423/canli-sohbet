@@ -24,8 +24,8 @@ export default {
           });
         }
 
-        if (file.size > 2 * 1024 * 1024) {
-          return new Response(JSON.stringify({ error: "Şəkil 2MB-dan kiçik olmalıdır" }), {
+        if (file.size > 50 * 1024 * 1024) {
+          return new Response(JSON.stringify({ error: "Fayl 50MB-dan kiçik olmalıdır" }), {
             status: 413,
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });

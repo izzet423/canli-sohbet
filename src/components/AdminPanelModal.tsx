@@ -10,6 +10,7 @@ import {
   Crown,
   Edit3,
   FileText,
+  Flag,
   Gift,
   Megaphone,
   MessageSquare,
@@ -42,6 +43,7 @@ import type {
   SiteSettings,
   SupportMessageItem,
   UserProfile,
+  UserReportItem,
   VoiceRoom,
   WithdrawalRequest,
   YouTubeTaskItem,
@@ -62,6 +64,7 @@ interface AdminPanelModalProps {
   withdrawalRequests: WithdrawalRequest[];
   giftLogs: GiftLogEntry[];
   postReports: PostReportItem[];
+  userReports?: UserReportItem[];
   supportMessages: SupportMessageItem[];
   youtubeTasks: YouTubeTaskItem[];
   affiliateProducts: AffiliateProductItem[];
@@ -100,6 +103,8 @@ interface AdminPanelModalProps {
   onUpdatePost: (postId: string, updates: { caption: string }) => void;
   onDeletePost: (postId: string) => void;
   onResolvePostReport: (reportId: string) => void;
+  onBanReportedUser?: (userId: string, reportId: string) => void;
+  onResolveUserReport?: (reportId: string) => void;
   onReplySupportMessage: (msgId: string) => void;
   onAddYouTubeTask: (payload: {
     title: string;
@@ -133,7 +138,7 @@ interface AdminPanelModalProps {
   onUpdateSiteSettings: (updates: SiteSettings) => void;
 }
 
-type AdminTab = 'users' | 'orders' | 'content' | 'pricing' | 'settings';
+type AdminTab = 'users' | 'orders' | 'content' | 'reports' | 'pricing' | 'settings';
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
@@ -150,6 +155,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   withdrawalRequests: rawWithdrawalRequests,
   giftLogs: rawGiftLogs,
   postReports: rawPostReports,
+  userReports: rawUserReports = [],
   supportMessages: rawSupportMessages,
   youtubeTasks: rawYoutubeTasks,
   affiliateProducts: rawAffiliateProducts,
@@ -174,6 +180,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   onUpdatePost,
   onDeletePost,
   onResolvePostReport,
+  onBanReportedUser,
+  onResolveUserReport,
   onReplySupportMessage,
   onAddYouTubeTask,
   onDeleteYouTubeTask,
@@ -200,6 +208,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     : [];
   const giftLogs = Array.isArray(rawGiftLogs) ? rawGiftLogs : [];
   const postReports = Array.isArray(rawPostReports) ? rawPostReports : [];
+  const userReports = Array.isArray(rawUserReports) ? rawUserReports : [];
   const supportMessages = Array.isArray(rawSupportMessages)
     ? rawSupportMessages
     : [];
@@ -287,6 +296,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const pendingOrdersCount = paymentRequests.filter(
     (r) => r.status === 'Gözləmədə'
   ).length;
+  const openReportsCount =
+    userReports.filter((r) => r.status === 'Açıq').length +
+    postReports.filter((r) => r.status === 'Açıq').length;
 
   const handleCreateAdminPost = (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,9 +370,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           </button>
         </div>
 
-        {/* 5 Admin Tabs */}
+        {/* 6 Admin Tabs */}
         <div className="px-3 sm:px-4 pt-3 pb-2.5 border-b border-white/10 bg-[#0D1322] shrink-0 overflow-x-auto no-scrollbar">
-          <div className="grid grid-cols-5 min-w-[440px] sm:min-w-0 gap-1 p-1 rounded-2xl bg-[#090D18] border border-white/10">
+          <div className="grid grid-cols-6 min-w-[540px] sm:min-w-0 gap-1 p-1 rounded-2xl bg-[#090D18] border border-white/10">
             <button
               type="button"
               onClick={() => setTab('users')}
@@ -403,6 +415,24 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             >
               <Radio className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Otaq &amp; Post</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('reports')}
+              className={`relative min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                tab === 'reports'
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Flag className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Şikayətlər</span>
+              {openReportsCount > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                  {openReportsCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -1183,37 +1213,159 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 })}
               </div>
 
-              {/* Post Reports (Şikayətlər) */}
+            </div>
+          )}
+
+          {/* TAB 4: Şikayətlər (İstifadəçi və Post Şikayətləri) */}
+          {tab === 'reports' && (
+            <div className="space-y-5">
+              {/* İstifadəçi Şikayətləri (user_reports) */}
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-extrabold text-rose-300 flex items-center gap-1.5">
+                  <Flag className="w-4 h-4" />
+                  <span>İstifadəçi Şikayətləri ({userReports.length})</span>
+                </h3>
+                {userReports.length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-5 text-center text-xs text-slate-400">
+                    Hələ istifadəçilər barədə şikayət daxil olmayıb.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {userReports.map((rep) => {
+                      const targetUser = users.find((u) => u.id === rep.reportedUserId);
+                      const isProtectedTarget =
+                        targetUser?.role === 'owner' ||
+                        targetUser?.role === 'superadmin' ||
+                        targetUser?.email?.toLowerCase() === OWNER_EMAIL;
+
+                      return (
+                        <div
+                          key={rep.id}
+                          className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={targetUser?.avatarUrl || ASSETS.vipAvatar}
+                                alt={rep.reportedUserName}
+                                referrerPolicy="no-referrer"
+                                className="w-10 h-10 rounded-full object-cover border border-rose-400/35 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="font-bold text-white truncate">
+                                    {targetUser?.fullName || rep.reportedUserName}
+                                  </p>
+                                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-extrabold">
+                                    {rep.reason}
+                                  </span>
+                                  {targetUser?.isBanned && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-600/30 text-red-200 text-[10px] font-extrabold">
+                                      BANLI
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-400 truncate">
+                                  @
+                                  {targetUser?.username ||
+                                    rep.reportedUserUsername ||
+                                    rep.reportedUserId.slice(0, 8)}{' '}
+                                  · Şikayətçi: {rep.reporterName} · {rep.createdAt}
+                                </p>
+                                {rep.details && (
+                                  <p className="text-[11px] text-slate-300 mt-1">
+                                    Qeyd: {rep.details}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                rep.status === 'Həll edildi'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-amber-400/20 text-amber-300'
+                              }`}
+                            >
+                              {rep.status}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isProtectedTarget && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (onBanReportedUser) {
+                                    onBanReportedUser(rep.reportedUserId, rep.id);
+                                  } else {
+                                    onToggleBan(rep.reportedUserId);
+                                  }
+                                }}
+                                disabled={Boolean(targetUser?.isBanned)}
+                                className="min-h-[36px] px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-45 border border-rose-500/45 text-rose-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>
+                                  {targetUser?.isBanned ? 'Artıq Banlanıb' : 'Ban Et'}
+                                </span>
+                              </button>
+                            )}
+
+                            {rep.status === 'Açıq' && onResolveUserReport && (
+                              <button
+                                type="button"
+                                onClick={() => onResolveUserReport(rep.id)}
+                                className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Həll edildi</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Post Şikayətləri */}
               <div className="space-y-2">
-                <h3 className="text-xs font-bold text-rose-300">
+                <h3 className="text-xs font-bold text-amber-300">
                   Post Şikayətləri ({postReports.length})
                 </h3>
-                {postReports.map((rep) => (
-                  <div
-                    key={rep.id}
-                    className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-bold text-white truncate">
-                        {rep.reason} · {rep.postCaption}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        Şikayətçi: {rep.reporterName} · {rep.createdAt}
-                      </p>
-                    </div>
-                    {rep.status === 'Açıq' ? (
-                      <button
-                        type="button"
-                        onClick={() => onResolvePostReport(rep.id)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-950 font-extrabold cursor-pointer shrink-0"
-                      >
-                        Həll edildi
-                      </button>
-                    ) : (
-                      <span className="text-emerald-400 font-bold shrink-0">Həll edildi</span>
-                    )}
+                {postReports.length === 0 ? (
+                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 text-center text-xs text-slate-400">
+                    Post şikayəti yoxdur.
                   </div>
-                ))}
+                ) : (
+                  postReports.map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-white truncate">
+                          {rep.reason} · {rep.postCaption}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Şikayətçi: {rep.reporterName} · {rep.createdAt}
+                        </p>
+                      </div>
+                      {rep.status === 'Açıq' ? (
+                        <button
+                          type="button"
+                          onClick={() => onResolvePostReport(rep.id)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-950 font-extrabold cursor-pointer shrink-0"
+                        >
+                          Həll edildi
+                        </button>
+                      ) : (
+                        <span className="text-emerald-400 font-bold shrink-0">Həll edildi</span>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

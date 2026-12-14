@@ -559,7 +559,7 @@ async function inspectVideoFrame(file: File): Promise<boolean> {
   }
 }
 
-export const MAX_VIDEO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB
 export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
@@ -571,9 +571,17 @@ export async function inspectMediaFileForNsfw(
     return { safe: false, reason: 'Fayl tapılmadı.' };
   }
 
-  const isImage = file.type.startsWith('image/');
-  const isVideo = file.type.startsWith('video/');
-  const isAudio = Boolean(options?.allowAudio) && file.type.startsWith('audio/');
+  const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+  const isImage =
+    file.type.startsWith('image/') ||
+    (!file.type && ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext));
+  const isVideo =
+    file.type.startsWith('video/') ||
+    (!file.type && ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv'].includes(ext));
+  const isAudio =
+    Boolean(options?.allowAudio) &&
+    (file.type.startsWith('audio/') ||
+      (!file.type && ['webm', 'mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(ext)));
   if (!isImage && !isVideo && !isAudio) {
     return {
       safe: false,
@@ -584,7 +592,7 @@ export async function inspectMediaFileForNsfw(
   if (isVideo && file.size > MAX_VIDEO_UPLOAD_BYTES) {
     return {
       safe: false,
-      reason: 'Fayl ölçüsü çox böyükdür! Video maksimum 20 MB ola bilər.',
+      reason: 'Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.',
     };
   }
 

@@ -71,7 +71,9 @@ import { isApkOrStandalone } from './lib/apkMode';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   fetchAllSupabaseCollections,
+  fetchUserBlocks,
   fetchUserNotifications,
+  fetchUserReports,
   fetchWithdrawalRequests,
   mapCoinOrderFromRow,
   mapDmFromRow,
@@ -85,12 +87,16 @@ import {
   reportSupabaseError,
   subscribePulTokRealtime,
   subscribeSupabaseErrors,
+  syncAdminAddCoinsRpc,
   syncAppendVoiceRoomMessage,
   syncBanUserProfile,
+  syncBlockUser,
   syncClaimReferralBonus,
   syncCleanupExpiredStories,
+  syncClearDmConversation,
   syncCloseUserActiveRooms,
   syncCreateCall,
+  syncCreateUserReport,
   syncDeleteDmMessage,
   syncDeleteLiveStream,
   syncDeletePost,
@@ -103,11 +109,13 @@ import {
   syncInsertRoomMessage,
   syncMarkAllNotificationsRead,
   syncMarkDmMessagesRead,
+  syncResolveUserReport,
   syncAddSilverCoins,
   syncSendGiftSecureRpc,
   syncToggleBookmarkRow,
   syncToggleFollowRow,
   syncTouchProfileOnline,
+  syncUnblockUser,
   syncUpdateCallStatus,
   syncUpdateDmMessage,
   syncUpdateLiveRoomPkState,
@@ -152,6 +160,7 @@ import type {
   StoryItem,
   SupportMessageItem,
   UserProfile,
+  UserReportItem,
   VoiceRoom,
   VoiceRoomTheme,
   WithdrawalRequest,
@@ -300,25 +309,34 @@ function buildThreadsFromDmRows(
 function mergeServerThreadsWithLocalPending(
   serverThreads: ChatThread[],
   prevThreads: ChatThread[],
-  currentUserId: string
+  currentUserId: string,
+  deletedMsgIds?: Set<string>,
+  clearedThreadAt?: Record<string, number>
 ): ChatThread[] {
   const now = Date.now();
   const byPeer = new Map<string, ChatThread>();
 
   for (const thread of serverThreads) {
+    const filteredServerMsgs = deletedMsgIds
+      ? thread.messages.filter((m) => !deletedMsgIds.has(m.id))
+      : [...thread.messages];
     byPeer.set(thread.friendId, {
       ...thread,
-      messages: [...thread.messages],
+      messages: filteredServerMsgs,
     });
   }
 
   for (const prevThread of prevThreads) {
+    const clearedAt = clearedThreadAt?.[prevThread.friendId] || 0;
     const recentPending = prevThread.messages.filter((m) => {
       if (m.senderId !== currentUserId) return false;
-      const tsMatch = /^dm_(\d+)/.exec(m.id);
+      if (deletedMsgIds?.has(m.id)) return false;
+      const tsMatch = /^dm_(?:g_)?(\d+)/.exec(m.id);
       if (!tsMatch) return false;
       const createdMs = Number(tsMatch[1]);
-      return Number.isFinite(createdMs) && now - createdMs < 60_000;
+      if (!Number.isFinite(createdMs)) return false;
+      if (clearedAt > 0 && createdMs <= clearedAt) return false;
+      return now - createdMs < 60_000;
     });
     if (recentPending.length === 0) continue;
 
@@ -397,6 +415,9 @@ export default function App() {
   const [postReports, setPostReports] = useState<PostReportItem[]>(
     isSupabaseConfigured ? [] : INITIAL_POST_REPORTS
   );
+  const [userReports, setUserReports] = useState<UserReportItem[]>([]);
+  const [blockedByMeIds, setBlockedByMeIds] = useState<string[]>([]);
+  const [blockedMeIds, setBlockedMeIds] = useState<string[]>([]);
   const [supportMessages, setSupportMessages] = useState<SupportMessageItem[]>(
     isSupabaseConfigured ? [] : INITIAL_SUPPORT_MESSAGES
   );
@@ -465,6 +486,12 @@ export default function App() {
   const activeCallRef = useRef(activeCall);
   activeCallRef.current = activeCall;
   const inboxFriendsRef = useRef<InboxFriend[]>([]);
+  const blockedByMeIdsRef = useRef<string[]>([]);
+  blockedByMeIdsRef.current = blockedByMeIds;
+  const blockedMeIdsRef = useRef<string[]>([]);
+  blockedMeIdsRef.current = blockedMeIds;
+  const deletedDmIdsRef = useRef<Set<string>>(new Set());
+  const clearedThreadAtRef = useRef<Record<string, number>>({});
   const isApkMode = useMemo(() => isApkOrStandalone(), []);
 
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
@@ -1063,7 +1090,9 @@ export default function App() {
             mergeServerThreadsWithLocalPending(
               serverThreads,
               prevThreads,
-              currentUserId
+              currentUserId,
+              deletedDmIdsRef.current,
+              clearedThreadAtRef.current
             )
           );
         }
@@ -1074,6 +1103,24 @@ export default function App() {
         if (active && Array.isArray(loadedWithdrawals)) {
           setWithdrawalRequests(loadedWithdrawals);
         }
+        if (currentUserId) {
+          const [blockState, loadedReports] = await Promise.all([
+            fetchUserBlocks(currentUserId),
+            fetchUserReports(),
+          ]);
+          if (active) {
+            setBlockedByMeIds(blockState.blockedByMe);
+            setBlockedMeIds(blockState.blockedMe);
+            setUserReports(loadedReports);
+          }
+        } else {
+          const loadedReports = await fetchUserReports();
+          if (active) {
+            setBlockedByMeIds([]);
+            setBlockedMeIds([]);
+            setUserReports(loadedReports);
+          }
+        }
         if (currentUserId && Array.isArray(data.notifications)) {
           setNotifications(data.notifications);
         }
@@ -1082,10 +1129,13 @@ export default function App() {
         }
         if (currentUserId && data.pendingIncomingCall) {
           const c = data.pendingIncomingCall;
+          const isBlockedCaller =
+            blockedByMeIdsRef.current.includes(c.caller_id) ||
+            blockedMeIdsRef.current.includes(c.caller_id);
           const createdMs = c.created_at
             ? new Date(c.created_at).getTime()
             : Date.now();
-          if (Date.now() - createdMs < 90_000) {
+          if (!isBlockedCaller && Date.now() - createdMs < 90_000) {
             setIncomingCall({
               id: c.id,
               callerId: c.caller_id,
@@ -1279,7 +1329,9 @@ export default function App() {
             mergeServerThreadsWithLocalPending(
               serverThreads,
               prevThreads,
-              currentUserId
+              currentUserId,
+              deletedDmIdsRef.current,
+              clearedThreadAtRef.current
             )
           );
 
@@ -1289,6 +1341,12 @@ export default function App() {
             String(payload.newRow.recipient_id || '') === currentUserId
           ) {
             const senderId = String(payload.newRow.sender_id || '');
+            if (
+              blockedByMeIdsRef.current.includes(senderId) ||
+              blockedMeIdsRef.current.includes(senderId)
+            ) {
+              return;
+            }
             const messageBody = String(payload.newRow.text || 'Yeni mesaj göndərdi');
             const sender = inboxFriendsRef.current.find((f) => f.id === senderId);
             const senderName = sender?.name || 'Yeni mesaj';
@@ -1333,6 +1391,12 @@ export default function App() {
 
           if (receiverId === currentUserId) {
             if (status === 'ringing') {
+              if (
+                blockedByMeIdsRef.current.includes(callerId) ||
+                blockedMeIdsRef.current.includes(callerId)
+              ) {
+                return;
+              }
               const callerName = String(row.caller_name || 'Zəng edən');
               const callerAvatar = String(row.caller_avatar || ASSETS.vipAvatar);
               setIncomingCall({
@@ -1438,6 +1502,19 @@ export default function App() {
           // Ignore transient realtime sync error
         }
       },
+      onUserBlocksChange: async () => {
+        if (!currentUserId || !active) return;
+        const blockState = await fetchUserBlocks(currentUserId);
+        if (!active) return;
+        setBlockedByMeIds(blockState.blockedByMe);
+        setBlockedMeIds(blockState.blockedMe);
+      },
+      onUserReportsChange: async () => {
+        if (!active) return;
+        const loaded = await fetchUserReports();
+        if (!active) return;
+        setUserReports(loaded);
+      },
     });
 
     // Lightweight 5-second fallback sync for calls (alongside Realtime)
@@ -1497,13 +1574,17 @@ export default function App() {
             reportSupabaseError(ringingErr, 'calls.poll_ringing');
           } else if (active && Array.isArray(ringingRows) && ringingRows.length > 0) {
             const c = ringingRows[0];
+            const callerId = String(c.caller_id || '');
+            const isBlockedCaller =
+              blockedByMeIdsRef.current.includes(callerId) ||
+              blockedMeIdsRef.current.includes(callerId);
             const createdMs = c.created_at
               ? new Date(String(c.created_at)).getTime()
               : Date.now();
-            if (Date.now() - createdMs < 90_000) {
+            if (!isBlockedCaller && Date.now() - createdMs < 90_000) {
               setIncomingCall({
                 id: String(c.id || ''),
-                callerId: String(c.caller_id || ''),
+                callerId,
                 callerName: String(c.caller_name || 'Zəng edən'),
                 callerAvatar: String(c.caller_avatar || ASSETS.vipAvatar),
                 receiverId: String(c.receiver_id || currentUserId),
@@ -1539,7 +1620,9 @@ export default function App() {
               mergeServerThreadsWithLocalPending(
                 serverThreads,
                 prevThreads,
-                currentUserId
+                currentUserId,
+                deletedDmIdsRef.current,
+                clearedThreadAtRef.current
               )
             );
           }
@@ -1595,6 +1678,35 @@ export default function App() {
     const timer = window.setInterval(pruneExpired, 60_000);
     return () => window.clearInterval(timer);
   }, [currentUserId]);
+
+  useEffect(() => {
+    if (!currentUserId) {
+      setBlockedByMeIds([]);
+      setBlockedMeIds([]);
+      return;
+    }
+    if (isSupabaseConfigured) return;
+    let active = true;
+    Promise.all([fetchUserBlocks(currentUserId), fetchUserReports()]).then(
+      ([blockState, loadedReports]) => {
+        if (!active) return;
+        setBlockedByMeIds(blockState.blockedByMe);
+        setBlockedMeIds(blockState.blockedMe);
+        setUserReports(loadedReports);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [currentUserId]);
+
+  const isUserBlockedBetween = useCallback((otherUserId?: string) => {
+    if (!otherUserId) return false;
+    return (
+      blockedByMeIdsRef.current.includes(otherUserId) ||
+      blockedMeIdsRef.current.includes(otherUserId)
+    );
+  }, []);
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
   const safeVoiceRooms = Array.isArray(voiceRooms) ? voiceRooms : [];
   const safeLiveStreams = Array.isArray(liveStreams) ? liveStreams : [];
@@ -1754,6 +1866,10 @@ export default function App() {
       }
 
       const targetReceiverId = recipientUserId || profile.id;
+      if (targetReceiverId !== profile.id && isUserBlockedBetween(targetReceiverId)) {
+        notify('Bloklanmış istifadəçiyə hədiyyə göndərilə bilməz.', 'error');
+        return false;
+      }
 
       if (currency === 'silver') {
         if ((profile.silverCoins || 0) < gift.cost) {
@@ -1772,6 +1888,7 @@ export default function App() {
           profile.id,
           targetReceiverId,
           gift.cost,
+          gift.name,
           currency
         );
         if (!rpcRes.ok) {
@@ -1830,7 +1947,8 @@ export default function App() {
           })
         );
       } else {
-        // 40% goes to recipient's withdrawable AZN balance; 60% platform commission
+        // 60% silver coins + 40% withdrawable AZN balance goes to recipient
+        const receiverSilverCoins = Math.round(gift.cost * 0.6);
         const receiverAznCoins = Math.round(gift.cost * 0.4);
         setProfile((prev) => {
           if (!prev) return prev;
@@ -1840,6 +1958,7 @@ export default function App() {
             return {
               ...prev,
               coins: afterSpend,
+              silverCoins: (prev.silverCoins || 0) + receiverSilverCoins,
               withdrawableCoins: nextWdCoins,
               withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
               diamonds: (prev.diamonds || 0) + gift.cost,
@@ -1854,6 +1973,7 @@ export default function App() {
               return {
                 ...u,
                 coins: Math.max(0, u.coins - gift.cost),
+                silverCoins: (u.silverCoins || 0) + receiverSilverCoins,
                 withdrawableCoins: nextWdCoins,
                 withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
                 diamonds: (u.diamonds || 0) + gift.cost,
@@ -1866,6 +1986,7 @@ export default function App() {
               const nextWdCoins = (u.withdrawableCoins || 0) + receiverAznCoins;
               return {
                 ...u,
+                silverCoins: (u.silverCoins || 0) + receiverSilverCoins,
                 withdrawableCoins: nextWdCoins,
                 withdrawableAzn: Number((nextWdCoins / COINS_PER_AZN).toFixed(2)),
                 diamonds: (u.diamonds || 0) + gift.cost,
@@ -2145,33 +2266,56 @@ export default function App() {
       activeProfile.role === 'superadmin');
 
   // Admin Handlers (Owner is untouchable)
-  const handleAdminGiveCoins = (userId: string, amount: number) => {
-    let foundInList = false;
+  const handleAdminGiveCoins = async (userId: string, amount: number) => {
+    if (!isAdmin) return;
+    if (isSupabaseConfigured) {
+      const rpcRes = await syncAdminAddCoinsRpc(userId, amount);
+      if (!rpcRes.ok) {
+        notify(rpcRes.error || 'Sikkə əlavə edilə bilmədi.', 'error');
+        return;
+      }
+      if (rpcRes.updatedProfile) {
+        const refreshed = rpcRes.updatedProfile;
+        setPlatformUsers((prev) => {
+          const exists = prev.some((u) => u.id === refreshed.id);
+          return exists
+            ? prev.map((u) => (u.id === refreshed.id ? refreshed : u))
+            : [refreshed, ...prev];
+        });
+        if (profile && profile.id === refreshed.id) {
+          setProfile(refreshed);
+        }
+      } else {
+        setPlatformUsers((prev) =>
+          prev.map((u) =>
+            u.id === userId
+              ? { ...u, coins: Math.max(0, (u.coins || 0) + amount) }
+              : u
+          )
+        );
+        if (profile && profile.id === userId) {
+          setProfile((prev) =>
+            prev
+              ? { ...prev, coins: Math.max(0, (prev.coins || 0) + amount) }
+              : prev
+          );
+        }
+      }
+      notify(`+${amount} Qızıl Sikkə yükləndi!`, 'success');
+      return;
+    }
+
     setPlatformUsers((prev) =>
-      prev.map((u) => {
-        if (u.id !== userId) return u;
-        foundInList = true;
-        const updated = { ...u, coins: Math.max(0, (u.coins || 0) + amount) };
-        void syncUpsertProfile(updated);
-        return updated;
-      })
+      prev.map((u) =>
+        u.id === userId
+          ? { ...u, coins: Math.max(0, (u.coins || 0) + amount) }
+          : u
+      )
     );
     if (profile && profile.id === userId) {
-      const updatedSelf = {
-        ...profile,
-        coins: Math.max(0, (profile.coins || 0) + amount),
-      };
-      setProfile(updatedSelf);
-      void syncUpsertProfile(updatedSelf);
-    } else if (!foundInList && isSupabaseConfigured) {
-      void syncFetchSingleProfile(userId).then((fetched) => {
-        if (!fetched) return;
-        const updated = {
-          ...fetched,
-          coins: Math.max(0, (fetched.coins || 0) + amount),
-        };
-        void syncUpsertProfile(updated);
-      });
+      setProfile((prev) =>
+        prev ? { ...prev, coins: Math.max(0, (prev.coins || 0) + amount) } : prev
+      );
     }
     notify(`+${amount} Qızıl Sikkə yükləndi!`, 'success');
   };
@@ -2423,6 +2567,94 @@ export default function App() {
       prev.map((r) => (r.id === reportId ? { ...r, status: 'Həll edildi' } : r))
     );
     notify('Şikayət həll edildi', 'success');
+  };
+
+  const handleResolveUserReport = (reportId: string) => {
+    setUserReports((prev) =>
+      prev.map((r) => (r.id === reportId ? { ...r, status: 'Həll edildi' } : r))
+    );
+    void syncResolveUserReport(reportId);
+    notify('İstifadəçi şikayəti həll edildi', 'success');
+  };
+
+  const handleBanReportedUser = (userId: string, reportId: string) => {
+    if (!isAdmin) return;
+    const target = platformUsers.find((u) => u.id === userId);
+    if (
+      target &&
+      (target.role === 'owner' ||
+        target.role === 'superadmin' ||
+        target.email?.toLowerCase() === OWNER_EMAIL)
+    ) {
+      notify('Owner hesabı banlana bilməz.', 'error');
+      return;
+    }
+
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, isBanned: true } : u))
+    );
+    void syncBanUserProfile(userId);
+    setUserReports((prev) =>
+      prev.map((r) => (r.id === reportId ? { ...r, status: 'Həll edildi' } : r))
+    );
+    void syncResolveUserReport(reportId);
+    notify('İstifadəçi banlandı və şikayət bağlandı.', 'success');
+  };
+
+  const handleToggleBlockUser = async (
+    targetUserId: string,
+    targetUserName?: string
+  ) => {
+    if (!requireAuth('Bloklamaq üçün daxil olun') || !profile) return;
+    if (!targetUserId || targetUserId === profile.id) return;
+
+    const currentlyBlocked = blockedByMeIds.includes(targetUserId);
+    if (currentlyBlocked) {
+      setBlockedByMeIds((prev) => prev.filter((id) => id !== targetUserId));
+      await syncUnblockUser(profile.id, targetUserId);
+      notify(
+        `${targetUserName || 'İstifadəçi'} blokdan çıxarıldı.`,
+        'info'
+      );
+    } else {
+      setBlockedByMeIds((prev) =>
+        prev.includes(targetUserId) ? prev : [...prev, targetUserId]
+      );
+      await syncBlockUser(profile.id, targetUserId);
+      if (incomingCall?.callerId === targetUserId) {
+        setIncomingCall(null);
+      }
+      notify(
+        `${targetUserName || 'İstifadəçi'} bloklandı. Artıq sizə yaza, zəng edə və hədiyyə göndərə bilməz.`,
+        'success'
+      );
+    }
+  };
+
+  const handleReportUser = async (payload: {
+    reportedUserId: string;
+    reportedUserName: string;
+    reportedUserUsername?: string;
+    reason: string;
+    details?: string;
+  }) => {
+    if (!requireAuth('Şikayət etmək üçün daxil olun') || !profile) return;
+    if (!payload.reportedUserId || payload.reportedUserId === profile.id) return;
+
+    const createdReport = await syncCreateUserReport({
+      reporterId: profile.id,
+      reporterName: profile.fullName,
+      reportedUserId: payload.reportedUserId,
+      reportedUserName: payload.reportedUserName,
+      reportedUserUsername: payload.reportedUserUsername,
+      reason: payload.reason,
+      details: payload.details,
+    });
+    setUserReports((prev) => [createdReport, ...prev]);
+    notify(
+      `${payload.reportedUserName} barədə şikayətiniz Admin Panelinə göndərildi.`,
+      'success'
+    );
   };
 
   const handleReplySupportMessage = (msgId: string) => {
@@ -3425,9 +3657,20 @@ export default function App() {
       if (occupiedSeat) {
         handleHostKickUser(roomId, occupiedSeat.seatNumber, userId, userName);
       }
+      if (!blockedByMeIds.includes(userId)) {
+        setBlockedByMeIds((prev) => [...prev, userId]);
+        void syncBlockUser(profile.id, userId);
+      }
       notify(`${userName} bloklandı və otaqdan çıxarıldı.`, 'info');
     } else {
-      notify(`${userName} barədə şikayət Admin Panelinə göndərildi.`, 'success');
+      const targetProfile = platformUsers.find((u) => u.id === userId);
+      void handleReportUser({
+        reportedUserId: userId,
+        reportedUserName: userName,
+        reportedUserUsername: targetProfile?.username,
+        reason: 'Təhqir',
+        details: `Səsli Otaq: ${room.title}`,
+      });
     }
   };
 
@@ -3871,6 +4114,10 @@ export default function App() {
 
   const handleStartCall = (friendId: string, callType: 'audio' | 'video') => {
     if (!requireAuth('Zəng etmək üçün daxil olun') || !profile) return;
+    if (isUserBlockedBetween(friendId)) {
+      notify('Bloklanmış istifadəçiyə zəng edilə bilməz.', 'error');
+      return;
+    }
     const rl = checkRateLimit('start_call', 2000);
     if (!rl.allowed) {
       notify(`Zəhmət olmasa ${rl.waitSec} saniyə gözləyin.`, 'info');
@@ -3953,6 +4200,10 @@ export default function App() {
     }
   ): boolean => {
     if (!requireAuth('Mesaj yazmaq üçün daxil olun') || !profile) return false;
+    if (isUserBlockedBetween(friendId)) {
+      notify('Bloklanmış istifadəçiyə mesaj göndərilə bilməz.', 'error');
+      return false;
+    }
 
     let finalText = sanitizeText(payload.text, 1000);
     if (payload.mediaType === 'text') {
@@ -3967,10 +4218,15 @@ export default function App() {
       }
     }
 
-    if (payload.mediaType === 'audio') {
-      const cleanAudioUrl = sanitizeSafeUrl(payload.mediaUrl, false);
-      if (!cleanAudioUrl || cleanAudioUrl.startsWith('blob:')) {
-        notify('Səsli mesaj linki yaradılmadı. Yenidən cəhd edin.', 'error');
+    if (payload.mediaType === 'audio' || payload.mediaType === 'video') {
+      const cleanMediaUrl = sanitizeSafeUrl(payload.mediaUrl, false);
+      if (!cleanMediaUrl || cleanMediaUrl.startsWith('blob:')) {
+        notify(
+          payload.mediaType === 'audio'
+            ? 'Səsli mesaj linki yaradılmadı. Yenidən cəhd edin.'
+            : 'Video linki yaradılmadı. Yenidən cəhd edin.',
+          'error'
+        );
         return false;
       }
     }
@@ -4074,6 +4330,7 @@ export default function App() {
 
   const handleDeleteDirectMessage = (friendId: string, msgId: string) => {
     if (!profile) return;
+    deletedDmIdsRef.current.add(msgId);
     setThreads((prev) =>
       prev.map((t) =>
         t.friendId === friendId
@@ -4088,12 +4345,34 @@ export default function App() {
     notify('Mesaj silindi');
   };
 
+  const handleClearDirectConversation = (friendId: string) => {
+    if (!profile) return;
+    clearedThreadAtRef.current[friendId] = Date.now();
+    const currentThread = threads.find((t) => t.friendId === friendId);
+    if (currentThread) {
+      for (const m of currentThread.messages) {
+        deletedDmIdsRef.current.add(m.id);
+      }
+    }
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.friendId === friendId ? { ...t, unreadCount: 0, messages: [] } : t
+      )
+    );
+    void syncClearDmConversation(profile.id, friendId);
+    notify('Bütün söhbət mesajları silindi', 'info');
+  };
+
   const handleSendChatGift = async (
     friendId: string,
     gift: GiftDefinition,
     currency: GiftCurrencyType = 'gold'
   ): Promise<boolean> => {
     if (!requireAuth('Hədiyyə göndərmək üçün daxil olun') || !profile) return false;
+    if (isUserBlockedBetween(friendId)) {
+      notify('Bloklanmış istifadəçiyə hədiyyə göndərilə bilməz.', 'error');
+      return false;
+    }
     const friendObj = inboxFriends.find((f) => f.id === friendId);
     if (!friendObj) return false;
 
@@ -4407,6 +4686,8 @@ export default function App() {
               activeFriendId={activeChatFriendId}
               stories={safeStories}
               giftCatalog={safeGiftCatalog}
+              blockedByMeIds={blockedByMeIds}
+              blockedMeIds={blockedMeIds}
               onSelectFriend={handleSelectChatFriend}
               onOpenNotifications={() => setActiveTab('notifications')}
               onOpenPublicProfile={(userId) =>
@@ -4419,6 +4700,9 @@ export default function App() {
               onSendMessage={handleSendDirectMessage}
               onEditMessage={handleEditDirectMessage}
               onDeleteMessage={handleDeleteDirectMessage}
+              onClearConversation={handleClearDirectConversation}
+              onToggleBlockUser={handleToggleBlockUser}
+              onReportUser={handleReportUser}
               onSendChatGift={handleSendChatGift}
               onUpdateMyStory={handleUpdateMyStory}
               onNotify={notify}
@@ -4639,8 +4923,14 @@ export default function App() {
             resolvedPublicProfileUser &&
               safeFollowingIds.includes(resolvedPublicProfileUser.id)
           )}
+          isBlocked={Boolean(
+            resolvedPublicProfileUser &&
+              blockedByMeIds.includes(resolvedPublicProfileUser.id)
+          )}
           onClose={() => setPublicProfileTarget(null)}
           onToggleFollow={handleToggleFollow}
+          onToggleBlock={handleToggleBlockUser}
+          onReportUser={handleReportUser}
           onSendMessage={(userId) => {
             if (!requireAuth('Mesaj yazmaq üçün daxil olun')) return;
             setPublicProfileTarget(null);
@@ -4835,6 +5125,7 @@ export default function App() {
             withdrawalRequests={safeWithdrawalRequests}
             giftLogs={safeGiftLogs}
             postReports={safePostReports}
+            userReports={userReports}
             supportMessages={safeSupportMessages}
             youtubeTasks={safeYoutubeTasks}
             affiliateProducts={safeAffiliateProducts}
@@ -4859,6 +5150,8 @@ export default function App() {
             onUpdatePost={handleAdminUpdatePost}
             onDeletePost={handleAdminDeletePost}
             onResolvePostReport={handleResolvePostReport}
+            onBanReportedUser={handleBanReportedUser}
+            onResolveUserReport={handleResolveUserReport}
             onReplySupportMessage={handleReplySupportMessage}
             onAddYouTubeTask={handleAddYouTubeTask}
             onDeleteYouTubeTask={handleDeleteYouTubeTask}

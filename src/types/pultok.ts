@@ -308,6 +308,19 @@ export interface PostReportItem {
   createdAt: string;
 }
 
+export interface UserReportItem {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  reportedUserId: string;
+  reportedUserName: string;
+  reportedUserUsername?: string;
+  reason: 'Spam' | 'Təhqir' | 'Saxta profil' | 'Digər' | string;
+  details?: string;
+  status: 'Açıq' | 'Həll edildi';
+  createdAt: string;
+}
+
 export interface SupportMessageItem {
   id: string;
   userName: string;

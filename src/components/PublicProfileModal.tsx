@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Ban,
   Check,
+  Flag,
   Gift,
   MessageCircle,
+  ShieldCheck,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -21,6 +24,7 @@ import type {
   UserProfile,
 } from '../types/pultok';
 import { GiftDrawerSheet, type GiftCurrencyType } from './GiftDrawerSheet';
+import { ReportUserModal } from './ReportUserModal';
 import {
   buildReceivedGiftShowcase,
   FollowListModal,
@@ -43,8 +47,17 @@ interface PublicProfileModalProps {
   giftCatalog?: GiftDefinition[];
   isSelf: boolean;
   isFollowing: boolean;
+  isBlocked?: boolean;
   onClose: () => void;
   onToggleFollow: (userId: string, fullName: string) => void;
+  onToggleBlock?: (userId: string, fullName: string) => void;
+  onReportUser?: (payload: {
+    reportedUserId: string;
+    reportedUserName: string;
+    reportedUserUsername?: string;
+    reason: string;
+    details?: string;
+  }) => void;
   onSendMessage: (userId: string) => void;
   onSendGift?: (
     targetUser: UserProfile,
@@ -70,8 +83,11 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   giftCatalog = GIFT_CATALOG,
   isSelf,
   isFollowing,
+  isBlocked = false,
   onClose,
   onToggleFollow,
+  onToggleBlock,
+  onReportUser,
   onSendMessage,
   onSendGift,
   onSelectPost,
@@ -83,6 +99,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   const [contentTab, setContentTab] = useState<ProfileShowcaseTab>('posts');
   const [copiedUsername, setCopiedUsername] = useState(false);
   const [isGiftSheetOpen, setIsGiftSheetOpen] = useState(false);
+  const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [previewStory, setPreviewStory] = useState<StoryItem | null>(null);
   const [remoteFollows, setRemoteFollows] = useState<{
     followerIds: string[];
@@ -114,6 +131,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
     if (!targetUserId) return;
     setContentTab('posts');
     setIsGiftSheetOpen(false);
+    setIsReportModalOpen(false);
     setPreviewStory(null);
     setCopiedUsername(false);
 
@@ -261,51 +279,100 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
             onOpenFollowList={handleOpenFollowList}
           />
 
-          {/* 3. Action Buttons: İzlə / Mesaj Yaz / Hədiyyə Göndər */}
+          {/* 3. Action Buttons: İzlə / Mesaj Yaz / Hədiyyə Göndər + Blok / Şikayət */}
           {!isSelf && (
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => onToggleFollow(user.id, user.fullName)}
-                className={`min-h-[46px] px-2 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
-                  isFollowing
-                    ? 'bg-white/10 border border-white/18 text-white hover:bg-white/16'
-                    : 'bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 text-slate-950 shadow-lg shadow-rose-500/20 hover:brightness-105'
-                }`}
-              >
-                {isFollowing ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>İzlənilir</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4 shrink-0" />
-                    <span>İzlə</span>
-                  </>
-                )}
-              </button>
+            <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onToggleFollow(user.id, user.fullName)}
+                  className={`min-h-[46px] px-2 rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                    isFollowing
+                      ? 'bg-white/10 border border-white/18 text-white hover:bg-white/16'
+                      : 'bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 text-slate-950 shadow-lg shadow-rose-500/20 hover:brightness-105'
+                  }`}
+                >
+                  {isFollowing ? (
+                    <>
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>İzlənilir</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4 shrink-0" />
+                      <span>İzlə</span>
+                    </>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onSendMessage(user.id);
-                }}
-                className="min-h-[46px] px-2 rounded-2xl bg-white/10 hover:bg-white/16 border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <MessageCircle className="w-4 h-4 text-cyan-300 shrink-0" />
-                <span>Mesaj Yaz</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onSendMessage(user.id);
+                  }}
+                  disabled={isBlocked}
+                  className="min-h-[46px] px-2 rounded-2xl bg-white/10 hover:bg-white/16 disabled:opacity-45 border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 text-cyan-300 shrink-0" />
+                  <span>Mesaj Yaz</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setIsGiftSheetOpen(true)}
-                className="min-h-[46px] px-2 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/25 hover:brightness-105 whitespace-nowrap"
-              >
-                <Gift className="w-4 h-4 shrink-0" />
-                <span>Hədiyyə</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isBlocked) {
+                      onNotify?.('Bloklanmış istifadəçiyə hədiyyə göndərilə bilməz.', 'error');
+                      return;
+                    }
+                    setIsGiftSheetOpen(true);
+                  }}
+                  disabled={isBlocked}
+                  className="min-h-[46px] px-2 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 disabled:opacity-45 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/25 hover:brightness-105 whitespace-nowrap"
+                >
+                  <Gift className="w-4 h-4 shrink-0" />
+                  <span>Hədiyyə</span>
+                </button>
+              </div>
+
+              {(onToggleBlock || onReportUser) && (
+                <div className="grid grid-cols-2 gap-2">
+                  {onToggleBlock && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleBlock(user.id, user.fullName)}
+                      className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        isBlocked
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/25'
+                          : 'bg-rose-500/12 border-rose-500/30 text-rose-300 hover:bg-rose-500/22'
+                      }`}
+                    >
+                      {isBlocked ? (
+                        <>
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>Blokdan çıxar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Ban className="w-3.5 h-3.5 shrink-0" />
+                          <span>Blok et</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {onReportUser && (
+                    <button
+                      type="button"
+                      onClick={() => setIsReportModalOpen(true)}
+                      className="min-h-[40px] px-3 rounded-xl bg-white/8 hover:bg-amber-500/15 border border-white/12 hover:border-amber-400/35 text-xs font-bold text-amber-200 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Flag className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>Şikayət et (Spam)</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -424,6 +491,20 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
             )}
           </div>
         </div>
+      )}
+      {/* Report User Modal */}
+      {!isSelf && onReportUser && (
+        <ReportUserModal
+          isOpen={isReportModalOpen}
+          targetUserId={user.id}
+          targetUserName={user.fullName}
+          targetUsername={user.username}
+          onClose={() => setIsReportModalOpen(false)}
+          onSubmitReport={(payload) => {
+            onReportUser(payload);
+            setIsReportModalOpen(false);
+          }}
+        />
       )}
     </div>
   );
