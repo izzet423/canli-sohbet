@@ -169,33 +169,41 @@
         if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
           window.addEventListener('load', function () {
             try {
-              var hadController = Boolean(navigator.serviceWorker.controller);
-              var reloaded = false;
-              navigator.serviceWorker.addEventListener('controllerchange', function () {
-                if (!hadController || reloaded) return;
-                reloaded = true;
-                window.location.reload();
-              });
-              navigator.serviceWorker
-                .register('/sw.js', { updateViaCache: 'none' })
-                .then(function (reg) {
-                  try {
-                    reg.update();
-                  } catch (e) {}
-                  document.addEventListener('visibilitychange', function () {
-                    if (document.visibilityState === 'visible') {
+              fetch('/sw.js', { method: 'HEAD' })
+                .then(function(res) {
+                  var cType = res.headers.get('content-type') || '';
+                  if (!res.ok || (cType.indexOf('html') !== -1 && cType.indexOf('javascript') === -1)) {
+                    return;
+                  }
+                  var hadController = Boolean(navigator.serviceWorker.controller);
+                  var reloaded = false;
+                  navigator.serviceWorker.addEventListener('controllerchange', function () {
+                    if (!hadController || reloaded) return;
+                    reloaded = true;
+                    window.location.reload();
+                  });
+                  navigator.serviceWorker
+                    .register('/sw.js', { updateViaCache: 'none' })
+                    .then(function (reg) {
                       try {
                         reg.update();
                       } catch (e) {}
-                    }
-                  });
-                  window.setInterval(function () {
-                    try {
-                      reg.update();
-                    } catch (e) {}
-                  }, 300000);
+                      document.addEventListener('visibilitychange', function () {
+                        if (document.visibilityState === 'visible') {
+                          try {
+                            reg.update();
+                          } catch (e) {}
+                        }
+                      });
+                      window.setInterval(function () {
+                        try {
+                          reg.update();
+                        } catch (e) {}
+                      }, 300000);
+                    })
+                    .catch(function () {});
                 })
-                .catch(function () {});
+                .catch(function() {});
             } catch (e) {}
           });
         }

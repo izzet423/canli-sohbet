@@ -23,7 +23,7 @@ import {
   inspectMediaFileForNsfw,
 } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
+import { uploadImageToPultokServer } from '../lib/supabaseSync';
 import { EmojiPicker } from './EmojiPicker';
 
 export type CreateModalStep = 'menu' | 'post' | 'story' | 'voice' | 'live';
@@ -134,6 +134,32 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
   const [roomTitle, setRoomTitle] = useState('Bakı Axşam Söhbəti');
   const [roomCountryIdx, setRoomCountryIdx] = useState(0);
   const [roomCategory, setRoomCategory] = useState('Söhbət');
+  const [roomCoverUrl, setRoomCoverUrl] = useState('');
+  const [uploadingRoomCover, setUploadingRoomCover] = useState(false);
+  const roomCoverInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleRoomCoverFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const check = await inspectMediaFileForNsfw(file);
+    if (!check.safe) {
+      setUploadError(check.reason || '18+ və ya uyğunsuz şəkil bloklandı.');
+      return;
+    }
+
+    setUploadingRoomCover(true);
+    setUploadError(null);
+    try {
+      const url = await uploadImageToPultokServer(file);
+      setRoomCoverUrl(url);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Otaq örtüyü yüklənmədi.');
+    } finally {
+      setUploadingRoomCover(false);
+    }
+  };
 
   // Live Stream form
   const [liveTitle, setLiveTitle] = useState('Canlı Yayım · Xoş Gəlmisiniz ✨');
@@ -233,7 +259,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       setIsUploading(true);
       setUploadError(null);
       try {
-        finalMediaUrl = await uploadMediaToSupabaseStorage(selectedFile, 'posts');
+        finalMediaUrl = await uploadImageToPultokServer(selectedFile);
       } catch (err) {
         setIsUploading(false);
         const msg =
@@ -304,7 +330,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
         setIsStoryUploading(true);
         setUploadError(null);
         try {
-          finalMediaUrl = await uploadMediaToSupabaseStorage(storyFile, 'stories');
+          finalMediaUrl = await uploadImageToPultokServer(storyFile);
         } catch (err) {
           setIsStoryUploading(false);
           const msg =
@@ -343,7 +369,7 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
       countryFlag: country.flag,
       countryName: country.name,
       category: roomCategory,
-      coverUrl: country.cover,
+      coverUrl: roomCoverUrl || country.cover,
     });
     onClose();
   };
@@ -1021,6 +1047,37 @@ export const CreateActionModal: React.FC<CreateActionModalProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-black text-purple-200 mb-1.5">
+                  Xüsusi Otaq Örtüyü (Şəkil)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  ref={roomCoverInputRef}
+                  onChange={handleRoomCoverFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => roomCoverInputRef.current?.click()}
+                  disabled={uploadingRoomCover}
+                  className="w-full min-h-[46px] rounded-xl border border-purple-500/30 bg-black/50 px-3.5 text-xs font-bold text-purple-200 flex items-center justify-center gap-2 cursor-pointer hover:border-violet-400 transition"
+                >
+                  {uploadingRoomCover ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                      <span>Yüklənir...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ImagePlus className="w-4 h-4 text-violet-400" />
+                      <span>{roomCoverUrl ? 'Örtük Şəkli Seçildi (Dəyiş)' : 'Qalereyadan Örtük Şəkli Yüklə'}</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               <div>

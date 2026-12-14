@@ -33,6 +33,7 @@ import {
   fetchUserBookmarks,
   fetchUserFollowConnections,
   fetchUserReceivedGiftNotifications,
+  uploadImageToPultokServer,
   uploadMediaToSupabaseStorage,
 } from '../lib/supabaseSync';
 import type {
@@ -301,6 +302,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     const check = await inspectMediaFileForNsfw(file);
     if (!check.safe) {
       throw new Error(check.reason || '18+ və ya uyğunsuz media bloklandı.');
+    }
+    if (folder === 'avatars' || folder === 'covers') {
+      return uploadImageToPultokServer(file);
     }
     if (isSupabaseConfigured) {
       return uploadMediaToSupabaseStorage(file, folder);
@@ -716,7 +720,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ) : (
                   <Camera className="w-4 h-4 text-amber-300" />
                 )}
-                <span>Profil Şəkli Yüklə</span>
+                <span>{uploadingTarget === 'avatar' ? 'Yüklənir...' : 'Profil Şəkli Yüklə'}</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -732,7 +736,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ) : (
                   <ImageIcon className="w-4 h-4 text-purple-300" />
                 )}
-                <span>VIP Örtük Yüklə</span>
+                <span>{uploadingTarget === 'cover' ? 'Yüklənir...' : 'VIP Örtük Yüklə'}</span>
                 <input
                   type="file"
                   accept="image/*"

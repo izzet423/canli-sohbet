@@ -27,7 +27,7 @@ import {
   sanitizeText,
   STORY_TTL_MS,
 } from './security';
-import { supabase } from './supabase';
+import { isSupabaseConfigured, supabase } from './supabase';
 
 type SupabaseErrorListener = (message: string) => void;
 const supabaseErrorListeners = new Set<SupabaseErrorListener>();
@@ -1344,6 +1344,36 @@ export function mergeRoomSeatsIntoRooms(
       seats,
     };
   });
+}
+
+// Upload image via FormData with 'file' key to https://pultok.com, with Supabase Storage fallback
+export async function uploadImageToPultokServer(file: File | Blob): Promise<string> {
+  const formData = new FormData();
+  formData.append('file', file);
+  try {
+    const res = await fetch('https://pultok.com', {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) {
+      throw new Error(`Upload server responded with status ${res.status}`);
+    }
+    const data = await res.json();
+    if (data && typeof data.url === 'string' && data.url) {
+      return data.url;
+    }
+    throw new Error('Invalid response structure from upload server');
+  } catch (err) {
+    if (isSupabaseConfigured && supabase) {
+      return uploadMediaToSupabaseStorage(file, 'avatars');
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
 }
 
 // Storage Media Upload (Supabase 'media' bucket) -> returns short public URL

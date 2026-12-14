@@ -3,7 +3,7 @@ import { Camera, Loader2, LogOut, Save, X } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
 import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { uploadMediaToSupabaseStorage } from '../lib/supabaseSync';
+import { uploadImageToPultokServer } from '../lib/supabaseSync';
 import type { UserProfile } from '../types/pultok';
 
 interface SimpleAuthModalProps {
@@ -52,28 +52,17 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
       return;
     }
 
-    if (isSupabaseConfigured) {
-      setUploadingAvatar(true);
-      try {
-        const uploadedUrl = await uploadMediaToSupabaseStorage(file, 'avatars');
-        setAvatarUrl(uploadedUrl);
-      } catch (err) {
-        setAvatarError(
-          err instanceof Error ? err.message : 'Profil şəkli yüklənmədi.'
-        );
-      } finally {
-        setUploadingAvatar(false);
-      }
-      return;
+    setUploadingAvatar(true);
+    try {
+      const uploadedUrl = await uploadImageToPultokServer(file);
+      setAvatarUrl(uploadedUrl);
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : 'Profil şəkli yüklənmədi.'
+      );
+    } finally {
+      setUploadingAvatar(false);
     }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSaveEdit = (e: React.FormEvent) => {
@@ -140,7 +129,7 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
               <p className="font-bold text-white truncate">{profile.fullName}</p>
               <p className="text-slate-400 truncate">@{profile.username}</p>
               <label className="inline-block mt-1 text-[11px] font-bold text-amber-300 hover:underline cursor-pointer">
-                Qalereyadan profil şəkli dəyiş
+                {uploadingAvatar ? 'Yüklənir...' : 'Qalereyadan profil şəkli dəyiş'}
                 <input
                   type="file"
                   accept="image/*"
