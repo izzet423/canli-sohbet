@@ -5,6 +5,7 @@ import {
   Bell,
   Check,
   CheckCheck,
+  Clock,
   Edit3,
   Film,
   Flag,
@@ -13,7 +14,9 @@ import {
   Loader2,
   Mic,
   MoreVertical,
+  Pause,
   Phone,
+  Play,
   Plus,
   Send,
   ShieldCheck,
@@ -32,8 +35,10 @@ import {
 } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
+  isMessageWithin7Days,
   uploadMediaToR2,
   uploadMediaToSupabaseStorage,
+  uploadVoiceMessageToChatMedia,
 } from '../lib/supabaseSync';
 import type {
   ChatThread,
@@ -172,6 +177,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordStartMsRef = useRef<number>(0);
+  const pointerDownMsRef = useRef<number>(0);
   const cancelVoiceRecordRef = useRef<boolean>(false);
   const longPressTimerRef = useRef<number | null>(null);
 
@@ -184,9 +190,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const activeThread =
     (activeFriendId && safeThreads.find((t) => t.friendId === activeFriendId)) ||
     (activeFriend ? { friendId: activeFriend.id, unreadCount: 0, messages: [] } : null);
-  const activeMessages = Array.isArray(activeThread?.messages)
-    ? activeThread.messages
-    : [];
+  const activeMessages = (
+    Array.isArray(activeThread?.messages) ? activeThread.messages : []
+  ).filter(isMessageWithin7Days);
 
   const isBlockedByMe = Boolean(
     activeFriend && blockedByMeIds.includes(activeFriend.id)
@@ -247,124 +253,155 @@ export const InboxView: React.FC<InboxViewProps> = ({
     setIsEmojiOpen(false);
   };
 
-  const handleToggleVoiceRecord = async () => {
-    if (!activeFriend) return;
-    if (isChatBlocked) {
-      onNotify?.('Bloklanmış istifadəçiyə səsli mesaj göndərmək mümkün deyil.', 'error');
-      return;
-    }
-    if (!isRecordingVoice) {
-      setVoiceErrorAlert(null);
-      if (
-        !navigator.mediaDevices?.getUserMedia ||
-        typeof MediaRecorder === 'undefined'
-      ) {
-        const msg = 'Bu brauzerdə səsli mesaj yazma dəstəklənmir.';
-        setVoiceErrorAlert(msg);
-        onNotify?.(msg, 'error');
-        return;
-      }
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const supportedTypes = [
-          'audio/webm;codecs=opus',
-          'audio/webm',
-          'audio/mpeg',
-          'audio/mp4',
-          'audio/ogg;codecs=opus',
-        ];
-        const mimeType =
-          supportedTypes.find((type) => MediaRecorder.isTypeSupported(type)) ||
-          '';
-        const recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType })
-          : new MediaRecorder(stream);
-
-        audioChunksRef.current = [];
-        cancelVoiceRecordRef.current = false;
-        recordStartMsRef.current = Date.now();
-        const targetFriendId = activeFriend.id;
-
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            audioChunksRef.current.push(ev.data);
-          }
-        };
-
-        recorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const wasCancelled = cancelVoiceRecordRef.current;
-          cancelVoiceRecordRef.current = false;
-          if (wasCancelled) {
-            audioChunksRef.current = [];
-            return;
-          }
-
-          const duration = Math.max(
-            1,
-            Math.round((Date.now() - recordStartMsRef.current) / 1000)
-          );
-          const resolvedMime = recorder.mimeType || mimeType || 'audio/webm';
-          const ext = resolvedMime.includes('mpeg') ? 'mp3' : 'webm';
-          const blob = new Blob(audioChunksRef.current, {
-            type: resolvedMime,
-          });
-          audioChunksRef.current = [];
-
-          if (blob.size < 100) {
-            const msg = 'Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.';
-            setVoiceErrorAlert(msg);
-            onNotify?.(msg, 'error');
-            return;
-          }
-
-          setIsUploadingMedia(true);
-          try {
-            const audioFile = new File([blob], `voice_${Date.now()}.${ext}`, {
-              type: resolvedMime,
-            });
-            const audioUrl = await uploadMediaToR2(audioFile, 'voice', ext);
-            if (!audioUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.startsWith('blob:')) {
-              throw new Error('Etibarlı R2 səs linki alına bilmədi.');
-            }
-            setVoiceErrorAlert(null);
-            onSendMessage(targetFriendId, {
-              text: 'Səsli mesaj',
-              mediaType: 'audio',
-              mediaUrl: audioUrl,
-              audioDurationSec: duration,
-            });
-          } catch (err) {
-            const errMsg =
-              err instanceof Error && err.message
-                ? err.message
-                : 'Səsli mesaj R2 yaddaşına yüklənə bilmədi.';
-            setVoiceErrorAlert(errMsg);
-            onNotify?.(errMsg, 'error');
-          } finally {
-            setIsUploadingMedia(false);
-          }
-        };
-
-        mediaRecorderRef.current = recorder;
-        recorder.start(250);
-        setIsRecordingVoice(true);
-      } catch {
-        mediaRecorderRef.current = null;
-        setIsRecordingVoice(false);
-        const msg = 'Səsli mesaj üçün mikrofon icazəsi tələb olunur.';
-        setVoiceErrorAlert(msg);
-        onNotify?.(msg, 'error');
-      }
-      return;
-    }
-
+  const stopVoiceRecording = (cancel = false) => {
+    cancelVoiceRecordRef.current = cancel;
     setIsRecordingVoice(false);
     const activeRecorder = mediaRecorderRef.current;
     if (activeRecorder && activeRecorder.state !== 'inactive') {
       mediaRecorderRef.current = null;
+      try {
+        activeRecorder.requestData?.();
+      } catch {
+        // Ignore requestData unsupported error
+      }
       activeRecorder.stop();
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!activeFriend || isRecordingVoice || mediaRecorderRef.current) return;
+    if (isChatBlocked) {
+      onNotify?.('Bloklanmış istifadəçiyə səsli mesaj göndərmək mümkün deyil.', 'error');
+      return;
+    }
+
+    setVoiceErrorAlert(null);
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      const msg = 'Bu brauzerdə səsli mesaj yazma dəstəklənmir.';
+      setVoiceErrorAlert(msg);
+      onNotify?.(msg, 'error');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const supportedTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/mpeg',
+      ];
+      const mimeType =
+        supportedTypes.find((type) => MediaRecorder.isTypeSupported(type)) ||
+        '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      cancelVoiceRecordRef.current = false;
+      recordStartMsRef.current = Date.now();
+      const targetFriendId = activeFriend.id;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const wasCancelled = cancelVoiceRecordRef.current;
+        cancelVoiceRecordRef.current = false;
+        if (wasCancelled) {
+          audioChunksRef.current = [];
+          return;
+        }
+
+        const duration = Math.max(
+          1,
+          Math.round((Date.now() - recordStartMsRef.current) / 1000)
+        );
+        const resolvedMime = (recorder.mimeType || mimeType || 'audio/webm')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        const ext: 'webm' | 'mp4' | 'mp3' | 'ogg' = resolvedMime.includes('mp4')
+          ? 'mp4'
+          : resolvedMime.includes('mpeg')
+          ? 'mp3'
+          : resolvedMime.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+        const blob = new Blob(audioChunksRef.current, {
+          type: resolvedMime || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+
+        if (blob.size < 100) {
+          const msg = 'Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.';
+          setVoiceErrorAlert(msg);
+          onNotify?.(msg, 'error');
+          return;
+        }
+
+        setIsUploadingMedia(true);
+        try {
+          const audioFile = new File([blob], `voice_${Date.now()}.${ext}`, {
+            type: resolvedMime || 'audio/webm',
+          });
+          const audioUrl = await uploadVoiceMessageToChatMedia(audioFile, ext);
+          if (!audioUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.startsWith('blob:')) {
+            throw new Error('Etibarlı səs linki alına bilmədi.');
+          }
+          setVoiceErrorAlert(null);
+          onSendMessage(targetFriendId, {
+            text: 'Səsli mesaj',
+            mediaType: 'audio',
+            mediaUrl: audioUrl,
+            audioDurationSec: duration,
+          });
+        } catch (err) {
+          const errMsg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Səsli mesaj yüklənə bilmədi.';
+          setVoiceErrorAlert(errMsg);
+          onNotify?.(errMsg, 'error');
+        } finally {
+          setIsUploadingMedia(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecordingVoice(true);
+    } catch {
+      mediaRecorderRef.current = null;
+      setIsRecordingVoice(false);
+      const msg = 'Səsli mesaj üçün mikrofon icazəsi tələb olunur.';
+      setVoiceErrorAlert(msg);
+      onNotify?.(msg, 'error');
+    }
+  };
+
+  const handleMicPointerDown = () => {
+    if (isRecordingVoice || isUploadingMedia) return;
+    pointerDownMsRef.current = Date.now();
+    void startVoiceRecording();
+  };
+
+  const handleMicPointerUp = () => {
+    if (!isRecordingVoice) return;
+    const heldMs = Date.now() - pointerDownMsRef.current;
+    // If pressed and held >= 450ms (WhatsApp hold-to-record), release sends automatically.
+    // If tapped quickly (< 450ms), keep recording until user taps Send/Stop or Cancel.
+    if (heldMs >= 450) {
+      stopVoiceRecording(false);
     }
   };
 
@@ -383,7 +420,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
       ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv'].includes(ext);
 
     if (isVideo && file.size > MAX_VIDEO_UPLOAD_BYTES) {
-      onNotify?.('Video ölçüsü maksimum 50 MB ola bilər.', 'error');
+      onNotify?.('Video ölçüsü maksimum 100 MB ola bilər.', 'error');
       return;
     }
 
@@ -684,6 +721,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
             )}
           </div>
         </header>
+
+        {/* 7-Day Auto-Cleanup Privacy Notice */}
+        <div className="px-4 py-1.5 bg-[#0D1322] border-b border-white/5 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 shrink-0">
+          <Clock className="w-3 h-3 text-amber-300/80 shrink-0" />
+          <span>Mesajlar məxfilik üçün 7 gün sonra avtomatik silinir.</span>
+        </div>
 
         {/* Chat Bubbles Area */}
         <div
@@ -1003,44 +1046,79 @@ export const InboxView: React.FC<InboxViewProps> = ({
               )}
 
               {isRecordingVoice && (
-                <div className="mb-2 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs flex items-center justify-between">
-                  <span className="font-semibold">
-                    Səs yazılır · 0:{String(recordSeconds).padStart(2, '0')}
-                  </span>
-                  <span className="text-[11px]">Göndərmək üçün yenidən toxunun</span>
+                <div className="mb-2 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
+                    <span className="font-mono-num font-bold shrink-0">
+                      0:{String(recordSeconds).padStart(2, '0')}
+                    </span>
+                    <div className="flex items-center gap-0.5 h-4">
+                      {[45, 85, 60, 95, 50, 80, 65, 90, 55, 75].map((h, idx) => (
+                        <span
+                          key={idx}
+                          style={{ height: `${h}%` }}
+                          className="w-1 rounded-full bg-rose-400/85 animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(true)}
+                      aria-label="Səsi ləğv et"
+                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-slate-200 cursor-pointer"
+                    >
+                      Ləğv et
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      aria-label="Səsli mesajı göndər"
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[11px] font-extrabold text-slate-950 cursor-pointer"
+                    >
+                      Göndər
+                    </button>
+                  </div>
                 </div>
               )}
 
               {isUploadingMedia && (
                 <div className="mb-2 px-3 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-200 text-xs flex items-center gap-2">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Media R2 yaddaşına yüklənir...</span>
+                  <span>Media yüklənir...</span>
                 </div>
               )}
 
               <div className="flex items-center gap-1.5">
-                {/* Voice Message Icon */}
-                <button
-                  type="button"
-                  onClick={handleToggleVoiceRecord}
-                  aria-label={isRecordingVoice ? 'Səsli mesajı göndər' : 'Səsli mesaj yaz'}
-                  className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
-                    isRecordingVoice
-                      ? 'bg-rose-500 text-white animate-pulse'
-                      : 'bg-white/8 text-slate-200 hover:bg-white/15'
-                  }`}
-                >
-                  {isRecordingVoice ? (
+                {/* Voice Message Icon (Press-and-hold OR tap to record) */}
+                {isRecordingVoice ? (
+                  <button
+                    type="button"
+                    onClick={() => stopVoiceRecording(false)}
+                    aria-label="Səsli mesajı göndər"
+                    className="min-w-[40px] min-h-[40px] rounded-full bg-rose-500 text-white animate-pulse flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  >
                     <Square className="w-4 h-4 fill-white" />
-                  ) : (
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onPointerDown={handleMicPointerDown}
+                    onPointerUp={handleMicPointerUp}
+                    onPointerCancel={handleMicPointerUp}
+                    title="Basıb saxla və ya toxunaraq səs yaz"
+                    aria-label="Səsli mesaj yaz"
+                    className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 touch-none"
+                  >
                     <Mic className="w-4 h-4" />
-                  )}
-                </button>
+                  </button>
+                )}
 
-                {/* Image & Video Picker Icon (max 50MB) */}
+                {/* Image & Video Picker Icon (max 100MB) */}
                 <label
-                  title="Şəkil və ya Video göndər (Maks 50MB)"
-                  aria-label="Şəkil və ya video göndər (maksimum 50MB)"
+                  title="Şəkil və ya Video göndər (Maks 100MB)"
+                  aria-label="Şəkil və ya video göndər (maksimum 100MB)"
                   className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <ImageIcon className="w-4 h-4" />
@@ -1386,7 +1464,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <div className="space-y-1.5">
             {safeFriends.map((friend) => {
               const thread = safeThreads.find((t) => t.friendId === friend.id);
-              const threadMsgs = Array.isArray(thread?.messages) ? thread.messages : [];
+              const threadMsgs = (
+                Array.isArray(thread?.messages) ? thread.messages : []
+              ).filter(isMessageWithin7Days);
               const lastMsg = threadMsgs[threadMsgs.length - 1];
               const unread = thread?.unreadCount || 0;
 
@@ -1556,43 +1636,182 @@ interface VoiceMessagePlayerProps {
   isMine: boolean;
 }
 
+const VOICE_WAVEFORM_BARS = [
+  32, 58, 80, 46, 92, 68, 40, 86, 62, 48, 95, 72,
+  54, 88, 60, 38, 82, 66, 44, 90, 56, 74, 48, 36,
+];
+
 const VoiceMessagePlayer: React.FC<VoiceMessagePlayerProps> = ({
   mediaUrl,
   fallbackDurationSec,
   isMine,
 }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [durationSec, setDurationSec] = useState(
+    Math.max(1, Math.round(fallbackDurationSec || 1))
+  );
+  const [loadFailed, setLoadFailed] = useState(false);
+
   const formatSec = (sec: number) => {
-    const safe = Math.max(1, Math.floor(sec));
+    const safe = Math.max(0, Math.floor(sec));
     const mins = Math.floor(safe / 60);
     const rem = safe % 60;
     return `${mins}:${String(rem).padStart(2, '0')}`;
   };
 
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentSec(0);
+    setLoadFailed(false);
+    setDurationSec(Math.max(1, Math.round(fallbackDurationSec || 1)));
+  }, [mediaUrl, fallbackDurationSec]);
+
+  const togglePlay = async () => {
+    const audio = audioRef.current;
+    if (!audio || !mediaUrl) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+      return;
+    }
+    try {
+      // Pause other active audio elements cleanly before playing this voice note
+      document.querySelectorAll<HTMLAudioElement>('audio').forEach((el) => {
+        if (el !== audio) {
+          try {
+            el.pause();
+          } catch {
+            // Ignore pause error
+          }
+        }
+      });
+      await audio.play();
+      setIsPlaying(true);
+    } catch {
+      setLoadFailed(true);
+      setIsPlaying(false);
+    }
+  };
+
+  const handleSeek = (ratio: number) => {
+    const audio = audioRef.current;
+    if (!audio || durationSec <= 0) return;
+    const nextSec = Math.max(0, Math.min(durationSec, ratio * durationSec));
+    try {
+      audio.currentTime = nextSec;
+    } catch {
+      // Ignore seek errors on streaming metadata
+    }
+    setCurrentSec(nextSec);
+  };
+
+  const progressRatio =
+    durationSec > 0 ? Math.min(1, Math.max(0, currentSec / durationSec)) : 0;
+
   return (
     <div
-      className={`min-w-[235px] max-w-[300px] rounded-2xl px-3 py-2.5 space-y-1.5 shadow-md ${
+      className={`min-w-[235px] max-w-[300px] rounded-2xl px-3 py-2.5 shadow-md ${
         isMine
           ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-br-sm'
           : 'bg-[#171E31] border border-white/12 text-slate-100 rounded-bl-sm'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-        <span className="inline-flex items-center gap-1">
-          <Mic className="w-3.5 h-3.5 text-amber-300" />
-          <span>Səsli mesaj</span>
-        </span>
-        <span className="font-mono-num opacity-80">
-          {formatSec(fallbackDurationSec)}
-        </span>
-      </div>
-
       {mediaUrl ? (
-        <audio
-          src={mediaUrl}
-          controls
-          preload="metadata"
-          className="w-full h-9 rounded-lg accent-amber-400"
-        />
+        <>
+          <audio
+            ref={audioRef}
+            src={mediaUrl}
+            preload="metadata"
+            onLoadedMetadata={() => {
+              const d = audioRef.current?.duration;
+              if (d && Number.isFinite(d) && d > 0) {
+                setDurationSec(Math.max(1, Math.round(d)));
+              }
+            }}
+            onTimeUpdate={() => {
+              const cur = audioRef.current?.currentTime;
+              if (typeof cur === 'number' && Number.isFinite(cur)) {
+                setCurrentSec(cur);
+              }
+            }}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => {
+              setIsPlaying(false);
+              setCurrentSec(0);
+            }}
+            onError={() => {
+              setIsPlaying(false);
+              setLoadFailed(true);
+            }}
+            className="hidden"
+          />
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={isPlaying ? 'Dayandır' : 'Dinlə'}
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition active:scale-95 ${
+                isMine
+                  ? 'bg-white text-violet-700 hover:bg-amber-200'
+                  : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+              }`}
+            >
+              {isPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              )}
+            </button>
+
+            <div className="flex-1 min-w-0 space-y-1">
+              <div
+                className="flex items-center gap-[2px] h-7 cursor-pointer"
+                role="slider"
+                aria-label="Səsli mesaj irəliləyişi"
+                aria-valuemin={0}
+                aria-valuemax={durationSec}
+                aria-valuenow={Math.round(currentSec)}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = (e.clientX - rect.left) / Math.max(1, rect.width);
+                  handleSeek(ratio);
+                }}
+              >
+                {VOICE_WAVEFORM_BARS.map((heightPct, idx) => {
+                  const barRatio = (idx + 1) / VOICE_WAVEFORM_BARS.length;
+                  const isFilled = barRatio <= progressRatio;
+                  return (
+                    <span
+                      key={idx}
+                      style={{ height: `${heightPct}%` }}
+                      className={`flex-1 rounded-full transition-colors ${
+                        isFilled
+                          ? isMine
+                            ? 'bg-amber-300'
+                            : 'bg-amber-400'
+                          : isMine
+                          ? 'bg-white/35'
+                          : 'bg-white/20'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between text-[10px] font-mono-num opacity-85">
+                <span>
+                  {isPlaying || currentSec > 0
+                    ? formatSec(currentSec)
+                    : formatSec(durationSec)}
+                </span>
+                <span>{loadFailed ? 'Yüklənmə xətası' : 'Səsli mesaj'}</span>
+              </div>
+            </div>
+          </div>
+        </>
       ) : (
         <p className="text-[11px] text-rose-200">Səs faylı mövcud deyil.</p>
       )}

@@ -215,6 +215,7 @@ export interface DirectChatMessage {
     mediaType: 'image' | 'video';
   };
   createdAt: string;
+  createdAtMs?: number;
   isRead: boolean;
 }
 

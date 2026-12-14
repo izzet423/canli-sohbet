@@ -70,11 +70,13 @@ import {
 import { isApkOrStandalone } from './lib/apkMode';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  DM_RETENTION_MS,
   fetchAllSupabaseCollections,
   fetchUserBlocks,
   fetchUserNotifications,
   fetchUserReports,
   fetchWithdrawalRequests,
+  isMessageWithin7Days,
   mapCoinOrderFromRow,
   mapDmFromRow,
   mapLiveStreamFromRow,
@@ -93,6 +95,7 @@ import {
   syncBlockUser,
   syncClaimReferralBonus,
   syncCleanupExpiredStories,
+  syncCleanupOldMessages,
   syncClearDmConversation,
   syncCloseUserActiveRooms,
   syncCreateCall,
@@ -286,6 +289,9 @@ function buildThreadsFromDmRows(
 
   for (const row of dmRows) {
     if (!row || (row.senderId !== currentUserId && row.recipientId !== currentUserId)) {
+      continue;
+    }
+    if (!isMessageWithin7Days(row.message)) {
       continue;
     }
     const peerId =
@@ -580,6 +586,18 @@ export default function App() {
       setIsAuthGateModalOpen(false);
     }
   }, [profile]);
+
+  // 7-day automatic message privacy cleanup whenever Inbox is opened
+  useEffect(() => {
+    if (activeTab !== 'inbox' || !profile) return;
+    setThreads((prev) =>
+      prev.map((t) => ({
+        ...t,
+        messages: t.messages.filter(isMessageWithin7Days),
+      }))
+    );
+    void syncCleanupOldMessages();
+  }, [activeTab, profile?.id]);
 
 
 
@@ -1307,10 +1325,12 @@ export default function App() {
       onDirectMessagesChange: async (payload) => {
         if (!currentUserId) return;
         try {
+          const cutoffIso = new Date(Date.now() - DM_RETENTION_MS).toISOString();
           const { data, error } = await client
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+            .gte('created_at', cutoffIso)
             .order('created_at', { ascending: false })
             .limit(200);
           if (error) {
@@ -1606,10 +1626,12 @@ export default function App() {
 
       if (activeTabRef.current === 'inbox') {
         try {
+          const cutoffIso = new Date(Date.now() - DM_RETENTION_MS).toISOString();
           const { data: dmData } = await client
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+            .gte('created_at', cutoffIso)
             .order('created_at', { ascending: false })
             .limit(200);
           if (active && Array.isArray(dmData)) {
@@ -2217,17 +2239,6 @@ export default function App() {
       }
     },
     [profile, notify]
-  );
-
-  const handleEarnWatchSilverCoins = useCallback(
-    (amount: number) => {
-      if (!profile || amount <= 0) return;
-      awardSilverCoinsToProfile(
-        amount,
-        `+${amount} Gümüş Sikkə video izləmədən qazanıldı!`
-      );
-    },
-    [profile, awardSilverCoinsToProfile]
   );
 
   // Brief session check spinner (then opens directly in PulTok Guest Mode if unauthenticated)
@@ -4315,8 +4326,9 @@ export default function App() {
       minute: '2-digit',
     });
 
+    const nowMs = Date.now();
     const newMsg: DirectChatMessage = {
-      id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `dm_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
       senderId: profile.id,
       text: finalText,
       mediaType: payload.mediaType,
@@ -4324,6 +4336,7 @@ export default function App() {
         sanitizeSafeUrl(payload.mediaUrl, payload.mediaType !== 'audio') || undefined,
       audioDurationSec: payload.audioDurationSec,
       createdAt: nowTime,
+      createdAtMs: nowMs,
       isRead: false,
     };
 
@@ -4334,7 +4347,11 @@ export default function App() {
       }
       return prev.map((t) =>
         t.friendId === friendId
-          ? { ...t, unreadCount: 0, messages: [...t.messages, newMsg] }
+          ? {
+              ...t,
+              unreadCount: 0,
+              messages: [...t.messages.filter(isMessageWithin7Days), newMsg],
+            }
           : t
       );
     });
@@ -4346,6 +4363,7 @@ export default function App() {
         notify('Mesaj serverə yazılarkən xəta baş verdi.', 'error');
       }
     });
+    void syncCleanupOldMessages();
 
     // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer
     const isStarterBot =
@@ -4700,7 +4718,6 @@ export default function App() {
               announcementBanner={siteSettings?.announcementBanner}
               apkDownloadUrl={integrationsConfig?.apkDownloadUrl}
               adSenseClientId={integrationsConfig?.adSenseClientId}
-              youtubeTasks={safeYoutubeTasks}
               hideAds={isApkMode}
               isFeedPaused={isFeedPaused}
               initialPostId={focusPostId}
@@ -4716,8 +4733,6 @@ export default function App() {
               onSharePostToFriend={handleSharePostToFriend}
               onReportPost={handleReportPost}
               onToggleFollow={handleToggleFollow}
-              onClaimYoutubeTask={handleClaimYoutubeTask}
-              onEarnWatchSilverCoins={handleEarnWatchSilverCoins}
               onOpenWallet={() => {
                 if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
                 setIsWalletOpen(true);
@@ -4844,6 +4859,7 @@ export default function App() {
               stories={safeStories}
               giftLogs={safeGiftLogs}
               siteSettings={siteSettings}
+              youtubeTasks={safeYoutubeTasks}
               canAccessAdmin={isAdmin}
               hideAds={isApkMode}
               onOpenWallet={(tab) => {
@@ -4852,6 +4868,7 @@ export default function App() {
               }}
               onClaimDailyBonus={handleClaimDailyBonus}
               dailyBonusClaimedToday={dailyBonusClaimedToday}
+              onClaimYoutubeTask={handleClaimYoutubeTask}
               onOpenAuthModal={() => setIsAuthOpen(true)}
               onUpdateAvatar={handleUpdateAvatar}
               onUpdateProfileExtras={handleUpdateProfileExtras}

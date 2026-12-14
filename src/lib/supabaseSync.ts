@@ -482,12 +482,21 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
     }
   }
 
+  const rawCreatedAt = row.created_at ? Date.parse(String(row.created_at)) : NaN;
+  const idStr = String(row.id || '');
+  const idTsMatch = /^dm_(?:g_)?(\d+)/.exec(idStr);
+  const createdAtMs = Number.isFinite(rawCreatedAt)
+    ? rawCreatedAt
+    : idTsMatch && Number.isFinite(Number(idTsMatch[1]))
+    ? Number(idTsMatch[1])
+    : undefined;
+
   return {
-    id: String(row.id || ''),
+    id: idStr,
     senderId: String(row.sender_id || ''),
     recipientId: String(row.recipient_id || ''),
     message: {
-      id: String(row.id || ''),
+      id: idStr,
       senderId: String(row.sender_id || ''),
       text,
       mediaType,
@@ -501,9 +510,44 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
       sharedPostId,
       sharedPostPreview,
       createdAt: String(row.created_at_label || 'İndi'),
+      createdAtMs,
       isRead: Boolean(row.is_read),
     },
   };
+}
+
+export const DM_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function isMessageWithin7Days(msg: DirectChatMessage): boolean {
+  if (!msg) return false;
+  const now = Date.now();
+  if (typeof msg.createdAtMs === 'number' && Number.isFinite(msg.createdAtMs)) {
+    return now - msg.createdAtMs <= DM_RETENTION_MS;
+  }
+  const idMatch = /^dm_(?:g_)?(\d+)/.exec(String(msg.id || ''));
+  if (idMatch) {
+    const ts = Number(idMatch[1]);
+    if (Number.isFinite(ts)) {
+      return now - ts <= DM_RETENTION_MS;
+    }
+  }
+  return true;
+}
+
+export async function syncCleanupOldMessages(): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.rpc('cleanup_old_messages');
+    if (error) {
+      const cutoffIso = new Date(Date.now() - DM_RETENTION_MS).toISOString();
+      await supabase
+        .from('direct_messages')
+        .delete()
+        .lt('created_at', cutoffIso);
+    }
+  } catch {
+    // Ignore transient cleanup error
+  }
 }
 
 export function mapCoinOrderFromRow(
@@ -1541,7 +1585,7 @@ export async function uploadMediaToR2(
     ['mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(rawExt);
 
   if (isVideoFile && file.size > MAX_VIDEO_UPLOAD_BYTES) {
-    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.');
+    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 100 MB ola bilər.');
   }
   if (isAudioFile && file.size > MAX_AUDIO_UPLOAD_BYTES) {
     throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
@@ -1671,7 +1715,7 @@ export async function uploadMediaToSupabaseStorage(
     ['mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(rawExt);
 
   if (isVideoFile && file.size > MAX_VIDEO_UPLOAD_BYTES) {
-    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.');
+    throw new Error('Fayl ölçüsü çox böyükdür! Video maksimum 100 MB ola bilər.');
   }
   if (isAudioFile && file.size > MAX_AUDIO_UPLOAD_BYTES) {
     throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
@@ -1716,6 +1760,73 @@ export async function uploadMediaToSupabaseStorage(
     throw new Error('Media linki alına bilmədi.');
   }
   return data.publicUrl;
+}
+
+// Voice Message Upload directly to Supabase Storage 'chat-media' bucket -> returns public URL
+export async function uploadVoiceMessageToChatMedia(
+  file: File | Blob,
+  preferredExt?: 'webm' | 'mp4' | 'mp3' | 'ogg' | 'm4a'
+): Promise<string> {
+  if (file.size > MAX_AUDIO_UPLOAD_BYTES) {
+    throw new Error('Fayl ölçüsü çox böyükdür! Səs faylı maksimum 20 MB ola bilər.');
+  }
+
+  const baseMime = (file.type || '').split(';')[0].trim().toLowerCase();
+  const resolvedExt =
+    preferredExt ||
+    (baseMime.includes('mp4') || baseMime.includes('m4a') || baseMime.includes('aac')
+      ? 'mp4'
+      : baseMime.includes('mpeg')
+      ? 'mp3'
+      : baseMime.includes('ogg')
+      ? 'ogg'
+      : 'webm');
+
+  const contentType =
+    baseMime ||
+    (resolvedExt === 'mp4' || resolvedExt === 'm4a'
+      ? 'audio/mp4'
+      : resolvedExt === 'mp3'
+      ? 'audio/mpeg'
+      : resolvedExt === 'ogg'
+      ? 'audio/ogg'
+      : 'audio/webm');
+
+  const fileName = `voice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${resolvedExt}`;
+  const uploadFile =
+    file instanceof File && file.name
+      ? file
+      : new File([file], fileName, { type: contentType });
+
+  if (isSupabaseConfigured && supabase) {
+    const filePath = `voice/${fileName}`;
+    const { error: chatMediaError } = await supabase.storage
+      .from('chat-media')
+      .upload(filePath, uploadFile, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType,
+      });
+
+    if (!chatMediaError) {
+      const { data } = supabase.storage.from('chat-media').getPublicUrl(filePath);
+      if (data?.publicUrl && /^https?:\/\//i.test(data.publicUrl)) {
+        return data.publicUrl;
+      }
+    }
+
+    try {
+      return await uploadMediaToSupabaseStorage(uploadFile, 'voice');
+    } catch {
+      // Fallback to R2 worker if Storage bucket is unavailable
+    }
+  }
+
+  return uploadMediaToR2(
+    uploadFile,
+    'voice',
+    resolvedExt === 'mp3' ? 'mp3' : 'webm'
+  );
 }
 
 // Live Room Chat Messages (room_messages table)
@@ -2527,6 +2638,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
             .from('direct_messages')
             .select('*')
             .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+            .gte('created_at', new Date(Date.now() - DM_RETENTION_MS).toISOString())
             .order('created_at', { ascending: false })
             .limit(200),
           supabase

@@ -5,6 +5,7 @@ import {
   Check,
   Coins,
   Edit3,
+  ExternalLink,
   FileText,
   Gem,
   Gift,
@@ -43,6 +44,7 @@ import type {
   SiteSettings,
   StoryItem,
   UserProfile,
+  YouTubeTaskItem,
 } from '../types/pultok';
 import {
   buildReceivedGiftShowcase,
@@ -62,11 +64,13 @@ interface ProfileViewProps {
   stories?: StoryItem[];
   giftLogs?: GiftLogEntry[];
   siteSettings?: SiteSettings;
+  youtubeTasks?: YouTubeTaskItem[];
   canAccessAdmin?: boolean;
   hideAds?: boolean;
   onOpenWallet: (tab?: 'buy' | 'withdraw') => void;
   onClaimDailyBonus?: () => void;
   dailyBonusClaimedToday?: boolean;
+  onClaimYoutubeTask?: (task: YouTubeTaskItem) => boolean;
   onOpenAuthModal: () => void;
   onUpdateAvatar?: (avatarUrl: string) => void;
   onUpdateProfileExtras?: (updates: {
@@ -86,6 +90,16 @@ interface ProfileViewProps {
   onOpenAdminPanel?: () => void;
 }
 
+function resolveYoutubeHref(item: YouTubeTaskItem): string {
+  const raw = (item.url || item.channelHandle || '').trim();
+  if (!raw) return 'https://www.youtube.com/@zenfluxai?sub_confirmation=1';
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    return raw;
+  }
+  const handle = raw.startsWith('@') ? raw : `@${raw}`;
+  return `https://www.youtube.com/${handle}?sub_confirmation=1`;
+}
+
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   posts,
@@ -94,11 +108,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   stories = [],
   giftLogs = [],
   siteSettings,
+  youtubeTasks = [],
   canAccessAdmin,
   hideAds = false,
   onOpenWallet,
   onClaimDailyBonus,
   dailyBonusClaimedToday = false,
+  onClaimYoutubeTask,
   onOpenAuthModal,
   onUpdateAvatar,
   onUpdateProfileExtras,
@@ -121,6 +137,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [storyNoteInput, setStoryNoteInput] = useState('');
   const [copiedUsername, setCopiedUsername] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [claimedYtIds, setClaimedYtIds] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(
+        `pultok_claimed_yt_${profile.id || 'guest'}`
+      );
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {};
+    } catch {
+      return {};
+    }
+  });
+  const activeYoutubeTasks = useMemo(
+    () => (Array.isArray(youtubeTasks) ? youtubeTasks : []).filter((t) => t && t.active !== false),
+    [youtubeTasks]
+  );
 
   const [bioDraft, setBioDraft] = useState(profile.bio || '');
   const [instagramDraft, setInstagramDraft] = useState(
@@ -548,7 +582,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <span>{profile.silverCoins ?? 0}</span>
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">
-                Video, tapşırıq və bonuslardan
+                Tapşırıq və günlük bonusdan
               </p>
             </div>
 
@@ -629,6 +663,96 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           )}
         </section>
+
+        {/* Tapşırıqlar / Rəsmi Kanal (YouTube) */}
+        {activeYoutubeTasks.length > 0 && (
+          <section className="rounded-2xl border border-rose-500/30 bg-gradient-to-br from-[#1B1020]/95 via-[#131728]/95 to-[#0E1220]/95 p-4 space-y-3 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-rose-600/20 border border-rose-500/45 text-rose-400 flex items-center justify-center shrink-0">
+                  <Youtube className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-extrabold text-white">
+                    Tapşırıqlar / Rəsmi Kanal
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Rəsmi YouTube kanalımıza abunə olub bonus qazanın
+                  </p>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/30 text-[10px] font-extrabold text-rose-300 shrink-0">
+                Rəsmi
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {activeYoutubeTasks.map((task) => {
+                const isClaimed = Boolean(claimedYtIds[task.id]);
+                return (
+                  <div
+                    key={task.id}
+                    className="rounded-xl border border-white/10 bg-black/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs sm:text-sm font-extrabold text-white truncate">
+                        {task.title}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {task.channelHandle && (
+                          <span className="font-bold text-amber-300">
+                            {task.channelHandle}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-400/15 border border-cyan-300/30 text-cyan-200 font-bold">
+                          <span>🥈</span>
+                          <span>
+                            {isClaimed
+                              ? `+${task.rewardCoins} Gümüş Sikkə Alındı ✓`
+                              : `+${task.rewardCoins} Gümüş Sikkə`}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <a
+                      href={resolveYoutubeHref(task)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        if (isClaimed) return;
+                        const claimed = onClaimYoutubeTask?.(task);
+                        if (claimed !== false) {
+                          setClaimedYtIds((prev) => {
+                            const next = { ...prev, [task.id]: true };
+                            try {
+                              window.localStorage.setItem(
+                                `pultok_claimed_yt_${profile.id || 'guest'}`,
+                                JSON.stringify(next)
+                              );
+                            } catch {
+                              // Ignore storage errors
+                            }
+                            return next;
+                          });
+                        }
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md shadow-rose-600/25 shrink-0 whitespace-nowrap"
+                    >
+                      <Youtube className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isClaimed
+                          ? 'Kanala Bax'
+                          : `Abunə Ol (+${task.rewardCoins} Gümüş Sikkə)`}
+                      </span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                    </a>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* PWA Install & Background Notifications Card */}
         <PWAInstallButton />

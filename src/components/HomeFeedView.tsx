@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Copy,
   Disc3,
-  ExternalLink,
   Flag,
   Heart,
   LogIn,
@@ -22,14 +21,12 @@ import {
   Volume2,
   VolumeX,
   X,
-  Youtube,
 } from 'lucide-react';
 import type {
   FeedPost,
   InboxFriend,
   StoryItem,
   UserProfile,
-  YouTubeTaskItem,
 } from '../types/pultok';
 import { ASSETS } from '../data/seedData';
 import { ApkDownloadButton } from './ApkDownloadButton';
@@ -48,7 +45,6 @@ interface HomeFeedViewProps {
   announcementBanner?: string;
   apkDownloadUrl?: string;
   adSenseClientId?: string;
-  youtubeTasks?: YouTubeTaskItem[];
   hideAds?: boolean;
   isFeedPaused?: boolean;
   initialPostId?: string | null;
@@ -60,8 +56,6 @@ interface HomeFeedViewProps {
   onSharePostToFriend?: (post: FeedPost, friendId: string) => void;
   onReportPost?: (post: FeedPost, reason: string) => void;
   onToggleFollow: (authorId: string, authorName: string) => void;
-  onClaimYoutubeTask?: (task: YouTubeTaskItem) => boolean;
-  onEarnWatchSilverCoins?: (amount: number) => void;
   onOpenWallet: () => void;
   onOpenNotifications?: () => void;
   onOpenAuthPrompt?: () => void;
@@ -73,16 +67,6 @@ function formatCompactCount(num: number): string {
   if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
   if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}K`;
   return String(num);
-}
-
-function resolveYoutubeHref(item: YouTubeTaskItem): string {
-  const raw = (item.url || item.channelHandle || '').trim();
-  if (!raw) return 'https://www.youtube.com/@zenfluxai?sub_confirmation=1';
-  if (raw.startsWith('http://') || raw.startsWith('https://')) {
-    return raw;
-  }
-  const handle = raw.startsWith('@') ? raw : `@${raw}`;
-  return `https://www.youtube.com/${handle}?sub_confirmation=1`;
 }
 
 export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
@@ -98,7 +82,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   announcementBanner,
   apkDownloadUrl,
   adSenseClientId = 'ca-pub-7306555788309091',
-  youtubeTasks = [],
   hideAds = false,
   isFeedPaused = false,
   initialPostId = null,
@@ -110,8 +93,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onSharePostToFriend,
   onReportPost,
   onToggleFollow,
-  onClaimYoutubeTask,
-  onEarnWatchSilverCoins,
   onOpenWallet,
   onOpenNotifications,
   onOpenAuthPrompt,
@@ -136,20 +117,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [storyProgress, setStoryProgress] = useState(0);
   const [isStoryPaused, setIsStoryPaused] = useState(false);
   const [storyReplyText, setStoryReplyText] = useState('');
-  const [claimedYtIds, setClaimedYtIds] = useState<Record<string, boolean>>(() => {
-    if (typeof window === 'undefined') return {};
-    try {
-      const raw = window.localStorage.getItem(
-        `pultok_claimed_yt_${currentUser?.id || 'guest'}`
-      );
-      const parsed = raw ? JSON.parse(raw) : null;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, boolean>)
-        : {};
-    } catch {
-      return {};
-    }
-  });
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
@@ -159,9 +126,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
   const safeFriends = Array.isArray(friends) ? friends : [];
   const safeStories = Array.isArray(stories) ? stories : [];
-  const activeYoutubeTasks = (Array.isArray(youtubeTasks) ? youtubeTasks : []).filter(
-    (t) => t && t.active !== false
-  );
 
   const visiblePosts =
     feedFilter === 'following'
@@ -249,23 +213,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       }
     };
   }, []);
-
-  // Reward active feed video watching with Silver Coins every 20 seconds
-  useEffect(() => {
-    if (
-      isGuest ||
-      effectiveFeedPaused ||
-      !onEarnWatchSilverCoins ||
-      visiblePosts.length === 0
-    ) {
-      return;
-    }
-    const watchTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      onEarnWatchSilverCoins(15);
-    }, 20000);
-    return () => window.clearInterval(watchTimer);
-  }, [isGuest, effectiveFeedPaused, onEarnWatchSilverCoins, visiblePosts.length]);
 
   const activeCommentPost =
     safePosts.find((p) => p.id === activeCommentPostId) || null;
@@ -594,10 +541,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               ((visiblePosts.length >= 2 && index === 1) ||
                 (visiblePosts.length === 1 && index === 0) ||
                 (index > 2 && (index + 1) % 4 === 0));
-            const ytPromo =
-              activeYoutubeTasks.length > 0 && index > 0 && index % 4 === 2
-                ? activeYoutubeTasks[Math.floor(index / 4) % activeYoutubeTasks.length]
-                : null;
 
             return (
               <React.Fragment key={post.id}>
@@ -844,81 +787,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                     </div>
                   </div>
                 </article>
-
-                {/* Inline Admin YouTube Channel / Video Subscribe Card */}
-                {ytPromo && (
-                  <article
-                    data-feed-index={-1}
-                    className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#090B14] px-4"
-                  >
-                    <div className="w-full md:max-w-[440px] rounded-3xl border border-rose-500/35 bg-gradient-to-br from-[#1B1020] via-[#131728] to-[#0E1220] p-6 text-center space-y-4 shadow-2xl">
-                      <div className="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/50 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-500/15">
-                        <Youtube className="w-9 h-9" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-extrabold uppercase tracking-wider">
-                          <Sparkles className="w-3 h-3" />
-                          PulTok Rəsmi YouTube
-                        </span>
-                        <h3 className="font-display text-xl font-extrabold text-white">
-                          {ytPromo.title}
-                        </h3>
-                        {ytPromo.channelHandle && (
-                          <p className="text-xs font-bold text-amber-300">
-                            {ytPromo.channelHandle}
-                          </p>
-                        )}
-                        <p className="text-xs text-slate-300 leading-relaxed">
-                          Kanalımıza abunə olun, yeni videoları və canlı müsabiqələri ilk siz izləyin!
-                        </p>
-                      </div>
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-300/35 text-cyan-200 text-xs font-extrabold">
-                        <span>🥈</span>
-                        <span>
-                          {claimedYtIds[ytPromo.id]
-                            ? `+${ytPromo.rewardCoins} Gümüş Sikkə Alındı ✓`
-                            : `Mükafat: +${ytPromo.rewardCoins} Gümüş Sikkə`}
-                        </span>
-                      </div>
-                      <a
-                        href={resolveYoutubeHref(ytPromo)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          if (claimedYtIds[ytPromo.id]) return;
-                          if (isGuest && onOpenAuthPrompt) {
-                            onOpenAuthPrompt();
-                            return;
-                          }
-                          const claimed = onClaimYoutubeTask?.(ytPromo);
-                          if (claimed !== false) {
-                            setClaimedYtIds((prev) => {
-                              const next = { ...prev, [ytPromo.id]: true };
-                              try {
-                                window.localStorage.setItem(
-                                  `pultok_claimed_yt_${currentUser?.id || 'guest'}`,
-                                  JSON.stringify(next)
-                                );
-                              } catch {
-                                // Ignore storage errors
-                              }
-                              return next;
-                            });
-                          }
-                        }}
-                        className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-rose-600 to-red-500 hover:brightness-110 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30"
-                      >
-                        <Youtube className="w-5 h-5" />
-                        <span>
-                          {claimedYtIds[ytPromo.id]
-                            ? 'Kanala Bax'
-                            : `Abunə Ol (+${ytPromo.rewardCoins} Gümüş Sikkə)`}
-                        </span>
-                        <ExternalLink className="w-4 h-4 opacity-80" />
-                      </a>
-                    </div>
-                  </article>
-                )}
 
                 {/* Sponsorlu Reklam Banneri (320x50 / 728x90, səsli otağı kəsmir) */}
                 {showAdAfterThis && (

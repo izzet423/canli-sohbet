@@ -13,10 +13,38 @@ import { ASSETS } from '../data/seedData';
 import {
   canPublishWithinDailyQuota,
   inspectMediaFileForNsfw,
+  MAX_VIDEO_UPLOAD_BYTES,
 } from '../lib/security';
 import { uploadMediaToR2 } from '../lib/supabaseSync';
 
 export type CreatePostModalMode = 'post' | 'story' | 'live';
+
+function readVideoDurationSeconds(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const probe = document.createElement('video');
+    let settled = false;
+    const finish = (seconds: number) => {
+      if (settled) return;
+      settled = true;
+      probe.removeAttribute('src');
+      probe.load();
+      URL.revokeObjectURL(objectUrl);
+      resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
+    };
+    const timer = window.setTimeout(() => finish(0), 6000);
+    probe.preload = 'metadata';
+    probe.onloadedmetadata = () => {
+      window.clearTimeout(timer);
+      finish(probe.duration);
+    };
+    probe.onerror = () => {
+      window.clearTimeout(timer);
+      finish(0);
+    };
+    probe.src = objectUrl;
+  });
+}
 
 interface CreatePostModalProps {
   isOpen: boolean;
@@ -58,6 +86,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(null);
   const [caption, setCaption] = useState('');
   const [liveTitle, setLiveTitle] = useState('Canlı Yayım · Xoş Gəlmisiniz ✨');
   const [isUploading, setIsUploading] = useState(false);
@@ -86,6 +115,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       });
     } else {
       setSelectedFile(null);
+      setVideoDurationSec(null);
       setCaption('');
       setTechnicalError(null);
       setIsUploading(false);
@@ -109,6 +139,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const handleClearSelection = () => {
     if (isUploading) return;
     setSelectedFile(null);
+    setVideoDurationSec(null);
     setTechnicalError(null);
     setPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -132,6 +163,22 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     const isVideo =
       file.type.startsWith('video/') ||
       /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(file.name);
+
+    if (isVideo) {
+      if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+        setTechnicalError('Fayl ölçüsü çox böyükdür! Video maksimum 100 MB ola bilər.');
+        return;
+      }
+      const durationSec = await readVideoDurationSeconds(file);
+      if (mode === 'story' && durationSec > 60) {
+        setTechnicalError('Status üçün video maksimum 1 dəqiqə ola bilər');
+        return;
+      }
+      setVideoDurationSec(durationSec > 0 ? durationSec : null);
+    } else {
+      setVideoDurationSec(null);
+    }
+
     const nextPreview = URL.createObjectURL(file);
 
     setPreviewUrl((prev) => {
@@ -147,6 +194,16 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     if (!selectedFile || isUploading) return;
 
     setTechnicalError(null);
+
+    if (
+      mode === 'story' &&
+      mediaType === 'video' &&
+      videoDurationSec !== null &&
+      videoDurationSec > 60
+    ) {
+      setTechnicalError('Status üçün video maksimum 1 dəqiqə ola bilər');
+      return;
+    }
 
     if (currentUserId) {
       if (mode === 'post' && mediaType === 'video') {

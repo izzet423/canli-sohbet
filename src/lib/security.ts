@@ -551,7 +551,7 @@ async function inspectVideoFrame(file: File): Promise<boolean> {
   }
 }
 
-export const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 export const MAX_IMAGE_UPLOAD_BYTES = 3 * 1024 * 1024; // 3 MB
 export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
@@ -584,7 +584,7 @@ export async function inspectMediaFileForNsfw(
   if (isVideo && file.size > MAX_VIDEO_UPLOAD_BYTES) {
     return {
       safe: false,
-      reason: 'Fayl ölçüsü çox böyükdür! Video maksimum 50 MB ola bilər.',
+      reason: 'Fayl ölçüsü çox böyükdür! Video maksimum 100 MB ola bilər.',
     };
   }
 
