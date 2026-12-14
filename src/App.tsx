@@ -4622,6 +4622,21 @@ export default function App() {
     return { ok: true };
   };
 
+  const isFeedPaused =
+    activeTab !== 'home' ||
+    isCreateOpen ||
+    roomCreateMode !== null ||
+    activeVoiceRoomId !== null ||
+    activeLiveStreamId !== null ||
+    isWalletOpen ||
+    isAdminOpen ||
+    isAuthOpen ||
+    isAuthGateModalOpen ||
+    isResetPasswordOpen ||
+    publicProfileTarget !== null ||
+    activeCall !== null ||
+    incomingCall !== null;
+
   return (
     <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-hidden">
       {runtimeError && (
@@ -4687,6 +4702,7 @@ export default function App() {
               adSenseClientId={integrationsConfig?.adSenseClientId}
               youtubeTasks={safeYoutubeTasks}
               hideAds={isApkMode}
+              isFeedPaused={isFeedPaused}
               initialPostId={focusPostId}
               onOpenCreateStory={() => {
                 if (!requireAuth('Status paylaşmaq üçün daxil olun')) return;

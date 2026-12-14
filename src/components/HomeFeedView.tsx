@@ -50,6 +50,7 @@ interface HomeFeedViewProps {
   adSenseClientId?: string;
   youtubeTasks?: YouTubeTaskItem[];
   hideAds?: boolean;
+  isFeedPaused?: boolean;
   initialPostId?: string | null;
   onOpenCreateStory?: () => void;
   onToggleLike: (postId: string) => void;
@@ -99,6 +100,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   adSenseClientId = 'ca-pub-7306555788309091',
   youtubeTasks = [],
   hideAds = false,
+  isFeedPaused = false,
   initialPostId = null,
   onOpenCreateStory,
   onToggleLike,
@@ -123,6 +125,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
   const [copiedLink, setCopiedLink] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [activeVideoIndex, setActiveVideoIndex] = useState<number>(0);
   const [pausedPostIds, setPausedPostIds] = useState<Record<string, boolean>>({});
   const [isMuted, setIsMuted] = useState(false);
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
@@ -150,6 +153,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
+  const singleTapTimerRef = useRef<number | null>(null);
 
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
@@ -164,25 +168,104 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       ? safePosts.filter((p) => safeFollowingIds.includes(p.authorId))
       : safePosts;
 
+  const effectiveFeedPaused =
+    isFeedPaused ||
+    activeStoryViewer !== null ||
+    activeCommentPostId !== null ||
+    shareMenuPost !== null ||
+    reportTargetPost !== null;
+
+  useEffect(() => {
+    setActiveVideoIndex(0);
+    if (containerRef.current) {
+      containerRef.current.scrollTop = 0;
+    }
+  }, [feedFilter]);
+
   useEffect(() => {
     if (!initialPostId || !containerRef.current) return;
     const target = containerRef.current.querySelector(
       `[data-post-id="${initialPostId}"]`
     ) as HTMLElement | null;
     if (target) {
+      const idxAttr = target.dataset.feedIndex;
+      if (idxAttr !== undefined) {
+        const parsedIdx = Number(idxAttr);
+        if (Number.isFinite(parsedIdx)) {
+          setActiveVideoIndex(parsedIdx);
+        }
+      }
       target.scrollIntoView({ behavior: 'instant' as ScrollBehavior });
     }
   }, [initialPostId]);
 
+  // Track which vertical snap item occupies >= 70% of the feed viewport
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root || visiblePosts.length === 0) return;
+
+    const cards = Array.from(
+      root.querySelectorAll<HTMLElement>('[data-feed-index]')
+    );
+    if (cards.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestEntry: IntersectionObserverEntry | null = null;
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.7) {
+            if (
+              !bestEntry ||
+              entry.intersectionRatio > bestEntry.intersectionRatio
+            ) {
+              bestEntry = entry;
+            }
+          }
+        }
+        if (bestEntry) {
+          const idxStr = (bestEntry.target as HTMLElement).dataset.feedIndex;
+          if (idxStr !== undefined) {
+            const parsed = Number(idxStr);
+            if (Number.isFinite(parsed)) {
+              setActiveVideoIndex(parsed);
+            }
+          }
+        }
+      },
+      {
+        root,
+        threshold: [0.7, 0.85, 1.0],
+      }
+    );
+
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, [visiblePosts, feedFilter, hideAds]);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+    };
+  }, []);
+
   // Reward active feed video watching with Silver Coins every 20 seconds
   useEffect(() => {
-    if (isGuest || !onEarnWatchSilverCoins || visiblePosts.length === 0) return;
+    if (
+      isGuest ||
+      effectiveFeedPaused ||
+      !onEarnWatchSilverCoins ||
+      visiblePosts.length === 0
+    ) {
+      return;
+    }
     const watchTimer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       onEarnWatchSilverCoins(15);
     }, 20000);
     return () => window.clearInterval(watchTimer);
-  }, [isGuest, onEarnWatchSilverCoins, visiblePosts.length]);
+  }, [isGuest, effectiveFeedPaused, onEarnWatchSilverCoins, visiblePosts.length]);
 
   const activeCommentPost =
     safePosts.find((p) => p.id === activeCommentPostId) || null;
@@ -190,6 +273,10 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const handleMediaTap = (post: FeedPost) => {
     const now = Date.now();
     if (lastTapRef.current.id === post.id && now - lastTapRef.current.time < 280) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       if (!post.isLiked) {
         onToggleLike(post.id);
       }
@@ -203,7 +290,13 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
     lastTapRef.current = { id: post.id, time: now };
     if (post.mediaType === 'video') {
-      setPausedPostIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }));
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+      singleTapTimerRef.current = window.setTimeout(() => {
+        setPausedPostIds((prev) => ({ ...prev, [post.id]: !prev[post.id] }));
+        singleTapTimerRef.current = null;
+      }, 210);
     }
   };
 
@@ -487,10 +580,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       ) : (
         <div
           ref={containerRef}
-          className="w-full h-[100dvh] overflow-y-scroll snap-y snap-mandatory no-scrollbar"
+          className="h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-y-scroll snap-y snap-mandatory no-scrollbar"
         >
           {visiblePosts.map((post, index) => {
             const isFollowing = safeFollowingIds.includes(post.authorId);
+            const isActiveSlide = index === activeVideoIndex;
             const isPaused = Boolean(pausedPostIds[post.id]);
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
             const postComments = Array.isArray(post.comments) ? post.comments : [];
@@ -509,7 +603,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               <React.Fragment key={post.id}>
                 <article
                   data-post-id={post.id}
-                  className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden"
+                  data-feed-index={index}
+                  className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden"
                 >
                   {/* Theatre container */}
                   <div
@@ -519,6 +614,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                     {post.mediaType === 'video' ? (
                       <VideoSlide
                         src={post.mediaUrl}
+                        isActive={isActiveSlide}
+                        isFeedPaused={effectiveFeedPaused}
                         isPaused={isPaused}
                         isMuted={isMuted}
                         onAutoplayMutedFallback={() => setIsMuted(true)}
@@ -750,7 +847,10 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
                 {/* Inline Admin YouTube Channel / Video Subscribe Card */}
                 {ytPromo && (
-                  <article className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#090B14] px-4">
+                  <article
+                    data-feed-index={-1}
+                    className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#090B14] px-4"
+                  >
                     <div className="w-full md:max-w-[440px] rounded-3xl border border-rose-500/35 bg-gradient-to-br from-[#1B1020] via-[#131728] to-[#0E1220] p-6 text-center space-y-4 shadow-2xl">
                       <div className="w-16 h-16 rounded-2xl bg-rose-600/20 border border-rose-500/50 text-rose-400 flex items-center justify-center mx-auto shadow-lg shadow-rose-500/15">
                         <Youtube className="w-9 h-9" />
@@ -822,7 +922,10 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
                 {/* Sponsorlu Reklam Banneri (320x50 / 728x90, səsli otağı kəsmir) */}
                 {showAdAfterThis && (
-                  <article className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#070A12] px-4">
+                  <article
+                    data-feed-index={-1}
+                    className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#070A12] px-4"
+                  >
                     <div className="w-full max-w-[760px] space-y-3 text-center">
                       <SponsoredAdSlot
                         clientId={adSenseClientId}
@@ -1276,38 +1379,54 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
 const VideoSlide: React.FC<{
   src: string;
+  isActive: boolean;
+  isFeedPaused: boolean;
   isPaused: boolean;
   isMuted: boolean;
   onAutoplayMutedFallback: () => void;
-}> = ({ src, isPaused, isMuted, onAutoplayMutedFallback }) => {
+}> = ({ src, isActive, isFeedPaused, isPaused, isMuted, onAutoplayMutedFallback }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
-    vid.muted = isMuted;
-    if (isPaused) {
+
+    if (!isActive) {
       vid.pause();
-    } else {
-      vid.play().catch(() => {
-        // Browsers may block unmuted autoplay before first interaction
-        if (!vid.muted) {
-          vid.muted = true;
-          onAutoplayMutedFallback();
-          void vid.play().catch(() => {});
-        }
-      });
+      try {
+        vid.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata is loaded
+      }
+      vid.muted = true;
+      return;
     }
-  }, [isPaused, isMuted, onAutoplayMutedFallback]);
+
+    if (isFeedPaused || isPaused) {
+      vid.pause();
+      vid.muted = true;
+      return;
+    }
+
+    vid.muted = isMuted;
+    vid.play().catch(() => {
+      // Browsers may block unmuted autoplay before first interaction
+      if (!vid.muted) {
+        vid.muted = true;
+        onAutoplayMutedFallback();
+        void vid.play().catch(() => {});
+      }
+    });
+  }, [isActive, isFeedPaused, isPaused, isMuted, onAutoplayMutedFallback]);
 
   return (
     <video
       ref={videoRef}
       src={src}
-      autoPlay
       loop
       playsInline
-      muted={isMuted}
+      preload={isActive ? 'auto' : 'metadata'}
+      muted={!isActive || isFeedPaused || isPaused || isMuted}
       className="w-full h-full object-cover"
     />
   );
