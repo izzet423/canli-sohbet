@@ -196,15 +196,15 @@ export const GiftDrawerSheet: React.FC<GiftDrawerSheetProps> = ({
                 key={gift.id}
                 type="button"
                 onClick={() => setSelectedGiftId(gift.id)}
-                className={`rounded-2xl border p-2.5 flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                className={`rounded-2xl border p-2.5 flex flex-col items-center justify-center gap-1 transition-all cursor-pointer transform hover:scale-105 duration-300 shadow-xl ${
                   active
                     ? currency === 'gold'
-                      ? 'border-amber-400 bg-amber-400/15 shadow-lg shadow-amber-500/10 scale-[1.02]'
-                      : 'border-cyan-300 bg-cyan-400/15 shadow-lg shadow-cyan-500/10 scale-[1.02]'
-                    : 'border-white/10 bg-[#0A0E19] hover:border-white/25'
+                      ? 'border-amber-400 bg-gradient-to-br from-amber-500/30 via-yellow-500/20 to-amber-700/30 shadow-amber-500/40 scale-105 ring-2 ring-amber-400/60'
+                      : 'border-cyan-300 bg-gradient-to-br from-cyan-500/30 via-sky-500/20 to-cyan-700/30 shadow-cyan-500/40 scale-105 ring-2 ring-cyan-300/60'
+                    : 'border-white/15 bg-gradient-to-br from-[#151D30] to-[#0A0E19] hover:border-amber-400/50 shadow-md'
                 }`}
               >
-                <span className="text-2xl leading-none">{gift.emoji}</span>
+                <span className="text-2xl leading-none filter drop-shadow-[0_4px_10px_rgba(251,191,36,0.45)] transform hover:scale-110 transition-transform">{gift.emoji}</span>
                 <span className="text-[11px] font-semibold text-white truncate max-w-full">
                   {gift.name}
                 </span>

@@ -552,6 +552,27 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const handleBeforeUnload = () => {
+      if (!profile || !profile.id) return;
+      voiceRooms.forEach((r) => {
+        if (r.ownerId === profile.id) {
+          void syncDeleteVoiceRoom(r.id);
+        }
+      });
+      liveStreams.forEach((s) => {
+        if (s.hostId === profile.id) {
+          void syncDeleteLiveStream(s.id);
+        }
+      });
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [profile, voiceRooms, liveStreams]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
 
     // Capture ?ref=username referral code and Supabase password recovery link cleanly on entry
     try {
@@ -2091,13 +2112,11 @@ export default function App() {
   const isGuest = !profile;
   const activeProfile: UserProfile = profile || GUEST_PROFILE;
 
-  // Secret Admin check: strictly owner (izzetnovruzov898@gmail.com) or profiles.role === 'admin' / 'superadmin' / 'owner'
-  const isAdmin =
+  // Strict Owner check: only owner (izzetnovruzov898@gmail.com) or role === 'owner' can see Admin Panel and payment/card data
+  const isOwner =
     Boolean(profile) &&
     (activeProfile.email?.toLowerCase() === OWNER_EMAIL ||
-      activeProfile.role === 'owner' ||
-      activeProfile.role === 'superadmin' ||
-      activeProfile.role === 'admin');
+      activeProfile.role === 'owner');
 
   // Admin Handlers (Owner is untouchable)
   const handleAdminGiveCoins = (userId: string, amount: number) => {
@@ -3747,6 +3766,13 @@ export default function App() {
     coverUrl: string;
   }) => {
     if (!requireAuth('Canlı yayım açmaq üçün daxil olun') || !profile) return;
+
+    // Max 1 active live stream per user: closing any previous stream hosted by this user
+    const existingOwnStreams = liveStreams.filter((s) => s.hostId === profile.id);
+    existingOwnStreams.forEach((oldStream) => {
+      void syncDeleteLiveStream(oldStream.id);
+    });
+
     const streamId = `live_${Date.now()}`;
     const newStream: LiveStreamRoom = {
       id: streamId,
@@ -4242,7 +4268,7 @@ export default function App() {
           unreadMessagesCount={unreadMessagesCount}
           unreadNotificationsCount={unreadNotificationsCount}
           siteName={siteSettings?.siteName || 'PulTok'}
-          canAccessAdmin={isAdmin}
+          canAccessAdmin={isOwner}
           onSelectTab={(tab) => {
             if (
               (tab === 'inbox' || tab === 'notifications' || tab === 'profile') &&
@@ -4417,7 +4443,7 @@ export default function App() {
               stories={safeStories}
               giftLogs={safeGiftLogs}
               siteSettings={siteSettings}
-              canAccessAdmin={isAdmin}
+              canAccessAdmin={isOwner}
               hideAds={isApkMode}
               onOpenWallet={(tab) => {
                 setWalletInitialTab(tab || 'buy');
@@ -4757,7 +4783,7 @@ export default function App() {
       </ErrorBoundary>
 
       {/* Role-Based Full-Authority Admin Panel Modal */}
-      {isAdmin && profile && (
+      {isOwner && profile && (
         <ErrorBoundary
           fallbackTitle="Admin paneli bağlandı"
           onReset={() => setIsAdminOpen(false)}

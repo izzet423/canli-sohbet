@@ -1311,7 +1311,18 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       return;
     }
 
-    const winIndex = Math.floor(Math.random() * SPIN_WHEEL_PRIZES.length);
+    const SPIN_WEIGHTS = [35, 30, 5, 20, 1, 4, 2, 2, 1];
+    const pickWeightedPrizeIndex = (): number => {
+      const rand = Math.random() * 100;
+      let cumulative = 0;
+      for (let i = 0; i < SPIN_WEIGHTS.length; i++) {
+        cumulative += SPIN_WEIGHTS[i];
+        if (rand < cumulative) return i;
+      }
+      return 0;
+    };
+
+    const winIndex = pickWeightedPrizeIndex();
     const winningPrize = SPIN_WHEEL_PRIZES[winIndex];
     const ok = onSpinLuckyWheel ? await onSpinLuckyWheel(room.id, winningPrize) : true;
     if (!ok) return;
