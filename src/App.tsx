@@ -89,6 +89,7 @@ import {
   syncBanUserProfile,
   syncClaimReferralBonus,
   syncCleanupExpiredStories,
+  syncCloseUserActiveRooms,
   syncCreateCall,
   syncDeleteDmMessage,
   syncDeleteLiveStream,
@@ -550,26 +551,7 @@ export default function App() {
     }
   }, [profile]);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleBeforeUnload = () => {
-      if (!profile || !profile.id) return;
-      voiceRooms.forEach((r) => {
-        if (r.ownerId === profile.id) {
-          void syncDeleteVoiceRoom(r.id);
-        }
-      });
-      liveStreams.forEach((s) => {
-        if (s.hostId === profile.id) {
-          void syncDeleteLiveStream(s.id);
-        }
-      });
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [profile, voiceRooms, liveStreams]);
+
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -578,6 +560,10 @@ export default function App() {
     try {
       const hashStr = window.location.hash || '';
       const searchStr = window.location.search || '';
+      const hasOAuthHashOrCode =
+        hashStr.includes('access_token=') ||
+        hashStr.includes('refresh_token=') ||
+        searchStr.includes('code=');
       if (hashStr.includes('type=recovery') || searchStr.includes('type=recovery')) {
         setIsResetPasswordOpen(true);
       }
@@ -586,16 +572,18 @@ export default function App() {
       const refParam = (urlParams.get('ref') || '').trim().replace(/^@/, '');
       if (refParam) {
         window.localStorage.setItem(PENDING_REF_STORAGE_KEY, refParam);
-        urlParams.delete('ref');
-        const cleanedSearch = urlParams.toString();
-        window.history.replaceState(
-          { page: 'home' },
-          '',
-          cleanedSearch
-            ? `${window.location.pathname}?${cleanedSearch}`
-            : window.location.pathname
-        );
-      } else {
+        if (!hasOAuthHashOrCode) {
+          urlParams.delete('ref');
+          const cleanedSearch = urlParams.toString();
+          window.history.replaceState(
+            { page: 'home' },
+            '',
+            cleanedSearch
+              ? `${window.location.pathname}?${cleanedSearch}`
+              : window.location.pathname
+          );
+        }
+      } else if (!hasOAuthHashOrCode && !hashStr.includes('type=recovery')) {
         window.history.replaceState({ page: 'home' }, '');
       }
     } catch {
@@ -613,7 +601,9 @@ export default function App() {
       setIsAuthGateModalOpen(false);
       setActiveTab('home');
       try {
-        window.history.pushState({ page: 'home' }, '');
+        if (!window.location.hash.includes('access_token=')) {
+          window.history.pushState({ page: 'home' }, '');
+        }
       } catch {
         // Ignore history API errors
       }
@@ -627,6 +617,7 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (window.location.hash.includes('access_token=')) return;
     const hasOverlay =
       Boolean(activeVoiceRoomId) ||
       Boolean(activeLiveStreamId) ||
@@ -795,11 +786,35 @@ export default function App() {
     let subscription: { unsubscribe: () => void } | null = null;
 
     try {
+      const cleanOAuthUrlIfPresent = () => {
+        if (typeof window === 'undefined') return;
+        try {
+          const h = window.location.hash || '';
+          const s = window.location.search || '';
+          if (
+            (h.includes('access_token=') ||
+              h.includes('refresh_token=') ||
+              s.includes('code=')) &&
+            !h.includes('type=recovery') &&
+            !s.includes('type=recovery')
+          ) {
+            window.history.replaceState(
+              { page: 'home' },
+              '',
+              window.location.pathname || '/'
+            );
+          }
+        } catch {
+          // Ignore history API errors
+        }
+      };
+
       supabase.auth
         .getSession()
         .then(({ data }) => {
           if (!mounted) return;
           if (data?.session?.user) {
+            cleanOAuthUrlIfPresent();
             void resolveSupabaseUser(data.session.user);
           } else {
             setProfile(null);
@@ -822,6 +837,7 @@ export default function App() {
           setIsResetPasswordOpen(true);
         }
         if (session?.user) {
+          cleanOAuthUrlIfPresent();
           void resolveSupabaseUser(session.user);
         } else {
           setProfile(null);
@@ -1189,7 +1205,9 @@ export default function App() {
             reportSupabaseError(seatsRes.error, 'room_seats.realtime_select');
           }
           if (!active || !Array.isArray(roomsRes.data)) return;
-          const rows = roomsRes.data as Record<string, unknown>[];
+          const rows = (roomsRes.data as Record<string, unknown>[]).filter(
+            (r) => r.is_live !== false
+          );
           const voiceRows = rows.filter((r) => r.room_type !== 'live');
           const liveRows = rows.filter((r) => r.room_type === 'live');
           const allSeats = (Array.isArray(seatsRes.data)
@@ -2112,11 +2130,13 @@ export default function App() {
   const isGuest = !profile;
   const activeProfile: UserProfile = profile || GUEST_PROFILE;
 
-  // Strict Owner check: only owner (izzetnovruzov898@gmail.com) or role === 'owner' can see Admin Panel and payment/card data
-  const isOwner =
+  // Admin Panel access: only owner or admin/superadmin roles (completely hidden for regular 'user' role)
+  const isAdmin =
     Boolean(profile) &&
     (activeProfile.email?.toLowerCase() === OWNER_EMAIL ||
-      activeProfile.role === 'owner');
+      activeProfile.role === 'owner' ||
+      activeProfile.role === 'admin' ||
+      activeProfile.role === 'superadmin');
 
   // Admin Handlers (Owner is untouchable)
   const handleAdminGiveCoins = (userId: string, amount: number) => {
@@ -3691,13 +3711,10 @@ export default function App() {
   }) => {
     if (!requireAuth('Səsli otaq açmaq üçün daxil olun') || !profile) return;
 
-    // Max 1 active voice room per user: closing any previous room owned by this user
+    // Max 1 active voice room / live stream per user: close any previous room/stream in DB (is_live = false)
     const existingOwnRooms = voiceRooms.filter((r) => r.ownerId === profile.id);
-    existingOwnRooms.forEach((oldRoom) => {
-      void syncDeleteVoiceRoom(oldRoom.id);
-    });
-
     const roomId = `voice_${Date.now()}`;
+    void syncCloseUserActiveRooms(profile.id, roomId);
     const newRoom: VoiceRoom = {
       id: roomId,
       title: sanitizeText(payload.title, 100) || 'Yeni Səsli Otaq',
@@ -3740,6 +3757,7 @@ export default function App() {
       newRoom,
       ...prev.filter((r) => r.ownerId !== profile.id),
     ]);
+    setLiveStreams((prev) => prev.filter((s) => s.hostId !== profile.id));
     void syncUpsertVoiceRoom(newRoom);
     void syncUpsertRoomSeat({
       id: `${roomId}:0`,
@@ -3767,13 +3785,9 @@ export default function App() {
   }) => {
     if (!requireAuth('Canlı yayım açmaq üçün daxil olun') || !profile) return;
 
-    // Max 1 active live stream per user: closing any previous stream hosted by this user
-    const existingOwnStreams = liveStreams.filter((s) => s.hostId === profile.id);
-    existingOwnStreams.forEach((oldStream) => {
-      void syncDeleteLiveStream(oldStream.id);
-    });
-
+    // Max 1 active live stream / room per user: set previous rooms is_live = false in Supabase
     const streamId = `live_${Date.now()}`;
+    void syncCloseUserActiveRooms(profile.id, streamId);
     const newStream: LiveStreamRoom = {
       id: streamId,
       title: sanitizeText(payload.title, 100) || 'Canlı Yayım',
@@ -3796,7 +3810,11 @@ export default function App() {
       ],
     };
 
-    setLiveStreams((prev) => [newStream, ...prev]);
+    setLiveStreams((prev) => [
+      newStream,
+      ...prev.filter((s) => s.hostId !== profile.id),
+    ]);
+    setVoiceRooms((prev) => prev.filter((r) => r.ownerId !== profile.id));
     void syncUpsertLiveStream(newStream);
     void fetchUserFollowConnections(profile.id).then(({ followerIds }) => {
       followerIds.forEach((followerId) => {
@@ -4268,7 +4286,7 @@ export default function App() {
           unreadMessagesCount={unreadMessagesCount}
           unreadNotificationsCount={unreadNotificationsCount}
           siteName={siteSettings?.siteName || 'PulTok'}
-          canAccessAdmin={isOwner}
+          canAccessAdmin={isAdmin}
           onSelectTab={(tab) => {
             if (
               (tab === 'inbox' || tab === 'notifications' || tab === 'profile') &&
@@ -4353,6 +4371,8 @@ export default function App() {
               liveStreams={safeLiveStreams}
               coins={activeProfile.coins}
               silverCoins={activeProfile.silverCoins ?? 0}
+              adSenseClientId={integrationsConfig?.adSenseClientId || 'ca-pub-7306555788309091'}
+              hideAds={isApkMode}
               onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
               onOpenCreateVoiceRoom={() => {
@@ -4443,7 +4463,7 @@ export default function App() {
               stories={safeStories}
               giftLogs={safeGiftLogs}
               siteSettings={siteSettings}
-              canAccessAdmin={isOwner}
+              canAccessAdmin={isAdmin}
               hideAds={isApkMode}
               onOpenWallet={(tab) => {
                 setWalletInitialTab(tab || 'buy');
@@ -4783,7 +4803,7 @@ export default function App() {
       </ErrorBoundary>
 
       {/* Role-Based Full-Authority Admin Panel Modal */}
-      {isOwner && profile && (
+      {isAdmin && profile && (
         <ErrorBoundary
           fallbackTitle="Admin paneli bağlandı"
           onReset={() => setIsAdminOpen(false)}

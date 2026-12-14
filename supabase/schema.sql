@@ -77,6 +77,7 @@ create table if not exists public.live_rooms (
   owner_avatar_url text not null,
   participant_count integer default 1,
   total_diamonds integer default 0,
+  is_live boolean default true,
   seats jsonb default '[]'::jsonb,
   messages jsonb default '[]'::jsonb,
   updated_at timestamptz default now()
@@ -85,7 +86,7 @@ create table if not exists public.live_rooms (
 create table if not exists public.room_seats (
   id text primary key, -- formatted as room_id:seat_index
   room_id text not null,
-  seat_index integer not null, -- 0 to 7
+  seat_index integer not null, -- 0 to 9
   user_id text not null,
   user_name text not null,
   user_avatar text default '',

@@ -274,7 +274,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   }, [isOpen, siteSettings, paymentSettings, integrationsConfig]);
 
-  if (!isOpen) return null;
+  const hasAdminRole =
+    currentUser.role === 'owner' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'superadmin' ||
+    currentUser.email?.toLowerCase() === OWNER_EMAIL;
+
+  if (!isOpen || !hasAdminRole) return null;
 
   const totalWalletCoins = users.reduce((sum, u) => sum + (u.coins || 0), 0);
   const totalDiamonds = users.reduce((sum, u) => sum + (u.diamonds || 0), 0);

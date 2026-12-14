@@ -1311,7 +1311,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       return;
     }
 
-    const SPIN_WEIGHTS = [35, 30, 5, 20, 1, 4, 2, 2, 1];
+    // Small prizes (+25 Sikkə 35%, Qızılgül 30%, Ürək 20%) = 85%
+    // Big jackpots (+100 0.8%, +200 0.7%, +500 Cekpot 0.5%) = 2%
+    // Medium prizes (+50 7%, Mikrofon 4%, Alov Qülləsi 2%) = 13%
+    const SPIN_WEIGHTS = [35, 30, 7, 20, 0.8, 4, 0.7, 2, 0.5];
     const pickWeightedPrizeIndex = (): number => {
       const rand = Math.random() * 100;
       let cumulative = 0;
@@ -3000,24 +3003,53 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-2.5">
               {SPIN_WHEEL_PRIZES.map((cell, idx) => {
                 const isActive = spinActiveIndex === idx;
+                const isJackpot =
+                  cell.id === 'spin_c100' ||
+                  cell.id === 'spin_c200' ||
+                  cell.id === 'spin_c500';
                 return (
                   <div
                     key={cell.id}
-                    className={`rounded-2xl border p-2.5 flex flex-col items-center justify-center text-center min-h-[82px] transition-all duration-150 ${
+                    className={`relative overflow-hidden rounded-2xl border p-2.5 flex flex-col items-center justify-center text-center min-h-[88px] transition-all duration-150 ${
                       isActive
-                        ? 'border-amber-300 bg-gradient-to-b from-amber-400/35 to-purple-600/50 scale-105 shadow-[0_0_24px_rgba(251,191,36,0.75)]'
-                        : 'border-amber-300/20 bg-white/[0.05]'
+                        ? 'border-amber-200 bg-gradient-to-b from-amber-400/45 via-yellow-500/25 to-purple-700/60 scale-105 shadow-[0_0_28px_rgba(251,191,36,0.85),inset_0_1px_0_rgba(255,255,255,0.45)]'
+                        : isJackpot
+                        ? 'border-amber-400/45 bg-gradient-to-b from-purple-900/55 via-[#1C0D33] to-[#110621] shadow-[0_8px_18px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(251,191,36,0.28)]'
+                        : 'border-amber-300/25 bg-gradient-to-b from-white/[0.11] via-white/[0.04] to-black/35 shadow-[0_6px_14px_rgba(0,0,0,0.38),inset_0_1px_0_rgba(255,255,255,0.18)]'
                     }`}
                   >
-                    <span className="text-2xl leading-none">{cell.emoji}</span>
-                    <span className="mt-1.5 text-[11px] font-extrabold text-white leading-tight">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-2 top-0.5 h-3 rounded-full bg-gradient-to-b from-white/25 to-transparent blur-[1px]"
+                    />
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center border shadow-inner ${
+                        isActive
+                          ? 'bg-gradient-to-br from-amber-300/40 to-purple-500/40 border-amber-200/70 shadow-[0_4px_14px_rgba(251,191,36,0.65)]'
+                          : isJackpot
+                          ? 'bg-gradient-to-br from-amber-400/25 to-rose-500/25 border-amber-300/40'
+                          : 'bg-gradient-to-br from-white/15 to-purple-900/30 border-white/15'
+                      }`}
+                    >
+                      <span
+                        className="text-2xl leading-none select-none transform transition-transform duration-200"
+                        style={{
+                          filter: isActive
+                            ? 'drop-shadow(0 5px 12px rgba(251,191,36,0.95)) drop-shadow(0 2px 3px rgba(0,0,0,0.7))'
+                            : 'drop-shadow(0 4px 8px rgba(251,191,36,0.55)) drop-shadow(0 2px 2px rgba(0,0,0,0.6))',
+                        }}
+                      >
+                        {cell.emoji}
+                      </span>
+                    </div>
+                    <span className="mt-1.5 text-[11px] font-extrabold text-white leading-tight drop-shadow-sm">
                       {cell.label}
                     </span>
-                    <span className="text-[9px] text-amber-200/80 font-mono-num mt-0.5">
-                      {cell.type === 'gift' ? 'Hədiyyə' : 'Sikkə'}
+                    <span className="text-[9px] text-amber-200/85 font-mono-num mt-0.5">
+                      {cell.type === 'gift' ? '3D Hədiyyə' : isJackpot ? 'Cekpot' : 'Sikkə'}
                     </span>
                   </div>
                 );

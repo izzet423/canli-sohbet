@@ -336,14 +336,20 @@ export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
     musicUrl: musicUrl || undefined,
     musicTitle: row.music_title ? sanitizeText(String(row.music_title), 100) : undefined,
     pkState: parsePkStateFromRow(row),
-    seats:
-      seats.length === 8
-        ? seats
-        : Array.from({ length: 8 }, (_, idx) => ({
-            seatNumber: idx + 1,
-            isMuted: true,
-            isHost: false,
-          })),
+    seats: Array.from({ length: 10 }, (_, idx) => {
+      const existing = seats[idx];
+      if (existing && typeof existing === 'object') {
+        return {
+          ...existing,
+          seatNumber: idx + 1,
+        };
+      }
+      return {
+        seatNumber: idx + 1,
+        isMuted: true,
+        isHost: false,
+      };
+    }),
     messages,
   };
 }
@@ -799,10 +805,26 @@ export async function syncCleanupExpiredStories(currentUserId?: string | null) {
 
 export async function syncUpsertVoiceRoom(room: VoiceRoom) {
   if (!supabase) return;
+  const row = mapVoiceRoomToRow(room);
   const { error } = await supabase
     .from('live_rooms')
-    .upsert(mapVoiceRoomToRow(room), { onConflict: 'id' });
-  if (error) reportSupabaseError(error, 'live_rooms.upsert');
+    .upsert({ ...row, is_live: true }, { onConflict: 'id' });
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (
+      msg.includes('column') ||
+      msg.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      const { error: fallbackError } = await supabase
+        .from('live_rooms')
+        .upsert(row, { onConflict: 'id' });
+      if (fallbackError) reportSupabaseError(fallbackError, 'live_rooms.upsert');
+      return;
+    }
+    reportSupabaseError(error, 'live_rooms.upsert');
+  }
 }
 
 export async function syncUpdateLiveRoomSettings(
@@ -925,24 +947,103 @@ export async function syncAppendVoiceRoomMessage(
   if (updateError) reportSupabaseError(updateError, 'live_rooms.update');
 }
 
+export async function syncCloseUserActiveRooms(
+  ownerId: string,
+  excludeRoomId?: string
+) {
+  if (!supabase || !ownerId) return;
+  try {
+    let query = supabase
+      .from('live_rooms')
+      .update({
+        is_live: false,
+        participant_count: 0,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('owner_id', ownerId);
+    if (excludeRoomId) {
+      query = query.neq('id', excludeRoomId);
+    }
+    const { error } = await query;
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (
+        msg.includes('column') ||
+        msg.includes('schema cache') ||
+        error.code === '42703' ||
+        error.code === 'PGRST204'
+      ) {
+        let delQuery = supabase
+          .from('live_rooms')
+          .delete()
+          .eq('owner_id', ownerId);
+        if (excludeRoomId) {
+          delQuery = delQuery.neq('id', excludeRoomId);
+        }
+        await delQuery;
+      } else {
+        reportSupabaseError(error, 'live_rooms.close_previous');
+      }
+    }
+  } catch {
+    // Ignore transient room cleanup errors
+  }
+}
+
 export async function syncDeleteVoiceRoom(roomId: string) {
   if (!supabase) return;
-  const { error } = await supabase.from('live_rooms').delete().eq('id', roomId);
-  if (error) reportSupabaseError(error, 'live_rooms.delete');
+  const { error } = await supabase
+    .from('live_rooms')
+    .update({
+      is_live: false,
+      participant_count: 0,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', roomId);
+  if (error) {
+    const { error: delErr } = await supabase.from('live_rooms').delete().eq('id', roomId);
+    if (delErr) reportSupabaseError(delErr, 'live_rooms.delete');
+  }
 }
 
 export async function syncUpsertLiveStream(stream: LiveStreamRoom) {
   if (!supabase) return;
+  const row = mapLiveStreamToRow(stream);
   const { error } = await supabase
     .from('live_rooms')
-    .upsert(mapLiveStreamToRow(stream), { onConflict: 'id' });
-  if (error) reportSupabaseError(error, 'live_rooms.upsert_live');
+    .upsert({ ...row, is_live: true }, { onConflict: 'id' });
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (
+      msg.includes('column') ||
+      msg.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      const { error: fallbackError } = await supabase
+        .from('live_rooms')
+        .upsert(row, { onConflict: 'id' });
+      if (fallbackError) reportSupabaseError(fallbackError, 'live_rooms.upsert_live');
+      return;
+    }
+    reportSupabaseError(error, 'live_rooms.upsert_live');
+  }
 }
 
 export async function syncDeleteLiveStream(streamId: string) {
   if (!supabase) return;
-  const { error } = await supabase.from('live_rooms').delete().eq('id', streamId);
-  if (error) reportSupabaseError(error, 'live_rooms.delete_live');
+  const { error } = await supabase
+    .from('live_rooms')
+    .update({
+      is_live: false,
+      participant_count: 0,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', streamId);
+  if (error) {
+    const { error: delErr } = await supabase.from('live_rooms').delete().eq('id', streamId);
+    if (delErr) reportSupabaseError(delErr, 'live_rooms.delete_live');
+  }
 }
 
 export async function syncInsertDmMessage(
@@ -1346,34 +1447,37 @@ export function mergeRoomSeatsIntoRooms(
   });
 }
 
-// Upload image via FormData with 'file' key to https://pultok.com, with Supabase Storage fallback
+// Upload image via FormData with 'file' key to https://pultok.com (or /upload worker route), with Supabase Storage fallback
 export async function uploadImageToPultokServer(file: File | Blob): Promise<string> {
-  const formData = new FormData();
-  formData.append('file', file);
-  try {
-    const res = await fetch('https://pultok.com', {
-      method: 'POST',
-      body: formData,
-    });
-    if (!res.ok) {
-      throw new Error(`Upload server responded with status ${res.status}`);
+  const endpoints = ['https://pultok.com', 'https://pultok.com/upload'];
+  for (const endpoint of endpoints) {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) continue;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) continue;
+      const data = await res.json();
+      if (data && typeof data.url === 'string' && data.url) {
+        return data.url;
+      }
+    } catch {
+      // Try next endpoint or fallback
     }
-    const data = await res.json();
-    if (data && typeof data.url === 'string' && data.url) {
-      return data.url;
-    }
-    throw new Error('Invalid response structure from upload server');
-  } catch (err) {
-    if (isSupabaseConfigured && supabase) {
-      return uploadMediaToSupabaseStorage(file, 'avatars');
-    }
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
   }
+  if (isSupabaseConfigured && supabase) {
+    return uploadMediaToSupabaseStorage(file, 'avatars');
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 // Storage Media Upload (Supabase 'media' bucket) -> returns short public URL
@@ -1967,9 +2071,11 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
       reportSupabaseError(firstErr, 'fetchAllSupabaseCollections');
     }
 
-    const rawRooms = Array.isArray(liveRoomsRes.data)
-      ? (liveRoomsRes.data as Record<string, unknown>[])
-      : [];
+    const rawRooms = (
+      Array.isArray(liveRoomsRes.data)
+        ? (liveRoomsRes.data as Record<string, unknown>[])
+        : []
+    ).filter((r) => r.is_live !== false);
     const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
     const liveRows = rawRooms.filter((r) => r.room_type === 'live');
     const allSeats = Array.isArray(seatsRes.data)
