@@ -5046,6 +5046,11 @@ export default function App() {
           onClose={() => setIsCreateOpen(false)}
           onPublishPost={handlePublishPostFromModal}
           onPublishStory={handlePublishStoryFromModal}
+          onStartLiveStream={handleStartLiveStream}
+          onOpenVoiceRoomModal={() => setRoomCreateMode('voice')}
+          onValidateText={(text, label) =>
+            validateAndModerateText(text, label) !== null
+          }
         />
       </ErrorBoundary>
 

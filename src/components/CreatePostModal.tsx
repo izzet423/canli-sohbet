@@ -1,12 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, ImagePlus, Loader2, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ImagePlus,
+  Loader2,
+  Mic,
+  Radio,
+  Video,
+  X,
+} from 'lucide-react';
+import { ASSETS } from '../data/seedData';
 import {
   canPublishWithinDailyQuota,
   inspectMediaFileForNsfw,
 } from '../lib/security';
 import { uploadMediaToR2 } from '../lib/supabaseSync';
 
-export type CreatePostModalMode = 'post' | 'story';
+export type CreatePostModalMode = 'post' | 'story' | 'live';
 
 interface CreatePostModalProps {
   isOpen: boolean;
@@ -24,6 +34,12 @@ interface CreatePostModalProps {
     mediaUrl: string;
     mediaType: 'image' | 'video';
   }) => Promise<{ ok: boolean; error?: string }>;
+  onStartLiveStream?: (payload: {
+    title: string;
+    coverUrl: string;
+  }) => void;
+  onOpenVoiceRoomModal?: () => void;
+  onValidateText?: (text: string, contextLabel: string) => boolean;
 }
 
 export const CreatePostModal: React.FC<CreatePostModalProps> = ({
@@ -34,12 +50,16 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   onClose,
   onPublishPost,
   onPublishStory,
+  onStartLiveStream,
+  onOpenVoiceRoomModal,
+  onValidateText,
 }) => {
   const [mode, setMode] = useState<CreatePostModalMode>(initialMode);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
   const [caption, setCaption] = useState('');
+  const [liveTitle, setLiveTitle] = useState('Canlı Yayım · Xoş Gəlmisiniz ✨');
   const [isUploading, setIsUploading] = useState(false);
   const [technicalError, setTechnicalError] = useState<string | null>(null);
 
@@ -50,6 +70,20 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       setMode(initialMode);
       setTechnicalError(null);
       setIsUploading(false);
+
+      // Pause and mute all background <video> and <audio> elements immediately when modal opens
+      const mediaElements = document.querySelectorAll<
+        HTMLVideoElement | HTMLAudioElement
+      >('video, audio');
+      mediaElements.forEach((el) => {
+        if (el.dataset.createModalPreview === 'true') return;
+        try {
+          el.pause();
+          el.muted = true;
+        } catch {
+          // Ignore playback interruption errors
+        }
+      });
     } else {
       setSelectedFile(null);
       setCaption('');
@@ -184,12 +218,36 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
     }
   };
 
+  const handleLiveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = liveTitle.trim();
+    if (!trimmed) {
+      setTechnicalError('Zəhmət olmasa yayım başlığı yazın.');
+      return;
+    }
+    if (onValidateText && !onValidateText(trimmed, 'Canlı yayım başlığı')) {
+      return;
+    }
+    onStartLiveStream?.({
+      title: trimmed,
+      coverUrl: ASSETS.coverBaku,
+    });
+    onClose();
+  };
+
+  const headerTitle =
+    mode === 'story'
+      ? 'Status (24s)'
+      : mode === 'live'
+      ? 'Canlı Yayım'
+      : 'Post';
+
   return (
     <div
       className="fixed inset-0 z-[100] bg-black text-white flex flex-col"
       role="dialog"
       aria-modal="true"
-      aria-label={mode === 'story' ? 'Status (24s)' : 'Yeni Post'}
+      aria-label={headerTitle}
     >
       <div className="w-full max-w-md mx-auto h-full flex flex-col">
         {/* Top Bar */}
@@ -209,7 +267,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           )}
 
           <h2 className="text-sm font-bold tracking-wide text-white/95">
-            {mode === 'story' ? 'Status (24s)' : 'Post'}
+            {headerTitle}
           </h2>
 
           <button
@@ -231,7 +289,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           className="hidden"
         />
 
-        {/* Stage 1: Media Selection */}
+        {/* Stage 1: Media Selection or Live Stream Launch */}
         {!selectedFile ? (
           <>
             <div className="flex-1 flex flex-col items-center justify-center px-6 gap-4">
@@ -245,30 +303,83 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full min-h-[220px] rounded-3xl border border-white/15 bg-zinc-900/90 hover:bg-zinc-900 hover:border-white/30 px-6 py-8 flex flex-col items-center justify-center gap-4 text-center cursor-pointer transition active:scale-[0.99]"
-              >
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-rose-500 via-pink-500 to-amber-400 flex items-center justify-center shadow-lg shadow-rose-500/25">
-                  <ImagePlus className="w-8 h-8 text-white" />
-                </div>
-                <span className="text-base font-bold text-white">
-                  Qalereyadan Şəkil və ya Video Seç
-                </span>
-              </button>
+              {mode === 'live' ? (
+                <form
+                  onSubmit={handleLiveSubmit}
+                  className="w-full rounded-3xl border border-white/15 bg-zinc-900/90 p-6 space-y-4"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-rose-600 to-pink-500 flex items-center justify-center shadow-lg shadow-rose-500/25 shrink-0">
+                      <Radio className="w-6 h-6 text-white animate-pulse" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-black text-white">
+                        Canlı Yayım Başlat
+                      </h3>
+                      <p className="text-xs text-zinc-400">
+                        Kamera və ya səsli otaq ilə canlı efirə qoşulun
+                      </p>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    required
+                    value={liveTitle}
+                    onChange={(e) => setLiveTitle(e.target.value)}
+                    placeholder="Yayım başlığı..."
+                    maxLength={100}
+                    className="w-full min-h-[48px] rounded-xl bg-black/70 border border-white/15 px-4 text-sm text-white placeholder:text-zinc-400 focus:border-rose-400 focus:outline-none"
+                  />
+
+                  <button
+                    type="submit"
+                    className="w-full min-h-[52px] rounded-2xl bg-gradient-to-r from-rose-600 via-pink-500 to-rose-500 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-rose-500/25 cursor-pointer transition active:scale-[0.99]"
+                  >
+                    <Video className="w-5 h-5" />
+                    <span>Canlı Yayıma Başla</span>
+                  </button>
+
+                  {onOpenVoiceRoomModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenVoiceRoomModal();
+                      }}
+                      className="w-full min-h-[46px] rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-bold text-zinc-200 flex items-center justify-center gap-2 cursor-pointer transition"
+                    >
+                      <Mic className="w-4 h-4 text-violet-400" />
+                      <span>Səsli Otaq Aç (10 Yer)</span>
+                    </button>
+                  )}
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full min-h-[220px] rounded-3xl border border-white/15 bg-zinc-900/90 hover:bg-zinc-900 hover:border-white/30 px-6 py-8 flex flex-col items-center justify-center gap-4 text-center cursor-pointer transition active:scale-[0.99]"
+                >
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-rose-500 via-pink-500 to-amber-400 flex items-center justify-center shadow-lg shadow-rose-500/25">
+                    <ImagePlus className="w-8 h-8 text-white" />
+                  </div>
+                  <span className="text-base font-bold text-white">
+                    Qalereyadan Şəkil və ya Video Seç
+                  </span>
+                </button>
+              )}
             </div>
 
-            {/* Bottom 2 Simple Tabs: Post & Status (24s) */}
-            <footer className="pb-[max(20px,env(safe-area-inset-bottom))] pt-3 px-6 border-t border-white/10 bg-black shrink-0">
-              <div className="grid grid-cols-2 gap-3">
+            {/* Bottom 3-Tab Switcher: Post | Status (24s) | Canlı Yayım */}
+            <footer className="pb-[max(20px,env(safe-area-inset-bottom))] pt-3 px-4 border-t border-white/10 bg-black shrink-0">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setMode('post');
                     setTechnicalError(null);
                   }}
-                  className={`min-h-[44px] rounded-xl text-sm font-bold transition cursor-pointer ${
+                  className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition cursor-pointer ${
                     mode === 'post'
                       ? 'bg-white text-black'
                       : 'bg-zinc-900 text-zinc-400 hover:text-white'
@@ -282,13 +393,32 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                     setMode('story');
                     setTechnicalError(null);
                   }}
-                  className={`min-h-[44px] rounded-xl text-sm font-bold transition cursor-pointer ${
+                  className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition cursor-pointer ${
                     mode === 'story'
                       ? 'bg-white text-black'
                       : 'bg-zinc-900 text-zinc-400 hover:text-white'
                   }`}
                 >
                   Status (24s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('live');
+                    setTechnicalError(null);
+                  }}
+                  className={`min-h-[44px] px-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    mode === 'live'
+                      ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/25'
+                      : 'bg-zinc-900 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      mode === 'live' ? 'bg-white animate-pulse' : 'bg-rose-500'
+                    }`}
+                  />
+                  <span>Canlı Yayım</span>
                 </button>
               </div>
             </footer>
@@ -302,6 +432,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                   (mediaType === 'video' ? (
                     <video
                       src={previewUrl}
+                      data-create-modal-preview="true"
                       controls
                       autoPlay
                       loop
