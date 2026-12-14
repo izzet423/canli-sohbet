@@ -159,9 +159,9 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       {/* Mobile Fixed Bottom Navigation Bar (5 sections, <= 15% height) */}
       <nav
         aria-label="Mobil alt menyu"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 border-t transition-colors pb-[env(safe-area-inset-bottom)] ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-50 border-t transition-colors pb-[env(safe-area-inset-bottom)] ${
           isHome
-            ? 'bg-black/80 backdrop-blur-md border-white/10'
+            ? 'bg-black/85 backdrop-blur-md border-white/10'
             : 'bg-[#0B0F19]/95 backdrop-blur-lg border-white/10'
         }`}
       >
@@ -194,24 +194,29 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
             </span>
           </button>
 
-          {/* 3. Ortadakı "+" düyməsi */}
+          {/* 3. Ortadakı "+Canlı" düyməsi */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={onOpenCreateMenu}
               aria-label="Yeni paylaşım və ya canlı yayım yarat"
-              className="relative min-w-[52px] min-h-[44px] flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+              className="min-w-[54px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
             >
-              <span
-                aria-hidden="true"
-                className="absolute inset-y-1 left-0.5 right-2 rounded-xl bg-amber-400"
-              />
-              <span
-                aria-hidden="true"
-                className="absolute inset-y-1 left-2 right-0.5 rounded-xl bg-rose-500"
-              />
-              <span className="relative w-11 h-9 rounded-xl bg-white text-slate-950 flex items-center justify-center shadow-md">
-                <Plus className="w-5 h-5 stroke-[2.8]" />
+              <span className="relative w-11 h-7 flex items-center justify-center">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 right-1.5 rounded-xl bg-amber-400"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-1.5 right-0 rounded-xl bg-rose-500"
+                />
+                <span className="relative w-9 h-7 rounded-xl bg-white text-slate-950 flex items-center justify-center shadow-md">
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                </span>
+              </span>
+              <span className="text-[10px] font-extrabold tracking-tight text-amber-300 whitespace-nowrap">
+                +Canlı
               </span>
             </button>
           </div>

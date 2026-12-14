@@ -60,10 +60,10 @@
   0% {
     opacity: 0;
   }
-  8% {
+  7% {
     opacity: 1;
   }
-  86% {
+  88% {
     opacity: 1;
   }
   100% {
@@ -113,9 +113,55 @@
   }
 }
 
+@keyframes gift-vehicle-fly {
+  0% {
+    transform: translate3d(-48vw, 18vh, 0) scale(0.55) rotate(-10deg);
+    opacity: 0;
+  }
+  18% {
+    transform: translate3d(-6vw, -2vh, 0) scale(1.08) rotate(2deg);
+    opacity: 1;
+  }
+  58% {
+    transform: translate3d(4vw, -6vh, 0) scale(1.15) rotate(-2deg);
+    opacity: 1;
+  }
+  84% {
+    transform: translate3d(12vw, -10vh, 0) scale(1.12) rotate(1deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(54vw, -22vh, 0) scale(0.85) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes gift-crown-spin {
+  0% {
+    transform: perspective(900px) rotateY(-180deg) scale(0.45);
+    opacity: 0;
+  }
+  25% {
+    transform: perspective(900px) rotateY(15deg) scale(1.15);
+    opacity: 1;
+  }
+  55% {
+    transform: perspective(900px) rotateY(360deg) scale(1.08);
+    opacity: 1;
+  }
+  82% {
+    transform: perspective(900px) rotateY(720deg) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(900px) rotateY(750deg) scale(0.95);
+    opacity: 0.9;
+  }
+}
+
 @keyframes gift-banner-rise {
   0% {
-    transform: translateY(22px) scale(0.92);
+    transform: translateY(-18px) scale(0.94);
     opacity: 0;
   }
   100% {
@@ -125,7 +171,7 @@
 }
 
 .animate-gift-lifecycle {
-  animation: gift-overlay-lifecycle 3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: gift-overlay-lifecycle 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-gift-shockwave {
@@ -138,8 +184,16 @@
     gift-float 2.2s ease-in-out 0.55s infinite;
 }
 
+.animate-gift-vehicle-fly {
+  animation: gift-vehicle-fly 3.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-gift-crown-spin {
+  animation: gift-crown-spin 3.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .animate-gift-banner {
-  animation: gift-banner-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.14s both;
+  animation: gift-banner-rise 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.1s both;
 }
 
 @keyframes live-heart-float {

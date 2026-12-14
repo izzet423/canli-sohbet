@@ -1606,9 +1606,15 @@ export default function App() {
   const safeWithdrawalRequests = Array.isArray(withdrawalRequests)
     ? withdrawalRequests
     : [];
-  const safeGiftCatalog = Array.isArray(giftCatalog)
-    ? giftCatalog
-    : GIFT_CATALOG;
+  const safeGiftCatalog = useMemo(() => {
+    const base =
+      Array.isArray(giftCatalog) && giftCatalog.length > 0
+        ? giftCatalog
+        : GIFT_CATALOG;
+    const existingIds = new Set(base.map((g) => g.id));
+    const additions = GIFT_CATALOG.filter((g) => !existingIds.has(g.id));
+    return [...base, ...additions].sort((a, b) => a.order - b.order);
+  }, [giftCatalog]);
   const safeCoinPackages = Array.isArray(coinPackages)
     ? coinPackages
     : COIN_PACKAGES;
@@ -3259,7 +3265,7 @@ export default function App() {
 
     const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     const giftId = `rg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const giftText = `${targetName} üçün ${gift.name} göndərdi (${gift.cost} ${coinLabel})`;
+    const giftText = `${profile.fullName} ➡️ ${targetName} üçün ${gift.name} göndərdi!`;
     const newGiftMsg = {
       id: giftId,
       senderName: profile.fullName,
@@ -3575,9 +3581,7 @@ export default function App() {
 
     const coinLabel = currency === 'silver' ? 'Gümüş Sikkə' : 'Qızıl Sikkə';
     const giftId = `lg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const giftText = recipientOverride
-      ? `${targetName} üçün ${gift.name} göndərdi (${gift.cost} ${coinLabel})`
-      : `${gift.name} göndərdi (${gift.cost} ${coinLabel})`;
+    const giftText = `${profile.fullName} ➡️ ${targetName} üçün ${gift.name} göndərdi!`;
 
     setLiveStreams((prev) =>
       prev.map((s) => {
@@ -4528,20 +4532,24 @@ export default function App() {
             }
             onRemoteGiftReceived={(giftPayload) => {
               const matchedGift =
-                safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji) || {
-                  id: `remote_${giftPayload.id}`,
+                (giftPayload.giftId &&
+                  safeGiftCatalog.find((g) => g.id === giftPayload.giftId)) ||
+                (giftPayload.giftEmoji &&
+                  safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji)) || {
+                  id: giftPayload.giftId || `remote_${giftPayload.id}`,
                   order: 1,
-                  name: 'Hədiyyə',
+                  name: giftPayload.giftName || 'Hədiyyə',
                   emoji: giftPayload.giftEmoji || '🎁',
-                  cost: 100,
-                  category: 'luxury' as const,
-                  categoryLabel: 'Lüks',
+                  cost: giftPayload.giftCost || 100,
+                  category: giftPayload.giftCategory || ('luxury' as const),
+                  categoryLabel: 'Lüks' as const,
                 };
               playGiftSound(matchedGift.category, true);
               setGiftEvent({
                 id: `remote_${giftPayload.id}`,
                 senderName: giftPayload.senderName,
-                creatorName: activeVoiceRoom.ownerName,
+                creatorName:
+                  giftPayload.recipientName || activeVoiceRoom.ownerName,
                 gift: matchedGift,
               });
             }}
@@ -4576,20 +4584,24 @@ export default function App() {
             onUpdateStreamPkState={handleUpdateLiveStreamPkState}
             onRemoteGiftReceived={(giftPayload) => {
               const matchedGift =
-                safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji) || {
-                  id: `remote_${giftPayload.id}`,
+                (giftPayload.giftId &&
+                  safeGiftCatalog.find((g) => g.id === giftPayload.giftId)) ||
+                (giftPayload.giftEmoji &&
+                  safeGiftCatalog.find((g) => g.emoji === giftPayload.giftEmoji)) || {
+                  id: giftPayload.giftId || `remote_${giftPayload.id}`,
                   order: 1,
-                  name: 'Hədiyyə',
+                  name: giftPayload.giftName || 'Hədiyyə',
                   emoji: giftPayload.giftEmoji || '🎁',
-                  cost: 100,
-                  category: 'luxury' as const,
-                  categoryLabel: 'Lüks',
+                  cost: giftPayload.giftCost || 100,
+                  category: giftPayload.giftCategory || ('luxury' as const),
+                  categoryLabel: 'Lüks' as const,
                 };
               playGiftSound(matchedGift.category, true);
               setGiftEvent({
                 id: `remote_${giftPayload.id}`,
                 senderName: giftPayload.senderName,
-                creatorName: activeLiveStream.hostName,
+                creatorName:
+                  giftPayload.recipientName || activeLiveStream.hostName,
                 gift: matchedGift,
               });
             }}

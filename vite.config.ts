@@ -26,12 +26,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'PulTok',
-          short_name: 'PulTok',
+          name: 'PultOK',
+          short_name: 'PultOK',
           description:
-            'PulTok — 100% pulsuz sosial şəbəkə, Bilik Viktorinası və əyləncə platforması.',
-          theme_color: '#0b0616',
-          background_color: '#0b0616',
+            'PultOK — 100% pulsuz sosial şəbəkə, canlı yayım, səsli otaqlar və əyləncə platforması.',
+          theme_color: '#0f172a',
+          background_color: '#0f172a',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',

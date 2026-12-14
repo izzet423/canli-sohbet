@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Eye, Megaphone, Mic, Plus, Radio, Users, Video } from 'lucide-react';
+import React, { useState } from 'react';
+import { Eye, Mic, Plus, Radio, Users, Video } from 'lucide-react';
 import type { LiveStreamRoom, VoiceRoom } from '../types/pultok';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 interface RoomsHubViewProps {
   voiceRooms: VoiceRoom[];
@@ -130,7 +131,14 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                   <span>Otaq Yarat</span>
                 </button>
               </div>
-              {!hideAds && <RoomsAdBannerCard clientId={adSenseClientId} slotIndex={0} />}
+              {!hideAds && (
+                <SponsoredAdSlot
+                  clientId={adSenseClientId}
+                  slotIndex={0}
+                  placement="pultok-rooms-list"
+                  variant="rooms"
+                />
+              )}
             </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -215,7 +223,12 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
 
                     {showAdAfter && (
                       <div className="sm:col-span-2 lg:col-span-3">
-                        <RoomsAdBannerCard clientId={adSenseClientId} slotIndex={index + 1} />
+                        <SponsoredAdSlot
+                          clientId={adSenseClientId}
+                          slotIndex={index + 1}
+                          placement="pultok-rooms-list"
+                          variant="rooms"
+                        />
                       </div>
                     )}
                   </React.Fragment>
@@ -244,7 +257,14 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                 <span>Canlı Aç</span>
               </button>
             </div>
-            {!hideAds && <RoomsAdBannerCard clientId={adSenseClientId} slotIndex={99} />}
+            {!hideAds && (
+              <SponsoredAdSlot
+                clientId={adSenseClientId}
+                slotIndex={99}
+                placement="pultok-rooms-list"
+                variant="rooms"
+              />
+            )}
           </>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -303,7 +323,12 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
 
                   {showLiveAdAfter && (
                     <div className="col-span-2 sm:col-span-3 lg:col-span-4">
-                      <RoomsAdBannerCard clientId={adSenseClientId} slotIndex={200 + index} />
+                      <SponsoredAdSlot
+                        clientId={adSenseClientId}
+                        slotIndex={200 + index}
+                        placement="pultok-rooms-list"
+                        variant="rooms"
+                      />
                     </div>
                   )}
                 </React.Fragment>
@@ -316,49 +341,3 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   );
 };
 
-// Audio-safe display ad banner slot for AdSense / Adsterra between rooms (never interrupts voice audio)
-const RoomsAdBannerCard: React.FC<{ clientId: string; slotIndex: number }> = ({
-  clientId,
-  slotIndex,
-}) => {
-  const adPushedRef = useRef(false);
-
-  useEffect(() => {
-    if (adPushedRef.current) return;
-    adPushedRef.current = true;
-    try {
-      const w = window as unknown as { adsbygoogle?: unknown[] };
-      w.adsbygoogle = w.adsbygoogle || [];
-      w.adsbygoogle.push({});
-    } catch {
-      // Ignore AdSense / Adsterra blocker errors silently
-    }
-  }, [slotIndex]);
-
-  return (
-    <aside
-      aria-label="Sponsorlu Reklam Bölməsi"
-      data-ad-placement="pultok-rooms-list-banner"
-      className="w-full rounded-2xl border border-amber-400/25 bg-gradient-to-r from-[#131A2D] via-[#17122B] to-[#131A2D] p-3.5 space-y-2 shadow-lg"
-    >
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 font-bold">
-          <Megaphone className="w-3 h-3" />
-          <span>Sponsorlu Tərəfdaş</span>
-        </span>
-        <span className="text-slate-400 font-semibold">PulTok Reklam · Səssiz Banner</span>
-      </div>
-
-      <div className="min-h-[96px] rounded-xl bg-[#0A0E19]/90 border border-white/10 flex items-center justify-center overflow-hidden p-2">
-        <ins
-          className="adsbygoogle"
-          style={{ display: 'block', width: '100%', minHeight: '90px' }}
-          data-ad-client={clientId || 'ca-pub-7306555788309091'}
-          data-ad-slot="auto"
-          data-ad-format="horizontal"
-          data-full-width-responsive="true"
-        />
-      </div>
-    </aside>
-  );
-};

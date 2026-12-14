@@ -65,8 +65,9 @@ export const GIFT_CATALOG: GiftDefinition[] = [
   { id: 'mic', order: 4, name: 'Mikrofon', emoji: '🎤', cost: 100, category: 'luxury', categoryLabel: 'Lüks' },
   { id: 'baku_towers', order: 5, name: 'Alov Qülləsi', emoji: '🌆', cost: 300, category: 'luxury', categoryLabel: 'Lüks' },
   { id: 'supercar', order: 6, name: 'İdman Maşını', emoji: '🏎️', cost: 1000, category: 'luxury', categoryLabel: 'Lüks' },
-  { id: 'space_rocket', order: 7, name: 'Kosmik Raket', emoji: '🚀', cost: 5000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
-  { id: 'royal_crown', order: 8, name: 'Kral Tacı', emoji: '👑', cost: 10000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
+  { id: 'golden_yacht', order: 7, name: 'Qızıl Yaxta', emoji: '🛥️', cost: 2500, category: 'luxury', categoryLabel: 'Lüks' },
+  { id: 'space_rocket', order: 8, name: 'Kosmik Raket', emoji: '🚀', cost: 5000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
+  { id: 'royal_crown', order: 9, name: 'Kral Tacı', emoji: '👑', cost: 10000, category: 'legendary', categoryLabel: 'Əfsanəvi' },
 ];
 
 export const OWNER_EMAIL = 'izzetnovruzov898@gmail.com';

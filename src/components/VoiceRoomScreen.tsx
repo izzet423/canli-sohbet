@@ -43,6 +43,7 @@ import {
 } from '../lib/supabaseSync';
 import { cleanZegoUserId } from '../lib/zegocloud';
 import type {
+  GiftCategory,
   GiftDefinition,
   PkBattleState,
   RoomChatMessage,
@@ -55,6 +56,7 @@ import {
   type GiftCurrencyType,
   type GiftRecipientOption,
 } from './GiftDrawerSheet';
+import { LuxuryGiftIcon3D } from './LuxuryGiftIcon3D';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
@@ -318,7 +320,12 @@ interface VoiceRoomScreenProps {
   onRemoteGiftReceived?: (payload: {
     id: string;
     senderName: string;
+    recipientName?: string;
+    giftId?: string;
+    giftName?: string;
     giftEmoji?: string;
+    giftCost?: number;
+    giftCategory?: GiftCategory;
     text: string;
   }) => void;
   onOpenWallet: () => void;
@@ -404,7 +411,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   );
   const [pkWinnerBanner, setPkWinnerBanner] =
     useState<PkResultBannerState | null>(null);
-  const [selectedGiftTargetId, setSelectedGiftTargetId] = useState<string>('host');
+  const [seatNotice, setSeatNotice] = useState<string | null>(null);
+  const [selectedGiftTargetId, setSelectedGiftTargetId] = useState<string>(
+    () => room.ownerId || 'host'
+  );
 
   // Treasure Chest (+20 coins after 3 minutes in room)
   const [chestSeconds, setChestSeconds] = useState(0);
@@ -413,6 +423,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const stardustCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const roomChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
+    null
+  );
+  const seatNoticeTimerRef = useRef<number | null>(null);
   const entranceTimerRef = useRef<number | null>(null);
   const spinTimersRef = useRef<number[]>([]);
   const pkComboTrackerRef = useRef<{
@@ -749,6 +763,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   useEffect(() => {
     return () => {
+      if (seatNoticeTimerRef.current) {
+        window.clearTimeout(seatNoticeTimerRef.current);
+      }
       if (entranceTimerRef.current) {
         window.clearTimeout(entranceTimerRef.current);
       }
@@ -1004,6 +1021,36 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           }
         }
       )
+      .on('broadcast', { event: 'gift_show' }, (msg) => {
+        if (!active || !msg?.payload) return;
+        const p = msg.payload as {
+          id?: string;
+          senderId?: string;
+          senderName?: string;
+          recipientName?: string;
+          giftId?: string;
+          giftName?: string;
+          giftEmoji?: string;
+          giftCost?: number;
+          giftCategory?: GiftCategory;
+          text?: string;
+        };
+        if (!p.id || seenGiftIdsRef.current.has(p.id)) return;
+        seenGiftIdsRef.current.add(p.id);
+        if (p.senderId && p.senderId !== currentUser.id) {
+          onRemoteGiftReceivedRef.current?.({
+            id: p.id,
+            senderName: p.senderName || 'VIP İstifadəçi',
+            recipientName: p.recipientName,
+            giftId: p.giftId,
+            giftName: p.giftName,
+            giftEmoji: p.giftEmoji,
+            giftCost: p.giftCost,
+            giftCategory: p.giftCategory,
+            text: p.text || '',
+          });
+        }
+      })
       .on(
         'postgres_changes',
         {
@@ -1041,8 +1088,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       )
       .subscribe();
 
+    roomChannelRef.current = channel;
+
     return () => {
       active = false;
+      roomChannelRef.current = null;
       window.clearInterval(syncInterval);
       void client.removeChannel(channel);
     };
@@ -1095,12 +1145,26 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     onToggleSeatCamera?.(room.id, nextCameraOn);
   };
 
+  const showSeatNotice = (msg: string) => {
+    setSeatNotice(msg);
+    if (seatNoticeTimerRef.current) {
+      window.clearTimeout(seatNoticeTimerRef.current);
+    }
+    seatNoticeTimerRef.current = window.setTimeout(() => {
+      setSeatNotice(null);
+    }, 2600);
+  };
+
   const handleSeatClick = (
     seatNumber: number,
     occupantId?: string,
     occupantName?: string
   ) => {
     if (!occupantId) {
+      if (isSeated) {
+        showSeatNotice('Artıq yerdəsiniz');
+        return;
+      }
       onSitInSeat(room.id, seatNumber);
       return;
     }
@@ -1110,18 +1174,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       onLeaveSeat(room.id);
       return;
     }
-    if (isRoomHost) {
-      const targetSeat = safeSeats.find((s) => s.seatNumber === seatNumber);
-      setModerationTarget({
-        seatNumber,
-        userId: occupantId,
-        userName: occupantName || 'İstifadəçi',
-        avatarUrl: targetSeat?.occupantAvatarUrl,
-        isMuted: Boolean(targetSeat?.isMuted),
-      });
-      return;
-    }
-    onOpenPublicProfile?.(occupantId, occupantName);
+    const targetSeat = safeSeats.find((s) => s.seatNumber === seatNumber);
+    setModerationTarget({
+      seatNumber,
+      userId: occupantId,
+      userName: occupantName || 'İstifadəçi',
+      avatarUrl: targetSeat?.occupantAvatarUrl,
+      isMuted: Boolean(targetSeat?.isMuted),
+    });
   };
 
   const handleChatSubmit = (e: React.FormEvent) => {
@@ -1375,28 +1435,72 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
   const giftOptions: GiftRecipientOption[] = useMemo(() => {
     const opts: GiftRecipientOption[] = [];
+    const seenUserIds = new Set<string>();
+
     if (pkState?.active) {
       opts.push({
         id: 'red',
-        label: `🔴 1-ci Yer (${seat1?.occupantName || 'Qırmızı'})`,
+        userId: seat1?.occupantId || room.ownerId,
+        label: seat1?.occupantName || '1-ci Yer',
+        avatarUrl: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+        badgeText: '1-ci Yer',
         side: 'red',
       });
       opts.push({
         id: 'blue',
-        label: `🔵 2-ci Yer (${seat2?.occupantName || 'Mavi'})`,
+        userId: seat2?.occupantId || room.ownerId,
+        label: seat2?.occupantName || '2-ci Yer',
+        avatarUrl: seat2?.occupantAvatarUrl || '',
+        badgeText: '2-ci Yer',
         side: 'blue',
       });
     }
+
+    const hostKey = room.ownerId || 'host';
+    seenUserIds.add(hostKey);
     opts.push({
-      id: 'host',
-      label: `👑 ${room.ownerName}`,
+      id: hostKey,
+      userId: room.ownerId,
+      label: room.ownerName,
+      avatarUrl: room.ownerAvatarUrl,
+      badgeText: 'Sahib',
       side: 'host',
     });
+
+    safeSeats.forEach((seat) => {
+      if (!seat.occupantId || seenUserIds.has(seat.occupantId)) return;
+      seenUserIds.add(seat.occupantId);
+      opts.push({
+        id: seat.occupantId,
+        userId: seat.occupantId,
+        label: seat.occupantName || `${seat.seatNumber}-ci yer`,
+        avatarUrl: seat.occupantAvatarUrl,
+        badgeText: `${seat.seatNumber}-ci`,
+        side: 'seat',
+      });
+    });
+
     return opts;
-  }, [pkState?.active, seat1?.occupantName, seat2?.occupantName, room.ownerName]);
+  }, [
+    pkState?.active,
+    seat1?.occupantId,
+    seat1?.occupantName,
+    seat1?.occupantAvatarUrl,
+    seat2?.occupantId,
+    seat2?.occupantName,
+    seat2?.occupantAvatarUrl,
+    room.ownerId,
+    room.ownerName,
+    room.ownerAvatarUrl,
+    safeSeats,
+  ]);
 
   const activeRecipientOption =
-    giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
+    giftOptions.find(
+      (o) => o.id === selectedGiftTargetId || o.userId === selectedGiftTargetId
+    ) ||
+    giftOptions.find((o) => o.side === 'host') ||
+    giftOptions[0];
 
   const handleRoomGiftSubmit = async (
     gift: GiftDefinition,
@@ -1414,6 +1518,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             userId: seat2?.occupantId || room.ownerId,
             userName: seat2?.occupantName || room.ownerName,
           }
+        : activeRecipientOption
+        ? {
+            userId: activeRecipientOption.userId || room.ownerId,
+            userName: activeRecipientOption.label || room.ownerName,
+          }
         : {
             userId: room.ownerId,
             userName: room.ownerName,
@@ -1421,6 +1530,29 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
     const ok = await onSendGift(room.id, gift, recipientOverride, currency);
     if (!ok) return false;
+
+    const broadcastId = `bcast_g_${Date.now()}_${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+    seenGiftIdsRef.current.add(broadcastId);
+    if (roomChannelRef.current) {
+      void roomChannelRef.current.send({
+        type: 'broadcast',
+        event: 'gift_show',
+        payload: {
+          id: broadcastId,
+          senderId: currentUser.id,
+          senderName: currentUser.fullName,
+          recipientName: recipientOverride.userName,
+          giftId: gift.id,
+          giftName: gift.name,
+          giftEmoji: gift.emoji,
+          giftCost: gift.cost,
+          giftCategory: gift.category,
+          text: `${currentUser.fullName} ➡️ ${recipientOverride.userName} üçün ${gift.name} göndərdi!`,
+        },
+      });
+    }
 
     if (pkState?.active && (side === 'red' || side === 'blue')) {
       const scoreMsgId = `pk_pts_${Date.now()}_${Math.random()
@@ -1870,6 +2002,15 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         </div>
       )}
 
+      {/* Already-Seated Notice Toast */}
+      {seatNotice && (
+        <div className="pointer-events-none fixed top-28 left-0 right-0 z-50 flex justify-center px-4">
+          <div className="px-4 py-2 rounded-full border border-amber-300/70 bg-[#1B0D2E]/95 backdrop-blur-xl text-amber-200 text-xs font-extrabold shadow-xl">
+            {seatNotice}
+          </div>
+        </div>
+      )}
+
       {/* VIP Entrance Ribbon ("✨ [Adı] otağa qoşuldu!") */}
       {vipEntranceBanner && (
         <div className="pointer-events-none fixed top-28 sm:top-32 left-0 right-0 z-40 flex justify-center px-4">
@@ -2300,9 +2441,19 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          onOpenPublicProfile?.(room.ownerId, room.ownerName)
-                        }
+                        onClick={() => {
+                          if (room.ownerId !== currentUser.id) {
+                            setModerationTarget({
+                              seatNumber: 0,
+                              userId: room.ownerId,
+                              userName: room.ownerName,
+                              avatarUrl: room.ownerAvatarUrl,
+                              isMuted: !isOwnerSpeaking,
+                            });
+                          } else {
+                            onOpenPublicProfile?.(room.ownerId, room.ownerName);
+                          }
+                        }}
                         aria-label={`Otaq sahibi ${room.ownerName}`}
                         className="relative w-[76px] h-[76px] sm:w-[88px] sm:h-[88px] rounded-full flex items-center justify-center cursor-pointer animate-throne-3d active:scale-95 transition-transform"
                       >
@@ -2568,6 +2719,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 >
                   {msg.type === 'system' ? (
                     <span>{msg.text}</span>
+                  ) : msg.type === 'gift' && msg.text.includes('➡️') ? (
+                    <p className="leading-relaxed font-semibold text-amber-100">
+                      <span className="mr-1.5">{msg.giftEmoji || '🎁'}</span>
+                      <span>{msg.text}</span>
+                    </p>
                   ) : (
                     <p className="leading-relaxed">
                       <span className="font-bold text-amber-300 mr-1.5">
@@ -2804,14 +2960,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       <GiftDrawerSheet
         isOpen={isGiftOpen}
         recipientName={
-          activeRecipientOption?.side === 'red'
-            ? seat1?.occupantName || '1-ci Yer'
-            : activeRecipientOption?.side === 'blue'
-            ? seat2?.occupantName || '2-ci Yer'
-            : room.ownerName
+          activeRecipientOption?.label || room.ownerName
         }
-        recipientOptions={pkState?.active ? giftOptions : undefined}
-        selectedRecipientId={selectedGiftTargetId}
+        recipientOptions={giftOptions}
+        selectedRecipientId={activeRecipientOption?.id || selectedGiftTargetId}
         onSelectRecipient={(opt) => setSelectedGiftTargetId(opt.id)}
         coins={currentUser.coins}
         silverCoins={currentUser.silverCoins ?? 0}
@@ -2829,8 +2981,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         onClose={() => setPkWinnerBanner(null)}
       />
 
-      {/* Host Moderation Menu Modal (Mute / Kick / Report / Block) */}
-      {moderationTarget && isRoomHost && (
+      {/* Seat Profile, Direct Gift & Host Moderation Menu Modal */}
+      {moderationTarget && (
         <div
           onClick={() => setModerationTarget(null)}
           className="fixed inset-0 z-[135] bg-black/75 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -2858,7 +3010,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                     {moderationTarget.userName}
                   </h3>
                   <p className="text-[11px] text-amber-200/80">
-                    {moderationTarget.seatNumber}-ci mikrofon · Otaq Sahibi İdarəsi
+                    {moderationTarget.seatNumber > 0
+                      ? `${moderationTarget.seatNumber}-ci mikrofon kürsüsü`
+                      : 'Otaq Sahibi'}
                   </p>
                 </div>
               </div>
@@ -2876,80 +3030,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  onHostToggleSeatMute?.(
-                    room.id,
-                    moderationTarget.seatNumber,
-                    !moderationTarget.isMuted
-                  );
+                  const targetId = moderationTarget.userId;
                   setModerationTarget(null);
+                  setSelectedGiftTargetId(targetId);
+                  setIsGiftOpen(true);
                 }}
-                className="w-full min-h-[44px] px-4 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
+                className="w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 cursor-pointer hover:brightness-105 transition-all"
               >
-                {moderationTarget.isMuted ? (
-                  <>
-                    <Mic className="w-4 h-4 text-emerald-300" />
-                    <span>Mikrofonu Aç</span>
-                  </>
-                ) : (
-                  <>
-                    <MicOff className="w-4 h-4 text-amber-300" />
-                    <span>Mikrofonu Bağla (Mute)</span>
-                  </>
-                )}
+                <Gift className="w-4 h-4" />
+                <span>🎁 Hədiyyə Göndər</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onHostKickUser?.(
-                    room.id,
-                    moderationTarget.seatNumber,
-                    moderationTarget.userId,
-                    moderationTarget.userName
-                  );
-                  setModerationTarget(null);
-                }}
-                className="w-full min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
-              >
-                <UserX className="w-4 h-4 text-rose-400" />
-                <span>Otaqdan At (Kick)</span>
-              </button>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onHostReportOrBlockUser?.(
-                      room.id,
-                      moderationTarget.userId,
-                      moderationTarget.userName,
-                      'report'
-                    );
-                    setModerationTarget(null);
-                  }}
-                  className="min-h-[42px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Flag className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Şikayət Et</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onHostReportOrBlockUser?.(
-                      room.id,
-                      moderationTarget.userId,
-                      moderationTarget.userName,
-                      'block'
-                    );
-                    setModerationTarget(null);
-                  }}
-                  className="min-h-[42px] px-3 rounded-xl bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Ban className="w-3.5 h-3.5 text-rose-400" />
-                  <span>Blokla</span>
-                </button>
-              </div>
 
               <button
                 type="button"
@@ -2958,11 +3048,93 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                   setModerationTarget(null);
                   onOpenPublicProfile?.(target.userId, target.userName);
                 }}
-                className="w-full min-h-[40px] px-4 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-purple-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-[42px] px-4 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-400/30 text-purple-200 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
                 <span>Profilinə Bax</span>
               </button>
+
+              {isRoomHost && moderationTarget.seatNumber > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onHostToggleSeatMute?.(
+                        room.id,
+                        moderationTarget.seatNumber,
+                        !moderationTarget.isMuted
+                      );
+                      setModerationTarget(null);
+                    }}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
+                  >
+                    {moderationTarget.isMuted ? (
+                      <>
+                        <Mic className="w-4 h-4 text-emerald-300" />
+                        <span>Mikrofonu Aç</span>
+                      </>
+                    ) : (
+                      <>
+                        <MicOff className="w-4 h-4 text-amber-300" />
+                        <span>Mikrofonu Bağla (Mute)</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onHostKickUser?.(
+                        room.id,
+                        moderationTarget.seatNumber,
+                        moderationTarget.userId,
+                        moderationTarget.userName
+                      );
+                      setModerationTarget(null);
+                    }}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-xs font-extrabold flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <UserX className="w-4 h-4 text-rose-400" />
+                    <span>Otaqdan At (Kick)</span>
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onHostReportOrBlockUser?.(
+                          room.id,
+                          moderationTarget.userId,
+                          moderationTarget.userName,
+                          'report'
+                        );
+                        setModerationTarget(null);
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Şikayət Et</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onHostReportOrBlockUser?.(
+                          room.id,
+                          moderationTarget.userId,
+                          moderationTarget.userName,
+                          'block'
+                        );
+                        setModerationTarget(null);
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl bg-rose-950/70 hover:bg-rose-900/70 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5 text-rose-400" />
+                      <span>Blokla</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -3034,16 +3206,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                           : 'bg-gradient-to-br from-white/15 to-purple-900/30 border-white/15'
                       }`}
                     >
-                      <span
-                        className="text-2xl leading-none select-none transform transition-transform duration-200"
-                        style={{
-                          filter: isActive
-                            ? 'drop-shadow(0 5px 12px rgba(251,191,36,0.95)) drop-shadow(0 2px 3px rgba(0,0,0,0.7))'
-                            : 'drop-shadow(0 4px 8px rgba(251,191,36,0.55)) drop-shadow(0 2px 2px rgba(0,0,0,0.6))',
-                        }}
-                      >
-                        {cell.emoji}
-                      </span>
+                      <LuxuryGiftIcon3D
+                        giftId={cell.giftId || cell.id}
+                        emoji={cell.emoji}
+                        size="sm"
+                      />
                     </div>
                     <span className="mt-1.5 text-[11px] font-extrabold text-white leading-tight drop-shadow-sm">
                       {cell.label}

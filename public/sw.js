@@ -1,15 +1,14 @@
 /* PulTok Background Push Notification & Instant Auto-Cache-Clearing Service Worker */
 /* eslint-disable no-restricted-globals */
 
-const CACHE_VERSION = 'pultok-v3-' + Date.now();
+const CACHE_VERSION = 'pultok-v4';
+const CORE_SHELL_ASSETS = ['/', '/manifest.json', '/pwa-192x192.png', '/pwa-512x512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
-      .keys()
-      .then((cacheNames) =>
-        Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)))
-      )
+      .open(CACHE_VERSION)
+      .then((cache) => cache.addAll(CORE_SHELL_ASSETS).catch(() => {}))
       .then(() => self.skipWaiting())
   );
 });

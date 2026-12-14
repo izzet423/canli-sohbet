@@ -9,12 +9,12 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <meta name="theme-color" content="#0b0616" />
-    <meta name="application-name" content="PulTok" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="application-name" content="PultOK" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="PulTok" />
+    <meta name="apple-mobile-web-app-title" content="PultOK" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -160,24 +160,20 @@
         }
       } catch (e) {}
     </script>
-  </head>
-  <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
     <script>
       try {
         if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
           window.addEventListener('load', function () {
             try {
               fetch('/sw.js', { method: 'HEAD' })
-                .then(function(res) {
+                .then(function (res) {
                   var cType = res.headers.get('content-type') || '';
                   if (!res.ok || (cType.indexOf('html') !== -1 && cType.indexOf('javascript') === -1)) {
                     return;
                   }
 
                   navigator.serviceWorker
-                    .register('/sw.js', { updateViaCache: 'none' })
+                    .register('/sw.js', { scope: '/', updateViaCache: 'none' })
                     .then(function (reg) {
                       try {
                         reg.update();
@@ -197,11 +193,15 @@
                     })
                     .catch(function () {});
                 })
-                .catch(function() {});
+                .catch(function () {});
             } catch (e) {}
           });
         }
       } catch (e) {}
     </script>
+  </head>
+  <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

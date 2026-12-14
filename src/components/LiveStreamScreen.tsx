@@ -33,6 +33,7 @@ import {
 } from '../lib/supabaseSync';
 import { isZegoCloudConfigured } from '../lib/zegocloud';
 import type {
+  GiftCategory,
   GiftDefinition,
   LiveStreamRoom,
   PkBattleState,
@@ -180,7 +181,12 @@ interface LiveStreamScreenProps {
   onRemoteGiftReceived?: (payload: {
     id: string;
     senderName: string;
+    recipientName?: string;
+    giftId?: string;
+    giftName?: string;
     giftEmoji?: string;
+    giftCost?: number;
+    giftCategory?: GiftCategory;
     text: string;
   }) => void;
   onOpenWallet: () => void;
@@ -262,6 +268,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const processedControlIdsRef = useRef<Set<string>>(new Set());
   const seenGiftIdsRef = useRef<Set<string>>(new Set());
   const initialMessagesLoadedRef = useRef(false);
+  const liveChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
+    null
+  );
   const onRemoteGiftReceivedRef = useRef(onRemoteGiftReceived);
   onRemoteGiftReceivedRef.current = onRemoteGiftReceived;
 
@@ -622,6 +631,36 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           }
         }
       )
+      .on('broadcast', { event: 'gift_show' }, (msg) => {
+        if (!active || !msg?.payload) return;
+        const p = msg.payload as {
+          id?: string;
+          senderId?: string;
+          senderName?: string;
+          recipientName?: string;
+          giftId?: string;
+          giftName?: string;
+          giftEmoji?: string;
+          giftCost?: number;
+          giftCategory?: GiftCategory;
+          text?: string;
+        };
+        if (!p.id || seenGiftIdsRef.current.has(p.id)) return;
+        seenGiftIdsRef.current.add(p.id);
+        if (p.senderId && p.senderId !== currentUser.id) {
+          onRemoteGiftReceivedRef.current?.({
+            id: p.id,
+            senderName: p.senderName || 'VIP İstifadəçi',
+            recipientName: p.recipientName,
+            giftId: p.giftId,
+            giftName: p.giftName,
+            giftEmoji: p.giftEmoji,
+            giftCost: p.giftCost,
+            giftCategory: p.giftCategory,
+            text: p.text || '',
+          });
+        }
+      })
       .on(
         'postgres_changes',
         {
@@ -648,8 +687,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       )
       .subscribe();
 
+    liveChannelRef.current = channel;
+
     return () => {
       active = false;
+      liveChannelRef.current = null;
       window.clearInterval(syncInterval);
       void client.removeChannel(channel);
     };
@@ -962,17 +1004,41 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     if (pkState?.active) {
       opts.push({
         id: 'red',
-        label: `🔴 Sol (${pkState.leftName || stream.hostName})`,
+        userId: stream.hostId,
+        label: pkState.leftName || stream.hostName,
+        avatarUrl: pkState.leftAvatar || stream.hostAvatarUrl,
+        badgeText: 'Sol',
         side: 'red',
       });
       opts.push({
         id: 'blue',
-        label: `🔵 Sağ (${pkState.rightName || 'Rəqib VIP'})`,
+        userId: stream.hostId,
+        label: pkState.rightName || 'Rəqib VIP',
+        avatarUrl: pkState.rightAvatar || '',
+        badgeText: 'Sağ',
         side: 'blue',
+      });
+    } else {
+      opts.push({
+        id: stream.hostId || 'host',
+        userId: stream.hostId,
+        label: stream.hostName,
+        avatarUrl: stream.hostAvatarUrl,
+        badgeText: 'Sahib',
+        side: 'host',
       });
     }
     return opts;
-  }, [pkState?.active, pkState?.leftName, pkState?.rightName, stream.hostName]);
+  }, [
+    pkState?.active,
+    pkState?.leftName,
+    pkState?.rightName,
+    pkState?.leftAvatar,
+    pkState?.rightAvatar,
+    stream.hostId,
+    stream.hostName,
+    stream.hostAvatarUrl,
+  ]);
 
   const activeRecipientOption =
     giftOptions.find((o) => o.id === selectedGiftTargetId) || giftOptions[0];
@@ -1004,6 +1070,30 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
     const ok = await onSendGift(stream.id, gift, recipientOverride, currency);
     if (!ok) return false;
+
+    const targetLabel = recipientOverride?.userName || stream.hostName;
+    const broadcastId = `lbcast_g_${Date.now()}_${Math.random()
+      .toString(36)
+      .slice(2, 6)}`;
+    seenGiftIdsRef.current.add(broadcastId);
+    if (liveChannelRef.current) {
+      void liveChannelRef.current.send({
+        type: 'broadcast',
+        event: 'gift_show',
+        payload: {
+          id: broadcastId,
+          senderId: currentUser.id,
+          senderName: currentUser.fullName,
+          recipientName: targetLabel,
+          giftId: gift.id,
+          giftName: gift.name,
+          giftEmoji: gift.emoji,
+          giftCost: gift.cost,
+          giftCategory: gift.category,
+          text: `${currentUser.fullName} ➡️ ${targetLabel} üçün ${gift.name} göndərdi!`,
+        },
+      });
+    }
 
     if (pkState?.active && side) {
       const scoreMsgId = `lpk_pts_${Date.now()}_${Math.random()
@@ -1549,6 +1639,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             >
               {m.type === 'system' ? (
                 <span>{m.text}</span>
+              ) : m.type === 'gift' && m.text.includes('➡️') ? (
+                <p className="leading-snug font-semibold text-amber-100">
+                  <span className="mr-1.5">{m.giftEmoji || '🎁'}</span>
+                  <span>{m.text}</span>
+                </p>
               ) : (
                 <p className="leading-snug">
                   <span className="font-bold text-amber-300 mr-1.5">

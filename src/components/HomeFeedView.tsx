@@ -34,6 +34,7 @@ import type {
 import { ASSETS } from '../data/seedData';
 import { checkRateLimit } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 interface HomeFeedViewProps {
   posts: FeedPost[];
@@ -504,7 +505,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
             const postComments = Array.isArray(post.comments) ? post.comments : [];
 
-            const showAdAfterThis = !hideAds && (index + 1) % 5 === 0;
+            const showAdAfterThis =
+              !hideAds &&
+              ((visiblePosts.length >= 2 && index === 1) ||
+                (visiblePosts.length === 1 && index === 0) ||
+                (index > 2 && (index + 1) % 4 === 0));
             const ytPromo =
               activeYoutubeTasks.length > 0 && index > 0 && index % 4 === 2
                 ? activeYoutubeTasks[Math.floor(index / 4) % activeYoutubeTasks.length]
@@ -825,10 +830,20 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                   </article>
                 )}
 
-                {/* Google AdSense Native Card after every 5th post (Web browsers only, hidden in APK) */}
+                {/* Sponsorlu Reklam Banneri (320x50 / 728x90, səsli otağı kəsmir) */}
                 {showAdAfterThis && (
                   <article className="relative w-full h-[100dvh] snap-start snap-always flex items-center justify-center bg-[#070A12] px-4">
-                    <AdSenseFeedCard clientId={adSenseClientId} slotIndex={index} />
+                    <div className="w-full max-w-[760px] space-y-3 text-center">
+                      <SponsoredAdSlot
+                        clientId={adSenseClientId}
+                        slotIndex={index}
+                        placement="pultok-home-feed"
+                        variant="feed"
+                      />
+                      <p className="text-[11px] text-slate-400">
+                        Növbəti paylaşıma keçmək üçün yuxarı sürüşdürün
+                      </p>
+                    </div>
                   </article>
                 )}
               </React.Fragment>
@@ -1268,45 +1283,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   );
 };
 
-const AdSenseFeedCard: React.FC<{ clientId: string; slotIndex: number }> = ({
-  clientId,
-  slotIndex,
-}) => {
-  const adPushedRef = useRef(false);
-
-  useEffect(() => {
-    if (adPushedRef.current) return;
-    adPushedRef.current = true;
-    try {
-      const w = window as unknown as { adsbygoogle?: unknown[] };
-      w.adsbygoogle = w.adsbygoogle || [];
-      w.adsbygoogle.push({});
-    } catch {
-      // Ignore AdSense block/load errors silently
-    }
-  }, [slotIndex]);
-
-  return (
-    <div className="w-full md:max-w-[440px] rounded-3xl border border-amber-400/25 bg-[#121728] p-5 space-y-3 text-center shadow-2xl">
-      <div className="flex items-center justify-between text-[11px] text-slate-400">
-        <span className="px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 font-bold">
-          Sponsorlu Elan
-        </span>
-        <span>AdSense</span>
-      </div>
-      <div className="min-h-[260px] rounded-2xl bg-[#0A0E19] border border-white/10 flex items-center justify-center overflow-hidden p-2">
-        <ins
-          className="adsbygoogle"
-          style={{ display: 'block', width: '100%', minHeight: '250px' }}
-          data-ad-client={clientId || 'ca-pub-7306555788309091'}
-          data-ad-slot="auto"
-          data-ad-format="auto"
-          data-full-width-responsive="true"
-        />
-      </div>
-    </div>
-  );
-};
 
 const VideoSlide: React.FC<{
   src: string;
