@@ -38,7 +38,7 @@ export default {
           httpMetadata: { contentType: file.type },
         });
 
-        const publicUrl = https://r2.dev{fileName};
+        const publicUrl = "https://r2.dev" + fileName;
 
         return new Response(JSON.stringify({ url: publicUrl }), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
