@@ -246,6 +246,9 @@ export interface PaymentSettingsConfig {
   cardHolderName?: string;
   whatsappNumber?: string;
   telegramUsername?: string;
+  telegramChannel?: string;
+  telegramBotToken?: string;
+  telegramAdminChatId?: string;
   binancePayId?: string;
   binanceAddress: string;
   binanceNetwork: string;
@@ -263,6 +266,8 @@ export interface PaymentReceiptRequest {
   paymentChannel?: PaymentChannel;
   transactionId: string;
   normalizedTxId: string;
+  receiptUrl?: string;
+  sourceTable?: 'payment_receipts' | 'coin_orders';
   senderNote?: string;
   status: 'Gözləmədə' | 'Təsdiqləndi' | 'Rədd edildi';
   createdAt: string;

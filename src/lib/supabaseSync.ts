@@ -8,6 +8,7 @@ import type {
   LiveStreamRoom,
   PaymentMethod,
   PaymentReceiptRequest,
+  PaymentSettingsConfig,
   PkBattleState,
   ProfileSocialLinks,
   RoomChatMessage,
@@ -1331,6 +1332,320 @@ export async function syncUpsertCoinOrder(order: PaymentReceiptRequest) {
     .from('coin_orders')
     .upsert(mapCoinOrderToRow(order), { onConflict: 'id' });
   if (error) reportSupabaseError(error, 'coin_orders.upsert');
+}
+
+// App Settings ('app_settings' table, id = 'main')
+export interface AppSettingsPayload {
+  payment: Partial<PaymentSettingsConfig>;
+  adSenseClientId?: string;
+}
+
+export async function fetchAppSettings(): Promise<AppSettingsPayload | null> {
+  if (!supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('*')
+      .eq('id', 'main')
+      .maybeSingle();
+
+    if (error || !data) {
+      if (error && !isMissingTableError(error)) {
+        console.warn('[Supabase:app_settings.select]', error.message);
+      }
+      return null;
+    }
+
+    const row = data as Record<string, unknown>;
+    const payment: Partial<PaymentSettingsConfig> = {};
+    if (row.card_number !== undefined && row.card_number !== null && String(row.card_number).trim()) {
+      payment.cardNumber = String(row.card_number).trim();
+    }
+    if (row.card_holder_name !== undefined && row.card_holder_name !== null && String(row.card_holder_name).trim()) {
+      payment.cardHolderName = String(row.card_holder_name).trim();
+    }
+    if (row.m10_number !== undefined && row.m10_number !== null && String(row.m10_number).trim()) {
+      payment.m10Number = String(row.m10_number).trim();
+    }
+    if (row.whatsapp_number !== undefined && row.whatsapp_number !== null && String(row.whatsapp_number).trim()) {
+      payment.whatsappNumber = String(row.whatsapp_number).trim();
+    }
+    if (row.telegram_username !== undefined && row.telegram_username !== null && String(row.telegram_username).trim()) {
+      payment.telegramUsername = String(row.telegram_username).trim();
+    }
+    if (row.telegram_channel !== undefined && row.telegram_channel !== null && String(row.telegram_channel).trim()) {
+      payment.telegramChannel = String(row.telegram_channel).trim();
+    }
+    if (row.telegram_bot_token !== undefined && row.telegram_bot_token !== null) {
+      payment.telegramBotToken = String(row.telegram_bot_token).trim();
+    }
+    if (row.telegram_admin_chat_id !== undefined && row.telegram_admin_chat_id !== null) {
+      payment.telegramAdminChatId = String(row.telegram_admin_chat_id).trim();
+    }
+    if (row.binance_pay_id !== undefined && row.binance_pay_id !== null && String(row.binance_pay_id).trim()) {
+      payment.binancePayId = String(row.binance_pay_id).trim();
+    }
+
+    const adCode = row.adsense_client_id ?? row.ad_banner_code;
+    return {
+      payment,
+      adSenseClientId:
+        adCode !== undefined && adCode !== null ? String(adCode).trim() : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function syncUpsertAppSettings(
+  payload: Partial<PaymentSettingsConfig> & { adSenseClientId?: string }
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+
+  const corePayload: Record<string, unknown> = {
+    id: 'main',
+    card_number: (payload.cardNumber || '').trim(),
+    whatsapp_number: (payload.whatsappNumber || '').trim(),
+    telegram_username: (payload.telegramUsername || '').trim().replace(/^@/, ''),
+    telegram_channel: (payload.telegramChannel || 'pultok_official').trim().replace(/^@/, ''),
+    telegram_bot_token: (payload.telegramBotToken || '').trim(),
+    telegram_admin_chat_id: (payload.telegramAdminChatId || '').trim(),
+  };
+
+  const extendedPayload: Record<string, unknown> = {
+    ...corePayload,
+    ...(payload.cardHolderName !== undefined ? { card_holder_name: payload.cardHolderName.trim() } : {}),
+    ...(payload.m10Number !== undefined ? { m10_number: payload.m10Number.trim() } : {}),
+    ...(payload.binancePayId !== undefined ? { binance_pay_id: payload.binancePayId.trim() } : {}),
+    ...(payload.adSenseClientId !== undefined
+      ? {
+          adsense_client_id: payload.adSenseClientId.trim(),
+          ad_banner_code: payload.adSenseClientId.trim(),
+        }
+      : {}),
+  };
+
+  const { error: extErr } = await supabase
+    .from('app_settings')
+    .upsert(extendedPayload, { onConflict: 'id' });
+
+  if (!extErr) return { ok: true };
+
+  if (isMissingColumnError(extErr)) {
+    const { error: coreErr } = await supabase
+      .from('app_settings')
+      .upsert(corePayload, { onConflict: 'id' });
+
+    if (coreErr) {
+      reportSupabaseError(coreErr, 'app_settings.upsert');
+      return { ok: false, error: coreErr.message };
+    }
+
+    if (payload.adSenseClientId !== undefined) {
+      const adTrim = payload.adSenseClientId.trim();
+      const adBannerAttempt = await supabase
+        .from('app_settings')
+        .update({ ad_banner_code: adTrim })
+        .eq('id', 'main');
+      if (adBannerAttempt.error && isMissingColumnError(adBannerAttempt.error)) {
+        await supabase
+          .from('app_settings')
+          .update({ adsense_client_id: adTrim })
+          .eq('id', 'main');
+      }
+    }
+    return { ok: true };
+  }
+
+  reportSupabaseError(extErr, 'app_settings.upsert');
+  return { ok: false, error: extErr.message };
+}
+
+// Payment Receipts ('payment_receipts' table + approve_payment_receipt RPC)
+export function mapPaymentReceiptFromRow(
+  row: Record<string, unknown>
+): PaymentReceiptRequest {
+  const rawStatus = String(row.status || 'pending').toLowerCase();
+  const status: PaymentReceiptRequest['status'] =
+    rawStatus === 'approved' || rawStatus === 'təsdiqləndi'
+      ? 'Təsdiqləndi'
+      : rawStatus === 'rejected' || rawStatus === 'rədd edildi'
+      ? 'Rədd edildi'
+      : 'Gözləmədə';
+
+  const receiptUrlRaw = String(row.receipt_url || '');
+  const isImageUrl =
+    /^https?:\/\//i.test(receiptUrlRaw) || receiptUrlRaw.startsWith('data:image/');
+
+  return {
+    id: String(row.id || ''),
+    userId: String(row.user_id || ''),
+    userName: String(row.user_name || 'İstifadəçi'),
+    userUsername: String(row.user_username || 'user'),
+    packageCoins: Number(row.coins_to_add ?? 0),
+    amountAzn: Number(row.amount_azn ?? 0),
+    method: 'bank_card',
+    paymentChannel: 'card_to_card',
+    transactionId: isImageUrl
+      ? 'Ödəniş çeki (şəkil)'
+      : receiptUrlRaw.replace(/^text:/, '') || 'Çek təsdiqi',
+    normalizedTxId: receiptUrlRaw.slice(0, 80).toUpperCase(),
+    receiptUrl: isImageUrl ? receiptUrlRaw : undefined,
+    sourceTable: 'payment_receipts',
+    status,
+    createdAt: row.created_at ? formatTimeAgo(String(row.created_at)) : 'İndi',
+  };
+}
+
+export async function fetchPaymentReceipts(): Promise<PaymentReceiptRequest[]> {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase
+      .from('payment_receipts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(60);
+
+    if (error || !Array.isArray(data)) {
+      if (error && !isMissingTableError(error)) {
+        console.warn('[Supabase:payment_receipts.select]', error.message);
+      }
+      return [];
+    }
+
+    return data.map((r) => mapPaymentReceiptFromRow(r as Record<string, unknown>));
+  } catch {
+    return [];
+  }
+}
+
+export async function syncInsertPaymentReceipt(payload: {
+  userId: string;
+  amountAzn: number;
+  coinsToAdd: number;
+  receiptUrl: string;
+}): Promise<{ ok: boolean; row?: PaymentReceiptRequest; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+  const cleanUrl = sanitizeSafeUrl(payload.receiptUrl) || sanitizeText(payload.receiptUrl, 500);
+  if (!cleanUrl) {
+    return { ok: false, error: 'Çek şəkli və ya əməliyyat kodu tələb olunur.' };
+  }
+
+  const { data, error } = await supabase
+    .from('payment_receipts')
+    .insert({
+      user_id: String(payload.userId),
+      amount_azn: Number(payload.amountAzn),
+      coins_to_add: Math.floor(Number(payload.coinsToAdd)),
+      receipt_url: cleanUrl,
+      status: 'pending',
+    })
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    if (!isMissingTableError(error)) {
+      reportSupabaseError(error, 'payment_receipts.insert');
+    }
+    return { ok: false, error: error.message };
+  }
+
+  return {
+    ok: true,
+    row: data ? mapPaymentReceiptFromRow(data as Record<string, unknown>) : undefined,
+  };
+}
+
+export async function syncApprovePaymentReceiptRpc(
+  receiptId: string
+): Promise<{ ok: boolean; message: string }> {
+  if (!supabase || !receiptId) {
+    return { ok: false, message: 'Çek ID tapılmadı.' };
+  }
+
+  const { data, error } = await supabase.rpc('approve_payment_receipt', {
+    p_receipt_id: receiptId,
+  });
+
+  if (error) {
+    reportSupabaseError(error, 'rpc.approve_payment_receipt');
+    return { ok: false, message: error.message || 'Çek təsdiqlənə bilmədi.' };
+  }
+
+  const res = data as { success?: boolean; message?: string } | null;
+  if (res && res.success === false) {
+    return { ok: false, message: res.message || 'Çek tapılmadı və ya artıq təsdiqlənib.' };
+  }
+
+  return {
+    ok: true,
+    message: res?.message || 'Ödəniş təsdiqləndi və coin göndərildi!',
+  };
+}
+
+export async function syncRejectPaymentReceipt(receiptId: string): Promise<boolean> {
+  if (!supabase || !receiptId) return false;
+  const { error } = await supabase
+    .from('payment_receipts')
+    .update({ status: 'rejected' })
+    .eq('id', receiptId);
+  if (error) {
+    reportSupabaseError(error, 'payment_receipts.reject');
+    return false;
+  }
+  return true;
+}
+
+export async function sendTelegramReceiptAlert(payload: {
+  botToken?: string;
+  chatId?: string;
+  userName: string;
+  userUsername: string;
+  userId: string;
+  packageCoins: number;
+  amountAzn: number;
+  transactionId: string;
+  receiptUrl?: string;
+}): Promise<void> {
+  const token = (payload.botToken || '').trim();
+  const chatId = (payload.chatId || '').trim();
+  if (!token || !chatId) return;
+
+  const caption = [
+    '💰 Yeni Ödəniş Çeki (PulTok)',
+    `👤 İstifadəçi: ${payload.userName} (@${payload.userUsername})`,
+    `🆔 ID: ${payload.userId}`,
+    `🪙 Paket: +${payload.packageCoins} Qızıl Sikkə`,
+    `💳 Məbləğ: ${payload.amountAzn} AZN`,
+    `🧾 Qəbz: ${payload.transactionId}`,
+  ].join('\n');
+
+  try {
+    const isImage =
+      Boolean(payload.receiptUrl) && /^https?:\/\//i.test(String(payload.receiptUrl));
+    const endpoint = isImage
+      ? `https://api.telegram.org/bot${encodeURIComponent(token)}/sendPhoto`
+      : `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
+
+    const body = isImage
+      ? {
+          chat_id: chatId,
+          photo: payload.receiptUrl,
+          caption,
+        }
+      : {
+          chat_id: chatId,
+          text: caption,
+        };
+
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // Do not block receipt submission if Telegram API is unreachable
+  }
 }
 
 const WITHDRAWAL_STORAGE_KEY = 'pultok_withdrawal_requests_v1';
@@ -3064,6 +3379,8 @@ export function subscribePulTokRealtime(handlers: {
   onUserBlocksChange?: () => void;
   onUserReportsChange?: () => void;
   onCoinOrdersChange: () => void;
+  onPaymentReceiptsChange?: () => void;
+  onAppSettingsChange?: () => void;
 }): RealtimeChannel | null {
   if (!supabase) return null;
 
@@ -3120,6 +3437,22 @@ export function subscribePulTokRealtime(handlers: {
         { event: '*', schema: 'public', table: 'coin_orders' },
         handlers.onCoinOrdersChange
       );
+
+    if (handlers.onPaymentReceiptsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'payment_receipts' },
+        handlers.onPaymentReceiptsChange
+      );
+    }
+
+    if (handlers.onAppSettingsChange) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'app_settings' },
+        handlers.onAppSettingsChange
+      );
+    }
 
     if (handlers.onNotificationsChange) {
       channel.on(

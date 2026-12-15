@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -9,11 +9,13 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  ImagePlus,
   Loader2,
   MessageCircle,
   Send,
   ShieldCheck,
   Smartphone,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -23,7 +25,10 @@ import {
   DEFAULT_ADMIN_CARD_NUMBER,
   MIN_WITHDRAWAL_COINS,
 } from '../data/mockData';
-import { syncRequestSilverWithdrawRpc } from '../lib/supabaseSync';
+import {
+  syncRequestSilverWithdrawRpc,
+  uploadImageToPultokServer,
+} from '../lib/supabaseSync';
 import type {
   CoinPackage,
   PaymentChannel,
@@ -50,6 +55,7 @@ interface WalletModalProps {
     paymentChannel: PaymentChannel;
     region: PaymentRegion;
     transactionId: string;
+    receiptUrl?: string;
     senderNote?: string;
   }) => { ok: boolean; error?: string };
   onSubmitWithdrawal: (payload: {
@@ -88,6 +94,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   );
   const [senderProofInput, setSenderProofInput] = useState('');
   const [senderNote, setSenderNote] = useState('');
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
+  const receiptFileInputRef = useRef<HTMLInputElement | null>(null);
   const [buyError, setBuyError] = useState('');
   const [buySuccessMsg, setBuySuccessMsg] = useState('');
   const [copiedField, setCopiedField] = useState<'card' | 'm10' | null>(null);
@@ -177,32 +186,68 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     setSenderProofInput(raw);
   };
 
+  const handleReceiptFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setBuyError('Zəhmət olmasa yalnız şəkil faylı (PNG/JPG) seçin.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setBuyError('Çek şəkli maksimum 5 MB ola bilər.');
+      return;
+    }
+    setBuyError('');
+    setIsUploadingReceipt(true);
+    try {
+      const uploaded = await uploadImageToPultokServer(file);
+      if (!uploaded || uploaded.startsWith('blob:')) {
+        throw new Error('Çek şəkli yüklənə bilmədi.');
+      }
+      setReceiptUrl(uploaded);
+      onNotify('Ödəniş çeki yükləndi! İndi təsdiqə göndərə bilərsiniz.', 'success');
+    } catch (err) {
+      setBuyError(
+        err instanceof Error ? err.message : 'Çek şəkli yüklənərkən xəta baş verdi.'
+      );
+    } finally {
+      setIsUploadingReceipt(false);
+    }
+  };
+
   const handleConfirmPaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setBuyError('');
     setBuySuccessMsg('');
 
     const rawProof = senderProofInput.trim();
-    if (buyMethod === 'card_to_card') {
-      const digitsOnly = rawProof.replace(/\s+/g, '');
-      const isPureDigits = /^\d+$/.test(digitsOnly);
-      if (isPureDigits && digitsOnly.length !== 16) {
+    const hasReceiptImage = Boolean(receiptUrl.trim());
+
+    if (!hasReceiptImage) {
+      if (buyMethod === 'card_to_card') {
+        const digitsOnly = rawProof.replace(/\s+/g, '');
+        const isPureDigits = /^\d+$/.test(digitsOnly);
+        if (isPureDigits && digitsOnly.length !== 16) {
+          setBuyError(
+            'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya 16 rəqəmli kart / əməliyyat kodunu yazın.'
+          );
+          return;
+        }
+        if (rawProof.length < 4) {
+          setBuyError(
+            'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya kart / əməliyyat kodunu daxil edin.'
+          );
+          return;
+        }
+      } else if (rawProof.length < 4) {
         setBuyError(
-          'Zəhmət olmasa 16 rəqəmli kart nömrənizi tam yazın və ya əməliyyat kodunu daxil edin.'
+          'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya telefon nömrəsi / qəbz kodunu daxil edin.'
         );
         return;
       }
-      if (rawProof.length < 4) {
-        setBuyError(
-          'Zəhmət olmasa 16 rəqəmli kart nömrənizi və ya əməliyyat kodunu daxil edin.'
-        );
-        return;
-      }
-    } else if (rawProof.length < 4) {
-      setBuyError(
-        'Zəhmət olmasa ödəniş etdiyiniz telefon nömrəsini və ya qəbz kodunu daxil edin.'
-      );
-      return;
     }
 
     const activeMethod: PaymentMethod = buyMethod === 'm10' ? 'm10' : 'bank_card';
@@ -214,7 +259,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       method: activeMethod,
       paymentChannel: activeChannel,
       region: 'az',
-      transactionId: rawProof,
+      transactionId: rawProof || 'Ödəniş çeki (şəkil)',
+      receiptUrl: receiptUrl.trim() || undefined,
       senderNote: senderNote.trim() || undefined,
     });
 
@@ -225,6 +271,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
     setSenderProofInput('');
     setSenderNote('');
+    setReceiptUrl('');
     setBuySuccessMsg(
       `Təsdiq sorğunuz Admin Panelinə göndərildi (+${selectedPackage.coins} Qızıl Sikkə · ${selectedPackage.aznPrice} AZN). Yoxlanıldıqdan dərhal sonra balansınıza yüklənəcək.`
     );
@@ -491,7 +538,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       <span>WhatsApp ilə Sürətli Al ({selectedPackage.aznPrice} AZN)</span>
                     </a>
                     <a
-                      href={`https://t.me/${(paymentSettings.telegramUsername || 'pultok_admin').replace(/^@/, '')}?text=${encodeURIComponent(
+                      href={`https://t.me/${(paymentSettings.telegramUsername || 'PulTok_Admin').replace(/^@/, '')}?text=${encodeURIComponent(
                         `Salam PulTok Admin! Mən ${selectedPackage.coins} Qızıl Sikkə (${selectedPackage.aznPrice} AZN) paketi almaq istəyirəm. İstifadəçi ID: ${profile.id}, İstifadəçi Adı: @${profile.username || 'user'}`
                       )}`}
                       target="_blank"
@@ -499,7 +546,19 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       className="min-h-[44px] py-2 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-md transition-colors"
                     >
                       <Send className="w-4 h-4" />
-                      <span>Telegram ilə Əlaqə ({selectedPackage.coins} Qızıl)</span>
+                      <span>Telegram Admin (@{(paymentSettings.telegramUsername || 'PulTok_Admin').replace(/^@/, '')})</span>
+                    </a>
+                  </div>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span>Rəsmi elanlar və yeniliklər üçün kanalımız:</span>
+                    <a
+                      href={`https://t.me/${(paymentSettings.telegramChannel || 'pultok_official').replace(/^@/, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sky-300 hover:text-sky-200 font-bold inline-flex items-center gap-1 underline"
+                    >
+                      <span>@{(paymentSettings.telegramChannel || 'pultok_official').replace(/^@/, '')}</span>
+                      <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
                 </div>
@@ -629,15 +688,75 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 )}
 
                 <div className="space-y-3">
+                  {/* Receipt Screenshot Upload */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                      Ödəniş Çekinin Şəkli (Skreynşot) *
+                    </label>
+                    <input
+                      ref={receiptFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleReceiptFileChange}
+                      className="hidden"
+                    />
+                    {receiptUrl ? (
+                      <div className="rounded-xl border border-emerald-400/40 bg-[#090E1A] p-2.5 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={receiptUrl}
+                            alt="Yüklənmiş ödəniş çeki"
+                            className="w-12 h-12 rounded-lg object-cover border border-white/15 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-emerald-300 truncate">
+                              Ödəniş çeki yükləndi
+                            </p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              Admin yoxlayıb balansınızı artıracaq
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReceiptUrl('')}
+                          aria-label="Çeki sil"
+                          className="min-w-[36px] min-h-[36px] rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 inline-flex items-center justify-center cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isUploadingReceipt}
+                        onClick={() => receiptFileInputRef.current?.click()}
+                        className="w-full min-h-[54px] rounded-xl border border-dashed border-amber-400/40 bg-[#090E1A] hover:bg-amber-400/5 px-3.5 py-2.5 text-xs text-slate-200 font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
+                      >
+                        {isUploadingReceipt ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                            <span>Çek yüklənir...</span>
+                          </>
+                        ) : (
+                          <>
+                            <ImagePlus className="w-4 h-4 text-amber-400" />
+                            <span>Ödəniş Çekinin Şəklini Seçin (PNG / JPG)</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                       {buyMethod === 'card_to_card'
-                        ? 'Öz 16-Rəqəmli Kart Nömrəniz və ya Əməliyyat Kodu *'
-                        : 'Ödəniş Etdiyiniz Telefon Nömrəsi və ya Qəbz Kodu *'}
+                        ? 'Öz 16-Rəqəmli Kart Nömrəniz və ya Əməliyyat Kodu'
+                        : 'Ödəniş Etdiyiniz Telefon Nömrəsi və ya Qəbz Kodu'}
+                      {!receiptUrl ? ' *' : ' (istəyə bağlı)'}
                     </label>
                     <input
                       type="text"
-                      required
                       value={senderProofInput}
                       onChange={(e) => handleSenderProofChange(e.target.value)}
                       placeholder={
@@ -679,7 +798,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20"
+                  disabled={isUploadingReceipt}
+                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20 disabled:opacity-60"
                 >
                   <ShieldCheck className="w-4 h-4 text-slate-950" />
                   <span>
@@ -718,13 +838,30 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                           key={req.id}
                           className="rounded-xl border border-white/10 bg-[#0A0F1D] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
                         >
-                          <div className="min-w-0">
-                            <p className="font-semibold text-white truncate">
-                              +{req.packageCoins} Sikkə ({req.amountAzn} AZN · {channelLabel})
-                            </p>
-                            <p className="text-[11px] text-slate-400 font-mono-num truncate">
-                              {req.transactionId} · {req.createdAt}
-                            </p>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {req.receiptUrl && (
+                              <a
+                                href={req.receiptUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0"
+                                title="Çekə bax"
+                              >
+                                <img
+                                  src={req.receiptUrl}
+                                  alt="Çek"
+                                  className="w-9 h-9 rounded-lg object-cover border border-white/15"
+                                />
+                              </a>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-semibold text-white truncate">
+                                +{req.packageCoins} Sikkə ({req.amountAzn} AZN · {channelLabel})
+                              </p>
+                              <p className="text-[11px] text-slate-400 font-mono-num truncate">
+                                {req.transactionId} · {req.createdAt}
+                              </p>
+                            </div>
                           </div>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 inline-flex items-center gap-1 ${

@@ -72,6 +72,8 @@ import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   DM_RETENTION_MS,
   fetchAllSupabaseCollections,
+  fetchAppSettings,
+  fetchPaymentReceipts,
   fetchUserBlocks,
   fetchUserNotifications,
   fetchUserReports,
@@ -87,10 +89,12 @@ import {
   mergeRoomSeatsIntoRooms,
   readLocalWithdrawalRequests,
   reportSupabaseError,
+  sendTelegramReceiptAlert,
   subscribePulTokRealtime,
   subscribeSupabaseErrors,
   syncAdminAddCoinsRpc,
   syncAppendVoiceRoomMessage,
+  syncApprovePaymentReceiptRpc,
   syncBanUserProfile,
   syncBlockUser,
   syncClaimDailyBonusRpc,
@@ -111,9 +115,11 @@ import {
   syncFetchSingleProfile,
   syncInsertDmMessage,
   syncInsertNotification,
+  syncInsertPaymentReceipt,
   syncInsertRoomMessage,
   syncMarkAllNotificationsRead,
   syncMarkDmMessagesRead,
+  syncRejectPaymentReceipt,
   syncResolveUserReport,
   syncAddSilverCoins,
   syncSendGiftSecureRpc,
@@ -126,6 +132,7 @@ import {
   syncUpdateLiveRoomPkState,
   syncUpdateLiveRoomSettings,
   syncUpdateProfileExtras,
+  syncUpsertAppSettings,
   syncUpsertCoinOrder,
   syncUpsertLiveStream,
   syncUpsertPost,
@@ -497,6 +504,8 @@ export default function App() {
   const activeCallRef = useRef(activeCall);
   activeCallRef.current = activeCall;
   const inboxFriendsRef = useRef<InboxFriend[]>([]);
+  const platformUsersRef = useRef<UserProfile[]>([]);
+  platformUsersRef.current = platformUsers;
   const blockedByMeIdsRef = useRef<string[]>([]);
   blockedByMeIdsRef.current = blockedByMeIds;
   const blockedMeIdsRef = useRef<string[]>([]);
@@ -1122,8 +1131,48 @@ export default function App() {
             )
           );
         }
-        if (currentUserId && Array.isArray(data.coinOrders)) {
-          setPaymentRequests(data.coinOrders);
+        const appSettings = await fetchAppSettings();
+        if (active && appSettings) {
+          if (Object.keys(appSettings.payment).length > 0) {
+            setPaymentSettings((prev) => ({
+              ...prev,
+              ...appSettings.payment,
+            }));
+          }
+          if (appSettings.adSenseClientId !== undefined) {
+            setIntegrationsConfig((prev) => ({
+              ...prev,
+              adSenseClientId: appSettings.adSenseClientId || '',
+              adSenseEnabled: Boolean(appSettings.adSenseClientId),
+            }));
+          }
+        }
+
+        if (currentUserId) {
+          const receipts = await fetchPaymentReceipts();
+          const legacyOrders = Array.isArray(data.coinOrders) ? data.coinOrders : [];
+          const usersSource = Array.isArray(data.profiles)
+            ? data.profiles
+            : platformUsersRef.current;
+          const userMap = new Map(usersSource.map((u) => [u.id, u]));
+          const enrichedReceipts = receipts.map((r) => {
+            const u = userMap.get(r.userId);
+            return u
+              ? {
+                  ...r,
+                  userName: r.userName === 'İstifadəçi' ? u.fullName : r.userName,
+                  userUsername:
+                    r.userUsername === 'user' ? u.username : r.userUsername,
+                }
+              : r;
+          });
+          const seenIds = new Set(enrichedReceipts.map((r) => r.id));
+          if (active) {
+            setPaymentRequests([
+              ...enrichedReceipts,
+              ...legacyOrders.filter((o) => !seenIds.has(o.id)),
+            ]);
+          }
         }
         const loadedWithdrawals = await fetchWithdrawalRequests();
         if (active && Array.isArray(loadedWithdrawals)) {
@@ -1513,21 +1562,90 @@ export default function App() {
       onCoinOrdersChange: async () => {
         if (!currentUserId) return;
         try {
-          const { data, error } = await client
-            .from('coin_orders')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .limit(30);
-          if (error) {
-            reportSupabaseError(error, 'coin_orders.realtime_select');
-            return;
-          }
-          if (!active || !Array.isArray(data)) return;
-          setPaymentRequests(
-            data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
-          );
+          const [ordersRes, receipts] = await Promise.all([
+            client
+              .from('coin_orders')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .limit(30),
+            fetchPaymentReceipts(),
+          ]);
+          if (!active) return;
+          const legacyOrders =
+            !ordersRes.error && Array.isArray(ordersRes.data)
+              ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
+              : [];
+          const userMap = new Map(platformUsersRef.current.map((u) => [u.id, u]));
+          const enrichedReceipts = receipts.map((r) => {
+            const u = userMap.get(r.userId);
+            return u
+              ? {
+                  ...r,
+                  userName: r.userName === 'İstifadəçi' ? u.fullName : r.userName,
+                  userUsername:
+                    r.userUsername === 'user' ? u.username : r.userUsername,
+                }
+              : r;
+          });
+          const seenIds = new Set(enrichedReceipts.map((r) => r.id));
+          setPaymentRequests([
+            ...enrichedReceipts,
+            ...legacyOrders.filter((o) => !seenIds.has(o.id)),
+          ]);
         } catch {
           // Ignore transient realtime sync error
+        }
+      },
+      onPaymentReceiptsChange: async () => {
+        if (!currentUserId || !active) return;
+        try {
+          const [ordersRes, receipts] = await Promise.all([
+            client
+              .from('coin_orders')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .limit(30),
+            fetchPaymentReceipts(),
+          ]);
+          if (!active) return;
+          const legacyOrders =
+            !ordersRes.error && Array.isArray(ordersRes.data)
+              ? ordersRes.data.map((r) => mapCoinOrderFromRow(r as Record<string, unknown>))
+              : [];
+          const userMap = new Map(platformUsersRef.current.map((u) => [u.id, u]));
+          const enrichedReceipts = receipts.map((r) => {
+            const u = userMap.get(r.userId);
+            return u
+              ? {
+                  ...r,
+                  userName: r.userName === 'İstifadəçi' ? u.fullName : r.userName,
+                  userUsername:
+                    r.userUsername === 'user' ? u.username : r.userUsername,
+                }
+              : r;
+          });
+          const seenIds = new Set(enrichedReceipts.map((r) => r.id));
+          setPaymentRequests([
+            ...enrichedReceipts,
+            ...legacyOrders.filter((o) => !seenIds.has(o.id)),
+          ]);
+        } catch {
+          // Ignore transient realtime sync error
+        }
+      },
+      onAppSettingsChange: async () => {
+        if (!active) return;
+        const appSettings = await fetchAppSettings();
+        if (!active || !appSettings) return;
+        if (Object.keys(appSettings.payment).length > 0) {
+          setPaymentSettings((prev) => ({ ...prev, ...appSettings.payment }));
+        }
+        if (appSettings.adSenseClientId !== undefined) {
+          setIntegrationsConfig((prev) => ({
+            ...prev,
+            adSenseClientId: appSettings.adSenseClientId || '',
+            adSenseEnabled: Boolean(appSettings.adSenseClientId),
+          }));
         }
       },
       onUserBlocksChange: async () => {
@@ -2428,6 +2546,49 @@ export default function App() {
     const order = paymentRequests.find((r) => r.id === orderId);
     if (!order || order.status !== 'Gözləmədə') return;
 
+    const isUuidReceipt =
+      order.sourceTable === 'payment_receipts' ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        order.id
+      );
+
+    if (isUuidReceipt && isSupabaseConfigured) {
+      void (async () => {
+        const rpcRes = await syncApprovePaymentReceiptRpc(order.id);
+        if (!rpcRes.ok) {
+          notify(rpcRes.message, 'error');
+          return;
+        }
+        setPaymentRequests((prev) =>
+          prev.map((r) =>
+            r.id === orderId ? { ...r, status: 'Təsdiqləndi' } : r
+          )
+        );
+        const refreshed = await syncFetchSingleProfile(order.userId);
+        if (refreshed) {
+          setPlatformUsers((prev) =>
+            prev.map((u) => (u.id === refreshed.id ? refreshed : u))
+          );
+          if (profile && profile.id === refreshed.id) {
+            setProfile(refreshed);
+          }
+        }
+        if (order.userId) {
+          void syncInsertNotification({
+            userId: order.userId,
+            actorId: profile?.id || order.userId,
+            actorName: 'PulTok Ödəniş Mərkəzi',
+            actorAvatarUrl: ASSETS.vipAvatar,
+            type: 'system',
+            title: 'Sikkə sifarişiniz təsdiqləndi!',
+            body: `+${order.packageCoins} Qızıl Sikkə balansınıza əlavə edildi.`,
+          });
+        }
+        notify(rpcRes.message, 'success');
+      })();
+      return;
+    }
+
     const updatedOrder: PaymentReceiptRequest = {
       ...order,
       status: 'Təsdiqləndi',
@@ -2451,6 +2612,13 @@ export default function App() {
   };
 
   const handleRejectPaymentOrder = (orderId: string) => {
+    const target = paymentRequests.find((r) => r.id === orderId);
+    const isUuidReceipt =
+      target?.sourceTable === 'payment_receipts' ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        orderId
+      );
+
     setPaymentRequests((prev) =>
       prev.map((r) => {
         if (r.id !== orderId) return r;
@@ -2458,7 +2626,11 @@ export default function App() {
           ...r,
           status: 'Rədd edildi',
         };
-        void syncUpsertCoinOrder(updatedOrder);
+        if (isUuidReceipt && isSupabaseConfigured) {
+          void syncRejectPaymentReceipt(orderId);
+        } else {
+          void syncUpsertCoinOrder(updatedOrder);
+        }
         return updatedOrder;
       })
     );
@@ -2563,7 +2735,17 @@ export default function App() {
 
   const handleUpdatePaymentSettings = (updates: PaymentSettingsConfig) => {
     setPaymentSettings(updates);
-    notify('Ödəniş kartı və hesab ayarları yadda saxlanıldı!', 'success');
+    if (isSupabaseConfigured) {
+      void syncUpsertAppSettings({
+        ...updates,
+        adSenseClientId: integrationsConfig.adSenseClientId,
+      }).then((res) => {
+        if (!res.ok && res.error) {
+          notify(`Ayarlar bazaya yazılmadı: ${res.error}`, 'error');
+        }
+      });
+    }
+    notify('Sayt, ödəniş və Telegram ayarları yadda saxlanıldı!', 'success');
   };
 
   const handleResolvePostReport = (reportId: string) => {
@@ -2704,7 +2886,17 @@ export default function App() {
   const handleUpdateIntegrationsConfig = (
     updates: PlatformIntegrationsConfig
   ) => {
-    setIntegrationsConfig(updates);
+    const normalized: PlatformIntegrationsConfig = {
+      ...updates,
+      adSenseEnabled: Boolean(updates.adSenseClientId.trim()),
+    };
+    setIntegrationsConfig(normalized);
+    if (isSupabaseConfigured) {
+      void syncUpsertAppSettings({
+        ...paymentSettings,
+        adSenseClientId: normalized.adSenseClientId,
+      });
+    }
     notify('İnteqrasiya ayarları yadda saxlanıldı!', 'success');
   };
 
@@ -4602,11 +4794,13 @@ export default function App() {
     paymentChannel: PaymentChannel;
     region: PaymentRegion;
     transactionId: string;
+    receiptUrl?: string;
     senderNote?: string;
   }): { ok: boolean; error?: string } => {
     if (!profile) return { ok: false, error: 'Əvvəlcə daxil olun.' };
+    const tempId = `pay_${Date.now()}`;
     const newReq: PaymentReceiptRequest = {
-      id: `pay_${Date.now()}`,
+      id: tempId,
       userId: profile.id,
       userName: profile.fullName,
       userUsername: profile.username,
@@ -4616,13 +4810,59 @@ export default function App() {
       paymentChannel: payload.paymentChannel,
       transactionId: payload.transactionId,
       normalizedTxId: payload.transactionId.replace(/\s+/g, '').toUpperCase(),
+      receiptUrl: payload.receiptUrl,
+      sourceTable: isSupabaseConfigured ? 'payment_receipts' : 'coin_orders',
       senderNote: payload.senderNote,
       status: 'Gözləmədə',
       createdAt: 'İndi',
     };
     setPaymentRequests((prev) => [newReq, ...prev]);
-    void syncUpsertCoinOrder(newReq);
-    notify('Ödəniş sorğunuz qəbul edildi!', 'success');
+
+    if (isSupabaseConfigured) {
+      void syncInsertPaymentReceipt({
+        userId: profile.id,
+        amountAzn: payload.packageItem.aznPrice,
+        coinsToAdd: payload.packageItem.coins,
+        receiptUrl: payload.receiptUrl || `text:${payload.transactionId}`,
+      }).then((res) => {
+        if (res.ok && res.row) {
+          const inserted = res.row;
+          setPaymentRequests((prev) =>
+            prev.map((item) =>
+              item.id === tempId
+                ? {
+                    ...inserted,
+                    userName: profile.fullName,
+                    userUsername: profile.username,
+                    method: payload.method,
+                    paymentChannel: payload.paymentChannel,
+                    transactionId: payload.transactionId,
+                    senderNote: payload.senderNote,
+                  }
+                : item
+            )
+          );
+        } else {
+          void syncUpsertCoinOrder({ ...newReq, sourceTable: 'coin_orders' });
+        }
+      });
+    } else {
+      void syncUpsertCoinOrder(newReq);
+    }
+
+    void sendTelegramReceiptAlert({
+      botToken: paymentSettings.telegramBotToken,
+      chatId: paymentSettings.telegramAdminChatId,
+      userName: profile.fullName,
+      userUsername: profile.username,
+      userId: profile.id,
+      packageCoins: payload.packageItem.coins,
+      amountAzn: payload.packageItem.aznPrice,
+      transactionId: payload.transactionId,
+      receiptUrl: payload.receiptUrl,
+    });
+
+    notify('Ödəniş çeki Admin Təsdiqinə göndərildi!', 'success');
     return { ok: true };
   };
 

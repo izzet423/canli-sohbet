@@ -9,6 +9,9 @@ import {
   CreditCard,
   Crown,
   Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Flag,
   Gift,
@@ -230,6 +233,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   // Payment settings draft
   const [payDraft, setPayDraft] = useState<PaymentSettingsConfig>(paymentSettings);
+  const [showBotToken, setShowBotToken] = useState(false);
+  const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
 
   // Content (Rooms & Posts) edit/create states
   const [newPostCaption, setNewPostCaption] = useState('');
@@ -718,22 +723,51 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                         className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-white truncate">
-                              {order.userName} (@{order.userUsername})
-                            </p>
-                            <p className="text-xs text-amber-300 font-mono-num font-bold mt-0.5">
-                              +{order.packageCoins} Sikkə · {order.amountAzn} AZN ·{' '}
-                              {order.method === 'm10' ? 'm10' : 'Kartdan-Karta'}
-                            </p>
-                            <p className="text-[11px] text-slate-400 font-mono-num mt-0.5 break-all">
-                              Qəbz / Kart: {order.transactionId} · {order.createdAt}
-                            </p>
-                            {order.senderNote && (
-                              <p className="text-[11px] text-slate-300 mt-0.5">
-                                Qeyd: {order.senderNote}
-                              </p>
+                          <div className="flex items-start gap-3 min-w-0">
+                            {order.receiptUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewReceiptUrl(order.receiptUrl || null)}
+                                className="shrink-0 rounded-xl overflow-hidden border border-amber-400/40 hover:border-amber-300 transition-colors cursor-pointer group relative"
+                                title="Ödəniş çekinə böyük bax"
+                              >
+                                <img
+                                  src={order.receiptUrl}
+                                  alt="Ödəniş çeki"
+                                  className="w-16 h-16 object-cover"
+                                />
+                                <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[10px] font-bold text-white">
+                                  Bax
+                                </span>
+                              </button>
                             )}
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-white truncate">
+                                {order.userName} (@{order.userUsername})
+                              </p>
+                              <p className="text-xs text-amber-300 font-mono-num font-bold mt-0.5">
+                                +{order.packageCoins} Sikkə · {order.amountAzn} AZN ·{' '}
+                                {order.method === 'm10' ? 'm10' : 'Kartdan-Karta'}
+                              </p>
+                              <p className="text-[11px] text-slate-400 font-mono-num mt-0.5 break-all">
+                                Qəbz / Kart: {order.transactionId} · {order.createdAt}
+                              </p>
+                              {order.receiptUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewReceiptUrl(order.receiptUrl || null)}
+                                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline cursor-pointer"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Çek Şəklini Aç</span>
+                                </button>
+                              )}
+                              {order.senderNote && (
+                                <p className="text-[11px] text-slate-300 mt-0.5">
+                                  Qeyd: {order.senderNote}
+                                </p>
+                              )}
+                            </div>
                           </div>
                           <span
                             className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
@@ -835,7 +869,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 )}
               </div>
 
-              {/* Ödəniş Kartı / Hesab Ayarı */}
+              {/* Sayt, Ödəniş Kartı & Telegram Ayarları (app_settings) */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -845,7 +879,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               >
                 <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
                   <CreditCard className="w-4 h-4" />
-                  <span>Ödəniş Kartı və Hesab Ayarları (Cüzdanda Görünən)</span>
+                  <span>Sayt, Ödəniş &amp; Telegram Ayarları (app_settings)</span>
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
@@ -903,7 +937,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
-                      Telegram İstifadəçi Adı
+                      Telegram Admin İstifadəçi Adı
                     </label>
                     <input
                       type="text"
@@ -911,8 +945,70 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       onChange={(e) =>
                         setPayDraft((p) => ({ ...p, telegramUsername: e.target.value }))
                       }
-                      placeholder="pultok_admin"
+                      placeholder="PulTok_Admin"
                       className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Telegram Rəsmi Kanalı
+                    </label>
+                    <input
+                      type="text"
+                      value={payDraft.telegramChannel || ''}
+                      onChange={(e) =>
+                        setPayDraft((p) => ({ ...p, telegramChannel: e.target.value }))
+                      }
+                      placeholder="pultok_official"
+                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Telegram Bot Token
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showBotToken ? 'text' : 'password'}
+                        value={payDraft.telegramBotToken || ''}
+                        onChange={(e) =>
+                          setPayDraft((p) => ({
+                            ...p,
+                            telegramBotToken: e.target.value,
+                          }))
+                        }
+                        placeholder="Bot token..."
+                        className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 pl-3 pr-9 text-xs text-white font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowBotToken((s) => !s)}
+                        aria-label={showBotToken ? 'Gizlət' : 'Göstər'}
+                        className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        {showBotToken ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Telegram Admin Chat ID
+                    </label>
+                    <input
+                      type="text"
+                      value={payDraft.telegramAdminChatId || ''}
+                      onChange={(e) =>
+                        setPayDraft((p) => ({
+                          ...p,
+                          telegramAdminChatId: e.target.value,
+                        }))
+                      }
+                      placeholder="Chat ID"
+                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
                     />
                   </div>
                   <div>
@@ -934,7 +1030,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   className="min-h-[40px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Ödəniş Məlumatlarını Yadda Saxla</span>
+                  <span>Ödəniş və Telegram Ayarlarını Saxla</span>
                 </button>
               </form>
             </div>
@@ -2018,6 +2114,34 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           )}
         </div>
       </div>
+
+      {previewReceiptUrl && (
+        <div
+          className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewReceiptUrl(null)}
+        >
+          <div
+            className="relative max-w-lg w-full rounded-2xl border border-white/15 bg-[#0B0F19] p-3 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-white">Ödəniş Çeki Şəkli</span>
+              <button
+                type="button"
+                onClick={() => setPreviewReceiptUrl(null)}
+                className="min-w-[36px] min-h-[36px] rounded-lg bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewReceiptUrl}
+              alt="Ödəniş çeki böyük önizləmə"
+              className="w-full max-h-[75dvh] object-contain rounded-xl bg-black"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
