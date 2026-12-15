@@ -2309,16 +2309,30 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                           referrerPolicy="no-referrer"
                           className="w-10 h-10 rounded-full object-cover border border-white/20"
                         />
-                        {u.isOnline && (
-                          <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#0A0F1D]" />
-                        )}
+                        <span
+                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#0A0F1D] ${
+                            u.isOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                          }`}
+                        />
                       </div>
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white truncate">
                           {u.fullName}
                         </p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          @{u.username} · {u.isOnline ? 'Onlayn' : 'Aktiv'}
+                        <p className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
+                          <span>@{u.username}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              u.isOnline ? 'text-emerald-400' : 'text-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                u.isOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                              }`}
+                            />
+                            <span>{u.isOnline ? 'Onlayn' : 'Oflayn'}</span>
+                          </span>
                         </p>
                       </div>
                     </div>

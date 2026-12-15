@@ -119,6 +119,7 @@ interface InboxViewProps {
   }) => boolean | void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   giftCatalog?: GiftDefinition[];
+  onlineUserIds?: Set<string>;
   onStartCall?: (friendId: string, callMode: 'audio' | 'video') => void;
 }
 
@@ -146,8 +147,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onUpdateMyStory,
   onNotify,
   giftCatalog,
+  onlineUserIds,
   onStartCall,
 }) => {
+  const isUserOnline = (userId: string, fallback?: boolean) =>
+    onlineUserIds ? onlineUserIds.has(userId) : Boolean(fallback);
   const [messageText, setMessageText] = useState('');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -593,6 +597,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   // Thread Chat View
   if (activeFriend && activeThread) {
+    const activeFriendOnline = isUserOnline(activeFriend.id, activeFriend.isOnline);
     return (
       <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#0B0F19] text-white flex flex-col overflow-hidden md:static md:h-[100dvh]">
         {/* Chat Header */}
@@ -630,17 +635,28 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-full object-cover border border-white/15 group-hover:border-amber-400 transition-colors"
                 />
-                {activeFriend.isOnline && (
-                  <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#101626]" />
-                )}
+                <span
+                  className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#101626] ${
+                    activeFriendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                  }`}
+                />
               </div>
 
               <div className="min-w-0">
                 <h2 className="font-display text-sm sm:text-base font-bold text-white truncate group-hover:text-amber-300 transition-colors">
                   {activeFriend.name}
                 </h2>
-                <p className="text-[11px] text-slate-400 truncate">
-                  {activeFriend.isOnline ? 'İndi aktivdir' : activeFriend.lastSeen}
+                <p
+                  className={`text-[11px] font-medium inline-flex items-center gap-1.5 truncate ${
+                    activeFriendOnline ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      activeFriendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                    }`}
+                  />
+                  <span>{activeFriendOnline ? 'Onlayn' : 'Oflayn'}</span>
                 </p>
               </div>
             </button>
@@ -1387,9 +1403,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
                       />
                     </div>
-                    {story.isOnline && (
-                      <span className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
-                    )}
+                    <span
+                      className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
+                        isUserOnline(story.userId, story.isOnline)
+                          ? 'bg-emerald-500'
+                          : 'bg-slate-500'
+                      }`}
+                    />
                   </div>
                   <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
                     {story.userName.split(' ')[0]}
@@ -1399,6 +1419,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
             {safeFriends.map((friend) => {
               const liveStory = safeStories.find((s) => s.userId === friend.id);
+              const friendOnline = isUserOnline(friend.id, friend.isOnline);
               return (
                 <button
                   key={friend.id}
@@ -1430,9 +1451,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
                       />
                     </div>
-                    {friend.isOnline && (
-                      <span className="absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
-                    )}
+                    <span
+                      className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
+                        friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                      }`}
+                    />
                   </div>
                   <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
                     {friend.name.split(' ')[0]}
@@ -1533,6 +1556,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 ).filter(isMessageWithin7Days);
                 const lastMsg = threadMsgs[threadMsgs.length - 1];
                 const unread = thread?.unreadCount || 0;
+                const friendOnline = isUserOnline(friend.id, friend.isOnline);
 
                 const startCardLongPress = () => {
                   if (longPressTimerRef.current) {
@@ -1573,9 +1597,11 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="w-12 h-12 rounded-full object-cover border border-white/10"
                       />
-                      {friend.isOnline && (
-                        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#121728]" />
-                      )}
+                      <span
+                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#121728] ${
+                          friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                        }`}
+                      />
                     </button>
 
                     <div className="min-w-0 flex-1">
@@ -1584,8 +1610,19 @@ export const InboxView: React.FC<InboxViewProps> = ({
                           {friend.name}
                         </p>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[11px] text-slate-400">
-                            {lastMsg?.createdAt || friend.lastSeen}
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                              friendOnline
+                                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                                : 'bg-slate-500/15 border-slate-500/30 text-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                              }`}
+                            />
+                            <span>{friendOnline ? 'Onlayn' : 'Oflayn'}</span>
                           </span>
                           {onClearConversation && (
                             <button
@@ -1625,11 +1662,18 @@ export const InboxView: React.FC<InboxViewProps> = ({
                             : 'Yeni söhbətə başla'}
                         </p>
 
-                        {unread > 0 && (
-                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold flex items-center justify-center tabular-nums shrink-0">
-                            {unread}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {lastMsg?.createdAt && (
+                            <span className="text-[10px] text-slate-500">
+                              {lastMsg.createdAt}
+                            </span>
+                          )}
+                          {unread > 0 && (
+                            <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold flex items-center justify-center tabular-nums">
+                              {unread}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>

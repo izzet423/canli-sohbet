@@ -59,6 +59,7 @@ interface HomeFeedViewProps {
   followingIds: string[];
   friends?: InboxFriend[];
   stories?: StoryItem[];
+  onlineUserIds?: Set<string>;
   currentUser?: UserProfile;
   coins: number;
   silverCoins?: number;
@@ -100,6 +101,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   followingIds,
   friends = [],
   stories = [],
+  onlineUserIds,
   currentUser,
   coins,
   silverCoins = 0,
@@ -796,32 +798,39 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
         </button>
 
         {/* Stories from creators */}
-        {safeStories.map((story) => (
-          <button
-            key={story.id}
-            type="button"
-            onClick={() => {
-              setActiveStoryViewer(story);
-              setStoryLiked(false);
-              setStoryProgress(0);
-            }}
-            className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer focus:outline-none"
-          >
-            <div className="relative w-14 h-14 rounded-full p-[2.5px] bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 shadow-md group-hover:scale-105 transition-transform">
-              <img
-                src={story.avatarUrl || ASSETS.vipAvatar}
-                alt={story.userName}
-                className="w-full h-full rounded-full object-cover border-2 border-black"
-              />
-              {story.isOnline && (
-                <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-black" />
-              )}
-            </div>
-            <span className="text-[10px] font-bold text-white/90 truncate max-w-[62px]">
-              {story.userName || `@${story.username}`}
-            </span>
-          </button>
-        ))}
+        {safeStories.map((story) => {
+          const storyOnline = onlineUserIds
+            ? onlineUserIds.has(story.userId)
+            : Boolean(story.isOnline);
+          return (
+            <button
+              key={story.id}
+              type="button"
+              onClick={() => {
+                setActiveStoryViewer(story);
+                setStoryLiked(false);
+                setStoryProgress(0);
+              }}
+              className="flex flex-col items-center gap-1 shrink-0 group cursor-pointer focus:outline-none"
+            >
+              <div className="relative w-14 h-14 rounded-full p-[2.5px] bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 shadow-md group-hover:scale-105 transition-transform">
+                <img
+                  src={story.avatarUrl || ASSETS.vipAvatar}
+                  alt={story.userName}
+                  className="w-full h-full rounded-full object-cover border-2 border-black"
+                />
+                <span
+                  className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-black ${
+                    storyOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                  }`}
+                />
+              </div>
+              <span className="text-[10px] font-bold text-white/90 truncate max-w-[62px]">
+                {story.userName || `@${story.username}`}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Slim Admin Announcement Strip (Hidden inside APK/standalone mode) */}

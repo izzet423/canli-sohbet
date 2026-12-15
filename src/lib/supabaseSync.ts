@@ -154,7 +154,7 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
     followingCount: Number(row.following_count ?? 0),
     likesCount: Number(row.likes_count ?? 0),
     isVip: Boolean(row.is_vip),
-    isOnline: row.is_online !== false,
+    isOnline: false,
     role,
     isBanned: Boolean(row.is_banned),
   };
@@ -297,7 +297,7 @@ export function mapStoryFromRow(row: Record<string, unknown>): StoryItem {
         : mediaUrl
         ? 'image'
         : undefined,
-    isOnline: row.is_online !== false,
+    isOnline: false,
     createdAt: String(row.created_at || ''),
   };
 }

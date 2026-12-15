@@ -62,6 +62,7 @@ interface ProfileViewProps {
   profile: UserProfile;
   posts: FeedPost[];
   allUsers?: UserProfile[];
+  onlineUserIds?: Set<string>;
   followingIds?: string[];
   stories?: StoryItem[];
   giftLogs?: GiftLogEntry[];
@@ -106,6 +107,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   posts,
   allUsers = [],
+  onlineUserIds,
   followingIds = [],
   stories = [],
   giftLogs = [],
@@ -504,6 +506,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <VipProfileBannerAndIdentity
           user={profile}
           isSelf
+          onlineUserIds={onlineUserIds}
           activeStory={activeStory}
           copiedUsername={copiedUsername}
           onCopyUsername={handleCopyUsername}
@@ -1095,6 +1098,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         followingIds={mergedFollowingIds}
         followerIds={remoteFollows.followerIds}
         allUsers={allUsers}
+        onlineUserIds={onlineUserIds}
         myFollowingIds={mergedFollowingIds}
         currentUserId={profile.id}
         loading={followModalState.loading}

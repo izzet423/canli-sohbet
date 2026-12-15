@@ -160,6 +160,7 @@ function buildSocialHref(
 interface VipProfileBannerAndIdentityProps {
   user: UserProfile;
   isSelf: boolean;
+  onlineUserIds?: Set<string>;
   activeStory?: StoryItem | null;
   copiedUsername: boolean;
   onCopyUsername: () => void;
@@ -173,6 +174,7 @@ export const VipProfileBannerAndIdentity: React.FC<
 > = ({
   user,
   isSelf,
+  onlineUserIds,
   activeStory,
   copiedUsername,
   onCopyUsername,
@@ -180,6 +182,9 @@ export const VipProfileBannerAndIdentity: React.FC<
   onOpenStoryPreview,
   onOpenEditBioLinks,
 }) => {
+  const isUserOnline = onlineUserIds
+    ? onlineUserIds.has(user.id)
+    : Boolean(user.isOnline);
   const { level } = computeVipLevel(user);
   const links = user.socialLinks || {};
   const socialEntries: Array<{
@@ -348,9 +353,13 @@ export const VipProfileBannerAndIdentity: React.FC<
             <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-400 text-slate-950 text-[9px] font-black border border-[#0B0F19] whitespace-nowrap shadow">
               STATUS
             </span>
-          ) : user.isOnline ? (
-            <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-[#0B0F19]" />
-          ) : null}
+          ) : (
+            <span
+              className={`absolute bottom-1 right-1 w-4 h-4 rounded-full border-2 border-[#0B0F19] ${
+                isUserOnline ? 'bg-emerald-500' : 'bg-slate-500'
+              }`}
+            />
+          )}
         </button>
 
         {/* Full Name + VIP Level Lv.1+ Badge */}
@@ -365,8 +374,8 @@ export const VipProfileBannerAndIdentity: React.FC<
           </span>
         </div>
 
-        {/* One-Click Copyable @username */}
-        <div className="mt-1 flex items-center justify-center gap-2">
+        {/* One-Click Copyable @username + Real Online/Offline Status */}
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={onCopyUsername}
@@ -385,6 +394,21 @@ export const VipProfileBannerAndIdentity: React.FC<
               <Copy className="w-3 h-3 text-slate-400" />
             )}
           </button>
+
+          <span
+            className={`min-h-[26px] px-2.5 py-0.5 rounded-full border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+              isUserOnline
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                : 'bg-slate-500/15 border-slate-500/30 text-slate-400'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isUserOnline ? 'bg-emerald-500' : 'bg-slate-500'
+              }`}
+            />
+            <span>{isUserOnline ? 'Onlayn' : 'Oflayn'}</span>
+          </span>
 
           {isSelf && onOpenEditBioLinks && (
             <button
@@ -692,6 +716,7 @@ interface FollowListModalProps {
   followingIds: string[];
   followerIds: string[];
   allUsers: UserProfile[];
+  onlineUserIds?: Set<string>;
   myFollowingIds: string[];
   currentUserId: string;
   loading?: boolean;
@@ -707,6 +732,7 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
   followingIds,
   followerIds,
   allUsers,
+  onlineUserIds,
   myFollowingIds,
   currentUserId,
   loading = false,
@@ -823,6 +849,9 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
             rows.map((u) => {
               const isSelfRow = u.id === currentUserId;
               const isFollowedByMe = myFollowingIds.includes(u.id);
+              const rowOnline = onlineUserIds
+                ? onlineUserIds.has(u.id)
+                : Boolean(u.isOnline);
               return (
                 <div
                   key={u.id}
@@ -836,18 +865,37 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({
                     }}
                     className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                   >
-                    <img
-                      src={u.avatarUrl || ASSETS.vipAvatar}
-                      alt={u.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-full object-cover border border-amber-300/40 shrink-0"
-                    />
+                    <div className="relative shrink-0">
+                      <img
+                        src={u.avatarUrl || ASSETS.vipAvatar}
+                        alt={u.fullName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border border-amber-300/40"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#121728] ${
+                          rowOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                        }`}
+                      />
+                    </div>
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-white truncate">
                         {u.fullName}
                       </p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        @{u.username}
+                      <p className="text-[11px] text-slate-400 truncate flex items-center gap-1.5">
+                        <span>@{u.username}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            rowOnline ? 'text-emerald-400' : 'text-slate-400'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              rowOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                            }`}
+                          />
+                          <span>{rowOnline ? 'Onlayn' : 'Oflayn'}</span>
+                        </span>
                       </p>
                     </div>
                   </button>

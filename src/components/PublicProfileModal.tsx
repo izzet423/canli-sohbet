@@ -38,6 +38,7 @@ interface PublicProfileModalProps {
   user: UserProfile | null;
   posts: FeedPost[];
   allUsers?: UserProfile[];
+  onlineUserIds?: Set<string>;
   currentUserCoins?: number;
   currentUserSilverCoins?: number;
   currentUserId?: string;
@@ -74,6 +75,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   user,
   posts,
   allUsers = [],
+  onlineUserIds,
   currentUserCoins = 0,
   currentUserSilverCoins = 0,
   currentUserId = '',
@@ -265,6 +267,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
           <VipProfileBannerAndIdentity
             user={user}
             isSelf={false}
+            onlineUserIds={onlineUserIds}
             activeStory={activeStory}
             copiedUsername={copiedUsername}
             onCopyUsername={handleCopyUsername}
@@ -423,6 +426,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
         followingIds={remoteFollows.followingIds}
         followerIds={remoteFollows.followerIds}
         allUsers={allUsers}
+        onlineUserIds={onlineUserIds}
         myFollowingIds={myFollowingIds}
         currentUserId={currentUserId}
         loading={followModalState.loading}

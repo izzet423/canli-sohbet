@@ -388,6 +388,8 @@ export default function App() {
   const [platformUsers, setPlatformUsers] = useState<UserProfile[]>(
     isSupabaseConfigured ? [] : INITIAL_PLATFORM_USERS
   );
+  const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
+  const onlineUserIdsSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
   const [giftStats, setGiftStats] = useState<{ volume: number; count: number }>({
     volume: isSupabaseConfigured ? 0 : 5350,
     count: isSupabaseConfigured ? 0 : 24,
@@ -505,6 +507,8 @@ export default function App() {
   const activeCallRef = useRef(activeCall);
   activeCallRef.current = activeCall;
   const inboxFriendsRef = useRef<InboxFriend[]>([]);
+  const onlineUserIdsRef = useRef<Set<string>>(new Set());
+  onlineUserIdsRef.current = onlineUserIdsSet;
   const platformUsersRef = useRef<UserProfile[]>([]);
   platformUsersRef.current = platformUsers;
   const blockedByMeIdsRef = useRef<string[]>([]);
@@ -767,8 +771,15 @@ export default function App() {
           }
           const activeProfile =
             email === OWNER_EMAIL && mapped.role !== 'owner'
-              ? { ...mapped, role: 'owner' as const, isOnline: true }
-              : { ...mapped, isOnline: true };
+              ? {
+                  ...mapped,
+                  role: 'owner' as const,
+                  isOnline: onlineUserIdsRef.current.has(mapped.id),
+                }
+              : {
+                  ...mapped,
+                  isOnline: onlineUserIdsRef.current.has(mapped.id),
+                };
           void syncTouchProfileOnline(activeProfile.id, activeProfile.role);
           setProfile(activeProfile);
           setPlatformUsers((prev) => {
@@ -798,7 +809,7 @@ export default function App() {
           followingCount: 0,
           likesCount: 0,
           isVip: false,
-          isOnline: true,
+          isOnline: onlineUserIdsRef.current.has(authUser.id),
           role: email === OWNER_EMAIL ? 'owner' : 'user',
           isBanned: false,
         };
@@ -1036,9 +1047,11 @@ export default function App() {
               name: callerName,
               username: callerId.slice(0, 8),
               avatarUrl: callerAvatar,
-              isOnline: true,
+              isOnline: onlineUserIdsRef.current.has(callerId),
               noteText: '',
-              lastSeen: 'İndi aktivdir',
+              lastSeen: onlineUserIdsRef.current.has(callerId)
+                ? 'Onlayn'
+                : 'Oflayn',
             };
             setIncomingCall(null);
             setActiveCall({
@@ -2043,14 +2056,109 @@ export default function App() {
     };
   }, [currentUserId, notify]);
 
-  const safePlatformUsers = Array.isArray(platformUsers) ? platformUsers : [];
+  // Real-time Supabase Presence Channel ('pultok-online-users')
+  useEffect(() => {
+    if (!supabase || !isSupabaseConfigured || !currentUserId) {
+      setOnlineUserIds([]);
+      return;
+    }
+
+    const client = supabase;
+    let active = true;
+
+    const presenceChannel = client.channel('pultok-online-users', {
+      config: { presence: { key: currentUserId } },
+    });
+
+    const syncOnlineIdsFromPresence = () => {
+      if (!active) return;
+      const state = presenceChannel.presenceState<Record<string, unknown>>();
+      const ids = new Set<string>();
+      for (const [presenceKey, presences] of Object.entries(state || {})) {
+        if (Array.isArray(presences)) {
+          for (const item of presences) {
+            const uid =
+              item && typeof item === 'object' && 'user_id' in item
+                ? String((item as { user_id?: unknown }).user_id || '').trim()
+                : '';
+            if (uid) {
+              ids.add(uid);
+            } else if (presenceKey) {
+              ids.add(presenceKey);
+            }
+          }
+        }
+      }
+      setOnlineUserIds(Array.from(ids));
+    };
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, syncOnlineIdsFromPresence)
+      .on('presence', { event: 'join' }, syncOnlineIdsFromPresence)
+      .on('presence', { event: 'leave' }, syncOnlineIdsFromPresence)
+      .subscribe(async (status) => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          try {
+            await presenceChannel.track({
+              user_id: currentUserId,
+              online_at: new Date().toISOString(),
+            });
+            syncOnlineIdsFromPresence();
+          } catch {
+            // Ignore transient track error
+          }
+        }
+      });
+
+    const handlePageExit = () => {
+      try {
+        void presenceChannel.untrack();
+      } catch {
+        // Ignore untrack error
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageExit);
+    window.addEventListener('beforeunload', handlePageExit);
+
+    return () => {
+      active = false;
+      window.removeEventListener('pagehide', handlePageExit);
+      window.removeEventListener('beforeunload', handlePageExit);
+      try {
+        void presenceChannel.untrack();
+      } catch {
+        // Ignore untrack error
+      }
+      try {
+        void client.removeChannel(presenceChannel);
+      } catch {
+        // Ignore cleanup error
+      }
+      setOnlineUserIds([]);
+    };
+  }, [currentUserId]);
+
+  const safePlatformUsers = useMemo(
+    () =>
+      (Array.isArray(platformUsers) ? platformUsers : []).map((u) => ({
+        ...u,
+        isOnline: onlineUserIdsSet.has(u.id),
+      })),
+    [platformUsers, onlineUserIdsSet]
+  );
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeStories = useMemo(
     () =>
-      Array.isArray(stories)
+      (Array.isArray(stories)
         ? stories.filter((s) => isWithinLast24Hours(s.createdAt))
-        : [],
-    [stories]
+        : []
+      ).map((s) => ({
+        ...s,
+        isOnline: onlineUserIdsSet.has(s.userId),
+      })),
+    [stories, onlineUserIdsSet]
   );
 
   // Periodic automatic cleanup for stories older than 24 hours
@@ -2134,15 +2242,18 @@ export default function App() {
   const inboxFriends = useMemo<InboxFriend[]>(() => {
     const realFriends: InboxFriend[] = safePlatformUsers
       .filter((u) => u && u.id !== currentUserId && !u.isBanned)
-      .map((u) => ({
-        id: u.id,
-        name: u.fullName,
-        username: u.username,
-        avatarUrl: u.avatarUrl || ASSETS.vipAvatar,
-        isOnline: u.isOnline,
-        lastSeen: u.isOnline ? 'İndi aktivdir' : 'Bu yaxınlarda',
-        noteText: u.bio ? u.bio.slice(0, 26) : 'PulTok üzvü ✨',
-      }));
+      .map((u) => {
+        const online = onlineUserIdsSet.has(u.id);
+        return {
+          id: u.id,
+          name: u.fullName,
+          username: u.username,
+          avatarUrl: u.avatarUrl || ASSETS.vipAvatar,
+          isOnline: online,
+          lastSeen: online ? 'Onlayn' : 'Oflayn',
+          noteText: u.bio ? u.bio.slice(0, 26) : 'PulTok üzvü ✨',
+        };
+      });
 
     if (isSupabaseConfigured) {
       return realFriends;
@@ -2151,11 +2262,16 @@ export default function App() {
     const merged: InboxFriend[] = [...realFriends];
     for (const starter of INITIAL_INBOX_FRIENDS) {
       if (!merged.some((f) => f.id === starter.id)) {
-        merged.push(starter);
+        const online = onlineUserIdsSet.has(starter.id);
+        merged.push({
+          ...starter,
+          isOnline: online,
+          lastSeen: online ? 'Onlayn' : 'Oflayn',
+        });
       }
     }
     return merged;
-  }, [safePlatformUsers, currentUserId]);
+  }, [safePlatformUsers, currentUserId, onlineUserIdsSet]);
   inboxFriendsRef.current = inboxFriends;
 
   const unreadMessagesCount = useMemo(
@@ -2501,9 +2617,12 @@ export default function App() {
   const resolvedPublicProfileUser = useMemo<UserProfile | null>(() => {
     if (!publicProfileTarget) return null;
     const { userId, fallbackName } = publicProfileTarget;
-    if (profile && profile.id === userId) return profile;
+    const targetOnline = onlineUserIdsSet.has(userId);
+    if (profile && profile.id === userId) {
+      return { ...profile, isOnline: targetOnline };
+    }
     const foundUser = safePlatformUsers.find((u) => u.id === userId);
-    if (foundUser) return foundUser;
+    if (foundUser) return { ...foundUser, isOnline: targetOnline };
 
     const fromPost = safePosts.find((p) => p.authorId === userId);
     if (fromPost) {
@@ -2523,7 +2642,7 @@ export default function App() {
         followingCount: 0,
         likesCount: fromPost.likesCount || 0,
         isVip: false,
-        isOnline: true,
+        isOnline: targetOnline,
         role: 'user',
         isBanned: false,
       };
@@ -2547,7 +2666,7 @@ export default function App() {
         followingCount: 0,
         likesCount: 0,
         isVip: false,
-        isOnline: fromFriend.isOnline,
+        isOnline: targetOnline,
         role: 'user',
         isBanned: false,
       };
@@ -2569,11 +2688,18 @@ export default function App() {
       followingCount: 0,
       likesCount: 0,
       isVip: false,
-      isOnline: false,
+      isOnline: targetOnline,
       role: 'user',
       isBanned: false,
     };
-  }, [publicProfileTarget, profile, safePlatformUsers, safePosts, inboxFriends]);
+  }, [
+    publicProfileTarget,
+    profile,
+    safePlatformUsers,
+    safePosts,
+    inboxFriends,
+    onlineUserIdsSet,
+  ]);
 
   const awardSilverCoinsToProfile = useCallback(
     (amount: number, successMessage?: string) => {
@@ -2619,7 +2745,9 @@ export default function App() {
   }
 
   const isGuest = !profile;
-  const activeProfile: UserProfile = profile || GUEST_PROFILE;
+  const activeProfile: UserProfile = profile
+    ? { ...profile, isOnline: onlineUserIdsSet.has(profile.id) }
+    : GUEST_PROFILE;
 
   // Admin Panel access: only owner or admin/superadmin roles (completely hidden for regular 'user' role)
   const isAdmin =
@@ -3576,7 +3704,7 @@ export default function App() {
       noteText: cleanedNote,
       mediaUrl: sanitizeSafeUrl(payload.mediaUrl) || undefined,
       mediaType: payload.mediaType,
-      isOnline: true,
+      isOnline: onlineUserIdsSet.has(profile.id),
       createdAt: new Date().toISOString(),
     };
     setStories((prev) => [
@@ -4477,7 +4605,7 @@ export default function App() {
       noteText: cleanedNote,
       mediaUrl: safeUrl,
       mediaType: payload.mediaType,
-      isOnline: true,
+      isOnline: onlineUserIdsSet.has(profile.id),
       createdAt: new Date().toISOString(),
     };
 
@@ -4738,9 +4866,9 @@ export default function App() {
       name: call.callerName || 'İstifadəçi',
       username: call.callerId.slice(0, 8),
       avatarUrl: call.callerAvatar || ASSETS.vipAvatar,
-      isOnline: true,
+      isOnline: onlineUserIdsSet.has(call.callerId),
       noteText: '',
-      lastSeen: 'İndi aktivdir',
+      lastSeen: onlineUserIdsSet.has(call.callerId) ? 'Onlayn' : 'Oflayn',
     };
 
     setIncomingCall(null);
@@ -5296,6 +5424,7 @@ export default function App() {
               followingIds={safeFollowingIds}
               friends={inboxFriends}
               stories={safeStories}
+              onlineUserIds={onlineUserIdsSet}
               currentUser={profile || undefined}
               coins={activeProfile.coins}
               silverCoins={activeProfile.silverCoins ?? 0}
@@ -5380,6 +5509,7 @@ export default function App() {
               activeFriendId={activeChatFriendId}
               stories={safeStories}
               giftCatalog={safeGiftCatalog}
+              onlineUserIds={onlineUserIdsSet}
               blockedByMeIds={blockedByMeIds}
               blockedMeIds={blockedMeIds}
               onSelectFriend={handleSelectChatFriend}
@@ -5438,9 +5568,10 @@ export default function App() {
         {activeTab === 'profile' && profile && (
           <ErrorBoundary fallbackTitle="Profil bölməsi bərpa edildi">
             <ProfileView
-              profile={profile}
+              profile={activeProfile}
               posts={visibleFeedPosts}
               allUsers={safePlatformUsers}
+              onlineUserIds={onlineUserIdsSet}
               followingIds={safeFollowingIds}
               stories={safeStories}
               giftLogs={safeGiftLogs}
@@ -5650,6 +5781,7 @@ export default function App() {
           user={resolvedPublicProfileUser}
           posts={safePosts}
           allUsers={safePlatformUsers}
+          onlineUserIds={onlineUserIdsSet}
           currentUserCoins={activeProfile.coins}
           currentUserSilverCoins={activeProfile.silverCoins ?? 0}
           currentUserId={profile?.id || ''}
@@ -6083,9 +6215,11 @@ export default function App() {
                     name: incomingCall.callerName,
                     username: incomingCall.callerId.slice(0, 8),
                     avatarUrl: incomingCall.callerAvatar,
-                    isOnline: true,
+                    isOnline: onlineUserIdsSet.has(incomingCall.callerId),
                     noteText: '',
-                    lastSeen: 'İndi aktivdir',
+                    lastSeen: onlineUserIdsSet.has(incomingCall.callerId)
+                      ? 'Onlayn'
+                      : 'Oflayn',
                   }
                 : null
             }
