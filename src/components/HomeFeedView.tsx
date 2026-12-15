@@ -38,7 +38,6 @@ import { ASSETS } from '../data/seedData';
 import { uploadVoiceMessageToChatMedia } from '../lib/supabaseSync';
 import { ApkDownloadButton } from './ApkDownloadButton';
 import { EmojiPicker } from './EmojiPicker';
-import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 const COMMENT_GIFS: Array<{ id: string; label: string; tags: string; url: string }> = [
   { id: 'g1', label: 'Alqış', tags: 'alqis super ela bravo clap', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' },
@@ -108,7 +107,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   unreadNotificationsCount = 0,
   announcementBanner,
   apkDownloadUrl,
-  adSenseClientId = 'ca-pub-7306555788309091',
+  adSenseClientId = '',
   hideAds = false,
   isFeedPaused = false,
   initialPostId = null,
@@ -885,12 +884,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
             const postComments = Array.isArray(post.comments) ? post.comments : [];
 
-            const showAdAfterThis =
-              !hideAds &&
-              ((visiblePosts.length >= 2 && index === 1) ||
-                (visiblePosts.length === 1 && index === 0) ||
-                (index > 2 && (index + 1) % 4 === 0));
-
             return (
               <React.Fragment key={post.id}>
                 <article
@@ -1179,26 +1172,6 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                     </div>
                   </div>
                 </article>
-
-                {/* Sponsorlu Reklam Banneri (320x50 / 728x90, səsli otağı kəsmir) */}
-                {showAdAfterThis && (
-                  <article
-                    data-feed-index={-1}
-                    className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#070A12] px-4"
-                  >
-                    <div className="w-full max-w-[760px] space-y-3 text-center">
-                      <SponsoredAdSlot
-                        clientId={adSenseClientId}
-                        slotIndex={index}
-                        placement="pultok-home-feed"
-                        variant="feed"
-                      />
-                      <p className="text-[11px] text-slate-400">
-                        Növbəti paylaşıma keçmək üçün yuxarı sürüşdürün
-                      </p>
-                    </div>
-                  </article>
-                )}
               </React.Fragment>
             );
           })}

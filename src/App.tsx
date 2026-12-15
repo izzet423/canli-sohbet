@@ -18,6 +18,7 @@ import { PublicProfileModal } from './components/PublicProfileModal';
 import { ResetPasswordModal } from './components/ResetPasswordModal';
 import { RoomsHubView } from './components/RoomsHubView';
 import { SimpleAuthModal } from './components/SimpleAuthModal';
+import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 import { VoiceRoomScreen, type SpinWheelPrize } from './components/VoiceRoomScreen';
 import { WalletModal } from './components/WalletModal';
 import { IncomingCallModal } from './components/IncomingCallModal';
@@ -5033,7 +5034,7 @@ export default function App() {
               liveStreams={safeLiveStreams}
               coins={activeProfile.coins}
               silverCoins={activeProfile.silverCoins ?? 0}
-              adSenseClientId={integrationsConfig?.adSenseClientId || 'ca-pub-7306555788309091'}
+              adSenseClientId={integrationsConfig?.adSenseClientId || ''}
               hideAds={isApkMode}
               onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
@@ -5658,6 +5659,22 @@ export default function App() {
           />
         </ErrorBoundary>
       )}
+
+      {/* Slim Borderless Bottom Ad Banner (rendered only when active ad code exists) */}
+      <SponsoredAdSlot
+        clientId={integrationsConfig?.adSenseClientId}
+        enabled={Boolean(
+          integrationsConfig?.adSenseEnabled &&
+            (integrationsConfig?.adSenseClientId || '').trim() &&
+            !isApkMode &&
+            !activeVoiceRoom &&
+            !activeLiveStream &&
+            !isWalletOpen &&
+            !isAdminOpen &&
+            !isCreateOpen
+        )}
+        placement="pultok-bottom-bar"
+      />
 
       {/* Lightweight Toast Notification */}
       {toast && (

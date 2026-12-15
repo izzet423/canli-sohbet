@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, Mic, Plus, Radio, Users, Video } from 'lucide-react';
 import type { LiveStreamRoom, VoiceRoom } from '../types/pultok';
-import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 interface RoomsHubViewProps {
   voiceRooms: VoiceRoom[];
@@ -22,7 +21,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   liveStreams,
   coins,
   silverCoins = 0,
-  adSenseClientId = 'ca-pub-7306555788309091',
+  adSenseClientId = '',
   hideAds = false,
   onJoinVoiceRoom,
   onJoinLiveStream,
@@ -131,25 +130,12 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                   <span>Otaq Yarat</span>
                 </button>
               </div>
-              {!hideAds && (
-                <SponsoredAdSlot
-                  clientId={adSenseClientId}
-                  slotIndex={0}
-                  placement="pultok-rooms-list"
-                  variant="rooms"
-                />
-              )}
             </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {safeVoiceRooms.map((room, index) => {
+              {safeVoiceRooms.map((room) => {
                 const safeSeats = Array.isArray(room?.seats) ? room.seats : [];
                 const occupiedSeats = safeSeats.filter((s) => Boolean(s?.occupantId));
-                const showAdAfter =
-                  !hideAds &&
-                  ((safeVoiceRooms.length >= 2 && index === 1) ||
-                    (safeVoiceRooms.length === 1 && index === 0) ||
-                    (index > 2 && (index + 1) % 6 === 0));
                 return (
                   <React.Fragment key={room.id}>
                     <button
@@ -220,17 +206,6 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                         </div>
                       </div>
                     </button>
-
-                    {showAdAfter && (
-                      <div className="sm:col-span-2 lg:col-span-3">
-                        <SponsoredAdSlot
-                          clientId={adSenseClientId}
-                          slotIndex={index + 1}
-                          placement="pultok-rooms-list"
-                          variant="rooms"
-                        />
-                      </div>
-                    )}
                   </React.Fragment>
                 );
               })}
@@ -257,23 +232,10 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                 <span>Canlı Aç</span>
               </button>
             </div>
-            {!hideAds && (
-              <SponsoredAdSlot
-                clientId={adSenseClientId}
-                slotIndex={99}
-                placement="pultok-rooms-list"
-                variant="rooms"
-              />
-            )}
           </>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {safeLiveStreams.map((stream, index) => {
-              const showLiveAdAfter =
-                !hideAds &&
-                ((safeLiveStreams.length >= 2 && index === 1) ||
-                  (safeLiveStreams.length === 1 && index === 0) ||
-                  (index > 2 && (index + 1) % 8 === 0));
+            {safeLiveStreams.map((stream) => {
               return (
                 <React.Fragment key={stream.id}>
                   <button
@@ -320,17 +282,6 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                       </div>
                     </div>
                   </button>
-
-                  {showLiveAdAfter && (
-                    <div className="col-span-2 sm:col-span-3 lg:col-span-4">
-                      <SponsoredAdSlot
-                        clientId={adSenseClientId}
-                        slotIndex={200 + index}
-                        placement="pultok-rooms-list"
-                        variant="rooms"
-                      />
-                    </div>
-                  )}
                 </React.Fragment>
               );
             })}
