@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
@@ -120,6 +120,7 @@ interface InboxViewProps {
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   giftCatalog?: GiftDefinition[];
   onlineUserIds?: Set<string>;
+  followingIds?: string[];
   onStartCall?: (friendId: string, callMode: 'audio' | 'video') => void;
 }
 
@@ -148,6 +149,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
   onNotify,
   giftCatalog,
   onlineUserIds,
+  followingIds = [],
   onStartCall,
 }) => {
   const isUserOnline = (userId: string, fallback?: boolean) =>
@@ -206,6 +208,38 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const safeFriends = Array.isArray(friends) ? friends : [];
   const safeThreads = Array.isArray(threads) ? threads : [];
   const safeStories = Array.isArray(stories) ? stories : [];
+
+  const followingIdSet = useMemo(
+    () => new Set(Array.isArray(followingIds) ? followingIds : []),
+    [followingIds]
+  );
+
+  const messagedFriendIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const thread of safeThreads) {
+      if (!thread?.friendId) continue;
+      const validMsgs = (
+        Array.isArray(thread.messages) ? thread.messages : []
+      ).filter(isMessageWithin7Days);
+      if (validMsgs.length > 0) {
+        ids.add(thread.friendId);
+      }
+    }
+    return ids;
+  }, [safeThreads]);
+
+  const visibleChatFriends = useMemo(() => {
+    return safeFriends.filter((friend) => {
+      if (!friend?.id || hiddenFriendIds[friend.id]) return false;
+      return messagedFriendIdSet.has(friend.id) || followingIdSet.has(friend.id);
+    });
+  }, [safeFriends, hiddenFriendIds, messagedFriendIdSet, followingIdSet]);
+
+  const followedUserStories = useMemo(() => {
+    return safeStories.filter(
+      (s) => s.userId !== currentUser.id && followingIdSet.has(s.userId)
+    );
+  }, [safeStories, currentUser.id, followingIdSet]);
 
   const activeFriend =
     safeFriends.find((f) => f.id === activeFriendId) || null;
@@ -1380,9 +1414,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
               </button>
             )}
 
-            {safeStories
-              .filter((s) => s.userId !== currentUser.id && !safeFriends.some((f) => f.id === s.userId))
-              .map((story) => (
+            {followedUserStories.map((story) => {
+              const storyOnline = isUserOnline(story.userId, story.isOnline);
+              return (
                 <button
                   key={story.id}
                   type="button"
@@ -1395,7 +1429,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     <div className="mb-1 px-2 py-0.5 rounded-xl bg-[#182034] border border-white/10 text-[10px] text-slate-200 truncate max-w-[74px] text-center shadow">
                       {story.noteText}
                     </div>
-                    <div className="w-14 h-14 mx-auto rounded-full p-0.5 bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500">
+                    <div
+                      className={`w-14 h-14 mx-auto rounded-full p-0.5 ${
+                        story.mediaUrl
+                          ? 'bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-500'
+                          : 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500'
+                      }`}
+                    >
                       <img
                         src={story.avatarUrl}
                         alt={story.userName}
@@ -1405,60 +1445,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     </div>
                     <span
                       className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
-                        isUserOnline(story.userId, story.isOnline)
-                          ? 'bg-emerald-500'
-                          : 'bg-slate-500'
+                        storyOnline ? 'bg-emerald-500' : 'bg-slate-500'
                       }`}
                     />
                   </div>
                   <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
                     {story.userName.split(' ')[0]}
-                  </span>
-                </button>
-              ))}
-
-            {safeFriends.map((friend) => {
-              const liveStory = safeStories.find((s) => s.userId === friend.id);
-              const friendOnline = isUserOnline(friend.id, friend.isOnline);
-              return (
-                <button
-                  key={friend.id}
-                  type="button"
-                  onClick={() => {
-                    if (liveStory?.mediaUrl) {
-                      setActiveStoryViewer(liveStory);
-                    } else {
-                      onSelectFriend(friend.id);
-                    }
-                  }}
-                  className="flex flex-col items-center gap-1.5 w-[72px] shrink-0 cursor-pointer group"
-                >
-                  <div className="relative">
-                    <div className="mb-1 px-2 py-0.5 rounded-xl bg-[#182034] border border-white/10 text-[10px] text-slate-200 truncate max-w-[74px] text-center shadow">
-                      {liveStory?.noteText || friend.noteText}
-                    </div>
-                    <div
-                      className={`w-14 h-14 mx-auto rounded-full p-0.5 ${
-                        liveStory?.mediaUrl
-                          ? 'bg-gradient-to-tr from-emerald-400 via-amber-400 to-rose-500'
-                          : 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-500'
-                      }`}
-                    >
-                      <img
-                        src={friend.avatarUrl}
-                        alt={friend.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
-                      />
-                    </div>
-                    <span
-                      className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
-                        friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
-                      }`}
-                    />
-                  </div>
-                  <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
-                    {friend.name.split(' ')[0]}
                   </span>
                 </button>
               );
@@ -1547,9 +1539,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
           <h2 className="text-xs font-bold text-slate-400">Söhbətlər</h2>
 
           <div className="space-y-1.5">
-            {safeFriends
-              .filter((friend) => !hiddenFriendIds[friend.id])
-              .map((friend) => {
+            {visibleChatFriends.map((friend) => {
                 const thread = safeThreads.find((t) => t.friendId === friend.id);
                 const threadMsgs = (
                   Array.isArray(thread?.messages) ? thread.messages : []
@@ -1680,9 +1670,9 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 );
               })}
 
-            {safeFriends.filter((f) => !hiddenFriendIds[f.id]).length === 0 && (
+            {visibleChatFriends.length === 0 && (
               <div className="rounded-2xl border border-white/10 bg-[#121728]/70 p-6 text-center text-xs text-slate-400">
-                Aktiv söhbət yoxdur. Yuxarıdakı dostlar siyahısından və ya axtarışdan yeni söhbətə başlayın.
+                Hələ mesajınız yoxdur
               </div>
             )}
           </div>

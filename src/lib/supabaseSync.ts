@@ -49,8 +49,17 @@ export function reportSupabaseError(
   context?: string
 ) {
   if (!error) return;
-  const msg = `Xəta: ${error.message || 'Naməlum Supabase xətası'}`;
+  const rawMsg = String(error.message || '');
   console.error(`[Supabase${context ? `:${context}` : ''}]`, error);
+  const lower = rawMsg.toLowerCase();
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('load failed') ||
+    lower.includes('networkerror when attempting to fetch')
+  ) {
+    return;
+  }
+  const msg = `Xəta: ${rawMsg || 'Naməlum Supabase xətası'}`;
   supabaseErrorListeners.forEach((listener) => {
     try {
       listener(msg);

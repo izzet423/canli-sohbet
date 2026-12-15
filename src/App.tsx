@@ -186,6 +186,15 @@ interface ToastBanner {
   type: 'success' | 'error' | 'info';
 }
 
+function isTransientFetchError(msg: string): boolean {
+  const lower = String(msg || '').toLowerCase();
+  return (
+    lower.includes('failed to fetch') ||
+    lower.includes('load failed') ||
+    lower.includes('networkerror when attempting to fetch')
+  );
+}
+
 const GUEST_PROFILE: UserProfile = {
   ...DEFAULT_USER_PROFILE,
   id: 'guest_visitor',
@@ -534,9 +543,17 @@ export default function App() {
 
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
   const [toast, setToast] = useState<ToastBanner | null>(null);
-  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [runtimeError, setRuntimeErrorState] = useState<string | null>(null);
   const [dailyBonusClaimedDate, setDailyBonusClaimedDate] = useState<string>('');
   const toastTimerRef = useRef<number | null>(null);
+
+  const setRuntimeError = useCallback((msg: string | null) => {
+    if (msg && isTransientFetchError(msg)) {
+      console.error('[PulTok Network]', msg);
+      return;
+    }
+    setRuntimeErrorState(msg);
+  }, []);
 
   const notify = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -563,6 +580,10 @@ export default function App() {
         ) {
           return;
         }
+        if (isTransientFetchError(msg)) {
+          console.error('[PulTok Network Error]', event?.error || msg);
+          return;
+        }
         setRuntimeError(msg);
       } catch {
         // Ignore handler errors
@@ -578,6 +599,10 @@ export default function App() {
             ? reason.message
             : '';
         if (!msg) return;
+        if (isTransientFetchError(msg)) {
+          console.error('[PulTok Network Rejection]', reason);
+          return;
+        }
         setRuntimeError(msg);
       } catch {
         // Ignore handler errors
@@ -589,14 +614,18 @@ export default function App() {
       window.removeEventListener('error', handleWindowError);
       window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     };
-  }, []);
+  }, [setRuntimeError]);
 
   useEffect(() => {
     return subscribeSupabaseErrors((msg) => {
+      if (isTransientFetchError(msg)) {
+        console.error('[PulTok Supabase Network]', msg);
+        return;
+      }
       setRuntimeError(msg);
       notify(msg, 'error');
     });
-  }, [notify]);
+  }, [notify, setRuntimeError]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -5510,6 +5539,7 @@ export default function App() {
               stories={safeStories}
               giftCatalog={safeGiftCatalog}
               onlineUserIds={onlineUserIdsSet}
+              followingIds={safeFollowingIds}
               blockedByMeIds={blockedByMeIds}
               blockedMeIds={blockedMeIds}
               onSelectFriend={handleSelectChatFriend}
