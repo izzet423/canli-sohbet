@@ -2425,6 +2425,15 @@ export default function App() {
               u.id === rpcRes.senderProfile?.id ? rpcRes.senderProfile : u
             )
           );
+        } else {
+          setProfile((prev) => {
+            if (!prev) return prev;
+            if (currency === 'silver') {
+              const nextSilver = Math.max(0, (prev.silverCoins || 0) - gift.cost);
+              return { ...prev, silverCoins: nextSilver, withdrawableCoins: nextSilver };
+            }
+            return { ...prev, coins: Math.max(0, prev.coins - gift.cost) };
+          });
         }
         if (rpcRes.receiverProfile) {
           setPlatformUsers((prev) =>

@@ -2576,33 +2576,13 @@ export async function syncSendGiftSecureRpc(
     return { ok: false, error: 'Etibarsız hədiyyə sorğusu.' };
   }
 
-  let { error: rpcError } =
-    coinType === 'silver'
-      ? await supabase.rpc('send_gift_secure', {
-          p_sender_id: cleanSenderId,
-          p_receiver_id: cleanReceiverId,
-          p_gift_price: cleanAmount,
-          p_coin_type: 'silver',
-        })
-      : await supabase.rpc('send_gift_secure', {
-          p_receiver_id: cleanReceiverId,
-          p_gift_amount: cleanAmount,
-          p_gift_name: cleanGiftName,
-        });
-
-  if (
-    rpcError &&
-    coinType === 'gold' &&
-    (rpcError.code === 'PGRST202' || rpcError.code === '42883')
-  ) {
-    const fallbackRes = await supabase.rpc('send_gift_secure', {
-      p_sender_id: cleanSenderId,
-      p_receiver_id: cleanReceiverId,
-      p_gift_price: cleanAmount,
-      p_coin_type: 'gold',
-    });
-    rpcError = fallbackRes.error;
-  }
+  const selectedCurrency: 'gold' | 'silver' = coinType === 'silver' ? 'silver' : 'gold';
+  const { data: rpcData, error: rpcError } = await supabase.rpc('send_gift_secure', {
+    p_receiver_id: String(cleanReceiverId),
+    p_gift_amount: cleanAmount,
+    p_gift_name: cleanGiftName,
+    p_currency: selectedCurrency,
+  });
 
   if (rpcError) {
     reportSupabaseError(rpcError, 'rpc.send_gift_secure');
@@ -2610,6 +2590,20 @@ export async function syncSendGiftSecureRpc(
       ok: false,
       error: rpcError.message || 'Hədiyyə əməliyyatı təsdiqlənmədi.',
     };
+  }
+
+  if (
+    rpcData &&
+    typeof rpcData === 'object' &&
+    'success' in rpcData &&
+    (rpcData as { success?: boolean }).success === false
+  ) {
+    const errMsg = String(
+      (rpcData as { message?: unknown; error?: unknown }).message ||
+        (rpcData as { error?: unknown }).error ||
+        'Hədiyyə əməliyyatı təsdiqlənmədi.'
+    );
+    return { ok: false, error: errMsg };
   }
 
   // Re-fetch authoritative sender & receiver profiles from Supabase
