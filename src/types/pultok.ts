@@ -125,6 +125,7 @@ export interface PkBattleState {
   rightName?: string;
   leftAvatar?: string;
   rightAvatar?: string;
+  rightUserId?: string;
   winnerSide?: 'red' | 'blue' | 'draw';
   winnerName?: string;
   endedAtMs?: number;

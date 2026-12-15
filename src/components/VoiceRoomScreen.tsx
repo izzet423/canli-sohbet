@@ -277,6 +277,7 @@ interface VoiceRoomScreenProps {
   currentUser: UserProfile;
   giftCatalog?: GiftDefinition[];
   onExit: () => void;
+  onEndRoom?: (roomId: string) => void;
   onSyncRoomSeats?: (roomId: string, rows: RoomSeatRow[]) => void;
   onSitInSeat: (roomId: string, seatNumber: number) => void;
   onLeaveSeat: (roomId: string) => void;
@@ -336,6 +337,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   currentUser,
   giftCatalog,
   onExit,
+  onEndRoom,
   onSyncRoomSeats,
   onSitInSeat,
   onLeaveSeat,
@@ -1856,6 +1858,39 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             >
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span>{currentUser.coins}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (localCameraStream) {
+                  try {
+                    localCameraStream.getTracks().forEach((t) => t.stop());
+                  } catch {
+                    // Ignore track stop errors
+                  }
+                }
+                if (musicAudioRef.current) {
+                  try {
+                    musicAudioRef.current.pause();
+                    musicAudioRef.current.src = '';
+                  } catch {
+                    // Ignore audio stop errors
+                  }
+                }
+                setIsCameraOn(false);
+                if (isRoomHost && onEndRoom) {
+                  onEndRoom(room.id);
+                } else {
+                  onExit();
+                }
+              }}
+              aria-label="Yayımı Bitir"
+              title="Yayımı Bitir"
+              className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span>Yayımı Bitir</span>
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>

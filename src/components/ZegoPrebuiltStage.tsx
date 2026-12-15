@@ -261,7 +261,14 @@ export const ZegoPrebuiltStage: React.FC<ZegoPrebuiltStageProps> = ({
         window.clearTimeout(timer);
         if (micEnsureTimer1) window.clearTimeout(micEnsureTimer1);
         if (micEnsureTimer2) window.clearTimeout(micEnsureTimer2);
-        localStreamRef.current = null;
+        if (localStreamRef.current) {
+          try {
+            localStreamRef.current.getTracks().forEach((t) => t.stop());
+          } catch {
+            // Ignore track stop errors
+          }
+          localStreamRef.current = null;
+        }
         if (zpRef.current === zp) {
           zpRef.current = null;
         }

@@ -51,7 +51,7 @@ import { PkResultModal, type PkResultBannerState } from './PkResultModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
-const LIVE_PK_DURATION_SEC = 180;
+const LIVE_PK_DURATION_SEC = 300;
 
 const LIVE_CHAT_EMOJIS = [
   '❤️',
@@ -159,9 +159,13 @@ const LIVE_MASKS: ReadonlyArray<{
 interface LiveStreamScreenProps {
   stream: LiveStreamRoom;
   currentUser: UserProfile;
+  onlineUsers?: UserProfile[];
   giftCatalog?: GiftDefinition[];
   isFollowingHost: boolean;
+  autoJoinAsChallenger?: boolean;
   onExit: () => void;
+  onEndBroadcast?: (streamId: string) => void;
+  onSendPkInvite?: (opponent: UserProfile) => Promise<boolean> | boolean;
   onToggleFollowHost: () => void;
   onSendMessage: (streamId: string, text: string) => boolean | void;
   onSendGift: (
@@ -198,12 +202,23 @@ interface FloatingHeart {
   offsetX: number;
 }
 
+interface PkPanelTapHeart {
+  id: string;
+  side: 'red' | 'blue';
+  xPct: number;
+  yPct: number;
+}
+
 export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   stream,
   currentUser,
+  onlineUsers,
   giftCatalog,
   isFollowingHost,
+  autoJoinAsChallenger = false,
   onExit,
+  onEndBroadcast,
+  onSendPkInvite,
   onToggleFollowHost,
   onSendMessage,
   onSendGift,
@@ -246,8 +261,16 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     useState<PkResultBannerState | null>(null);
   const [selectedGiftTargetId, setSelectedGiftTargetId] = useState<string>('red');
   const [dbLiveMessages, setDbLiveMessages] = useState<RoomChatMessage[]>([]);
-  const [isChallengerJoined, setIsChallengerJoined] = useState(false);
+  const [isChallengerJoined, setIsChallengerJoined] = useState(
+    Boolean(autoJoinAsChallenger)
+  );
   const [challengerCameraReady, setChallengerCameraReady] = useState(false);
+  const [isPkOpponentModalOpen, setIsPkOpponentModalOpen] = useState(false);
+  const [pkOpponentSearch, setPkOpponentSearch] = useState('');
+  const [pendingPkOpponent, setPendingPkOpponent] = useState<UserProfile | null>(
+    null
+  );
+  const [pkTapHearts, setPkTapHearts] = useState<PkPanelTapHeart[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const challengerVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -256,6 +279,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const micOnRef = useRef(micOn);
   micOnRef.current = micOn;
+  const pkPersistTimerRef = useRef<number | null>(null);
+  const latestPkStateRef = useRef<PkBattleState | null>(pkState);
+  latestPkStateRef.current = pkState;
 
   const pkComboTrackerRef = useRef<{
     side: 'red' | 'blue' | null;
@@ -286,8 +312,13 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   useEffect(() => {
     if (stream.pkState?.active) {
       setPkState(stream.pkState);
+      setPendingPkOpponent(null);
+      setIsPkOpponentModalOpen(false);
+      if (autoJoinAsChallenger && !canToggleBroadcastCam) {
+        setIsChallengerJoined(true);
+      }
     }
-  }, [stream.pkState]);
+  }, [stream.pkState, autoJoinAsChallenger, canToggleBroadcastCam]);
 
   // 1-second timer for Video PK Countdown
   useEffect(() => {
@@ -304,6 +335,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       }
       if (pkResultHideTimerRef.current) {
         window.clearTimeout(pkResultHideTimerRef.current);
+      }
+      if (pkPersistTimerRef.current) {
+        window.clearTimeout(pkPersistTimerRef.current);
       }
     };
   }, []);
@@ -660,6 +694,36 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           });
         }
       })
+      .on('broadcast', { event: 'pk_score_delta' }, (msg) => {
+        if (!active || !msg?.payload) return;
+        const p = msg.payload as {
+          id?: string;
+          side?: 'red' | 'blue';
+          points?: number;
+          senderId?: string;
+          senderName?: string;
+          emoji?: string;
+          isTap?: boolean;
+        };
+        if (!p.id || processedControlIdsRef.current.has(p.id)) return;
+        processedControlIdsRef.current.add(p.id);
+        const side = p.side === 'blue' ? 'blue' : 'red';
+        const pts = Math.max(0, Number(p.points) || 0);
+        if (pts <= 0) return;
+
+        setPkState((prev) => {
+          if (!prev || !prev.active) return prev;
+          return side === 'red'
+            ? { ...prev, seat1Score: prev.seat1Score + pts }
+            : { ...prev, seat2Score: prev.seat2Score + pts };
+        });
+
+        if (p.isTap) {
+          spawnPkTapHeart(side, 25 + Math.random() * 50, 35 + Math.random() * 40);
+        } else {
+          triggerPkCombo(side, p.senderName || 'VIP', p.emoji || '🎁');
+        }
+      })
       .on(
         'postgres_changes',
         {
@@ -911,7 +975,78 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     setChatText('');
   };
 
-  const handleStartLivePk = () => {
+  const spawnPkTapHeart = (side: 'red' | 'blue', xPct: number, yPct: number) => {
+    const id = `pkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setPkTapHearts((prev) => [...prev.slice(-20), { id, side, xPct, yPct }]);
+    window.setTimeout(() => {
+      setPkTapHearts((prev) => prev.filter((item) => item.id !== id));
+    }, 1100);
+  };
+
+  const handleTapPkPanel = (
+    side: 'red' | 'blue',
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    if (!pkState?.active) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct =
+      rect.width > 0
+        ? Math.min(88, Math.max(12, ((e.clientX - rect.left) / rect.width) * 100))
+        : 50;
+    const yPct =
+      rect.height > 0
+        ? Math.min(82, Math.max(18, ((e.clientY - rect.top) / rect.height) * 100))
+        : 55;
+
+    spawnPkTapHeart(side, xPct, yPct);
+    spawnHeart();
+
+    const tapId = `pk_tap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    processedControlIdsRef.current.add(tapId);
+
+    setPkState((prev) => {
+      if (!prev || !prev.active) return prev;
+      const updated =
+        side === 'red'
+          ? { ...prev, seat1Score: prev.seat1Score + 1 }
+          : { ...prev, seat2Score: prev.seat2Score + 1 };
+      latestPkStateRef.current = updated;
+      return updated;
+    });
+
+    if (liveChannelRef.current) {
+      void liveChannelRef.current.send({
+        type: 'broadcast',
+        event: 'pk_score_delta',
+        payload: {
+          id: tapId,
+          side,
+          points: 1,
+          senderId: currentUser.id,
+          senderName: currentUser.fullName,
+          emoji: '❤️',
+          isTap: true,
+        },
+      });
+    }
+
+    if (canToggleBroadcastCam) {
+      if (pkPersistTimerRef.current) {
+        window.clearTimeout(pkPersistTimerRef.current);
+      }
+      pkPersistTimerRef.current = window.setTimeout(() => {
+        if (latestPkStateRef.current?.active) {
+          onUpdateStreamPkState?.(stream.id, latestPkStateRef.current);
+        }
+      }, 1500);
+    }
+  };
+
+  const handleStartLivePk = (opponent?: {
+    id?: string;
+    fullName: string;
+    avatarUrl?: string;
+  }) => {
     const startMs = Date.now();
     const controlId = `lpk_start_${startMs}`;
     processedControlIdsRef.current.add(controlId);
@@ -921,8 +1056,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     }
     setPkComboBanner(null);
     setPkResultBanner(null);
+    setIsPkOpponentModalOpen(false);
+    setPendingPkOpponent(null);
 
-    const rightDefaultName = 'Rəqib VIP';
+    const rightDefaultName = opponent?.fullName || 'Rəqib VIP';
+    const rightAvatarUrl = opponent?.avatarUrl || ASSETS.vipAvatar;
     const nextPk: PkBattleState = {
       active: true,
       mode: 'video',
@@ -933,7 +1071,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       leftName: stream.hostName,
       rightName: rightDefaultName,
       leftAvatar: stream.hostAvatarUrl,
-      rightAvatar: ASSETS.vipAvatar,
+      rightAvatar: rightAvatarUrl,
+      rightUserId: opponent?.id,
     };
 
     setPkState(nextPk);
@@ -955,8 +1094,62 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         sender_id: currentUser.id,
         sender_name: 'Video PK',
         msg_type: 'system',
-        text: '⚔️ Canlı Video PK başladı! Sol və Sağ Komandaya hədiyyə göndərin!',
+        text: `⚔️ Canlı Video PK başladı (${rightDefaultName})! Ekrana toxunun və ya hədiyyə göndərin!`,
       });
+    }
+  };
+
+  const handleInvitePkOpponent = async (opponent: UserProfile) => {
+    if (onSendPkInvite) {
+      const sent = await onSendPkInvite(opponent);
+      if (sent) {
+        setPendingPkOpponent(opponent);
+        setIsPkOpponentModalOpen(false);
+        onNotify?.(
+          `⚔️ @${opponent.username} istifadəçisinə PK dəvəti göndərildi! Cavab gözlənilir...`,
+          'info'
+        );
+        return;
+      }
+    }
+    handleStartLivePk({
+      id: opponent.id,
+      fullName: opponent.fullName,
+      avatarUrl: opponent.avatarUrl,
+    });
+  };
+
+  const handleEndBroadcastAndExit = () => {
+    if (mediaStreamRef.current) {
+      try {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Ignore track stop errors
+      }
+      mediaStreamRef.current = null;
+    }
+    if (challengerStreamRef.current) {
+      try {
+        challengerStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch {
+        // Ignore track stop errors
+      }
+      challengerStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    if (challengerVideoRef.current) {
+      challengerVideoRef.current.srcObject = null;
+    }
+    setCameraOn(false);
+    setMicOn(false);
+    setIsChallengerJoined(false);
+
+    if (canToggleBroadcastCam && onEndBroadcast) {
+      onEndBroadcast(stream.id);
+    } else {
+      onExit();
     }
   };
 
@@ -1102,6 +1295,22 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       setPkState(nextPk);
       onUpdateStreamPkState?.(stream.id, nextPk);
       triggerPkCombo(side, currentUser.fullName, gift.emoji);
+
+      if (liveChannelRef.current) {
+        void liveChannelRef.current.send({
+          type: 'broadcast',
+          event: 'pk_score_delta',
+          payload: {
+            id: scoreMsgId,
+            side,
+            points: gift.cost,
+            senderId: currentUser.id,
+            senderName: currentUser.fullName,
+            emoji: gift.emoji || '🎁',
+            isTap: false,
+          },
+        });
+      }
 
       if (isSupabaseConfigured) {
         void syncInsertRoomMessage({
@@ -1441,17 +1650,17 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           )}
         </div>
 
-        {/* Top-Right PK Button + Coin Pill + Close */}
+        {/* Top-Right PK Button + Coin Pill + Red End Broadcast (X) */}
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           {!pkState?.active ? (
             canToggleBroadcastCam && (
               <button
                 type="button"
-                onClick={handleStartLivePk}
+                onClick={() => setIsPkOpponentModalOpen(true)}
                 className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
               >
                 <Swords className="w-3.5 h-3.5" />
-                <span>PK Başlat</span>
+                <span>{pendingPkOpponent ? 'PK Gözləyir...' : 'PK Başlat'}</span>
               </button>
             )
           ) : (
@@ -1459,10 +1668,10 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               <button
                 type="button"
                 onClick={handleEndLivePkEarly}
-                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap"
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-amber-500 to-rose-600 border border-amber-200/60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
               >
-                <X className="w-3.5 h-3.5" />
-                <span>PK-nı Sonlandır</span>
+                <Swords className="w-3.5 h-3.5" />
+                <span>PK Bitir</span>
               </button>
             )
           )}
@@ -1479,7 +1688,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/20 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Users className="w-3.5 h-3.5 text-amber-300" />
-            <span>Dəvət Et</span>
+            <span className="hidden sm:inline">Dəvət Et</span>
           </button>
 
           <button
@@ -1493,16 +1702,52 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
           <button
             type="button"
-            onClick={onExit}
-            aria-label="Yayımı bağla"
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer hover:bg-black/75"
+            onClick={handleEndBroadcastAndExit}
+            aria-label="Yayımı Bitir"
+            title="Yayımı Bitir"
+            className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <X className="w-5 h-5" />
+            <span>Yayımı Bitir</span>
+            <X className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      {/* ACTIVE VIDEO PK STAGE: Top Energy HUD + 2 Equal Side-by-Side HD Video Windows + Electric VS Lightning + Bottom Seats */}
+      {/* Pending PK Invite Status Banner */}
+      {pendingPkOpponent && !pkState?.active && (
+        <div className="relative z-20 mx-3.5 mb-2 px-3.5 py-2 rounded-2xl bg-amber-500/20 border border-amber-400/50 backdrop-blur-md flex items-center justify-between gap-2 text-xs text-amber-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <Swords className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
+            <span className="truncate font-semibold">
+              @{pendingPkOpponent.username} cavabı gözlənilir...
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleStartLivePk({
+                  id: pendingPkOpponent.id,
+                  fullName: pendingPkOpponent.fullName,
+                  avatarUrl: pendingPkOpponent.avatarUrl,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+            >
+              İndi Başlat
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingPkOpponent(null)}
+              className="px-2 py-1 rounded-lg bg-white/10 text-white text-[11px] cursor-pointer"
+            >
+              Ləğv et
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ACTIVE VIDEO PK STAGE: Top Energy HUD + 2 Equal Side-by-Side Tap-to-Score HD Video Windows + Electric VS Lightning + Bottom Seats */}
       {pkState?.active ? (
         <div className="relative z-20 px-3 sm:px-4 space-y-2.5 shrink-0">
           <PkArenaHud
@@ -1514,31 +1759,83 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             comboBanner={pkComboBanner}
           />
 
-          {/* 2 Equal Side-by-Side HD Video Panels */}
+          {/* 2 Equal Side-by-Side Interactive Tap-to-Score HD Video Panels */}
           <div className="relative grid grid-cols-2 gap-1.5 sm:gap-2 max-w-4xl mx-auto">
-            {/* Left HD Window (Sol Komanda) */}
-            <div className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-rose-500/85 bg-black shadow-[0_0_28px_rgba(244,63,94,0.4)]">
+            {/* Left HD Window (Sol Komanda) — Tap to +1 */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={(e) => handleTapPkPanel('red', e)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  handleTapPkPanel('red', e as unknown as React.MouseEvent<HTMLDivElement>);
+                }
+              }}
+              className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-rose-500/85 bg-black shadow-[0_0_28px_rgba(244,63,94,0.4)] cursor-pointer select-none active:scale-[0.99] transition-transform"
+            >
               {renderLeftBroadcasterMedia()}
-              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
-              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-rose-600/85 border border-rose-300/70 text-[10px] font-extrabold text-white inline-flex items-center gap-1">
+              <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
+              <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-rose-600/85 border border-rose-300/70 text-[10px] font-extrabold text-white inline-flex items-center gap-1 pointer-events-none">
                 <Crown className="w-2.5 h-2.5" />
                 <span>Sol Komanda</span>
+              </span>
+              <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-black/55 text-[9px] font-bold text-rose-200 pointer-events-none">
+                ❤️ Toxun +1
               </span>
               <p className="absolute bottom-2 left-2.5 right-2 text-[11px] font-bold text-white truncate pointer-events-none">
                 {pkState.leftName || stream.hostName}
               </p>
+              {/* Floating Tap Hearts (Left) */}
+              {pkTapHearts
+                .filter((h) => h.side === 'red')
+                .map((h) => (
+                  <span
+                    key={h.id}
+                    style={{ left: `${h.xPct}%`, top: `${h.yPct}%` }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 animate-live-heart flex items-center gap-0.5 text-rose-400 font-black text-xs drop-shadow-[0_2px_8px_rgba(244,63,94,0.95)]"
+                  >
+                    <Heart className="w-6 h-6 text-rose-500 fill-rose-500" />
+                    <span>+1</span>
+                  </span>
+                ))}
             </div>
 
-            {/* Right HD Window (Sağ Komanda) */}
-            <div className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-cyan-400/85 bg-black shadow-[0_0_28px_rgba(34,211,238,0.4)]">
+            {/* Right HD Window (Sağ Komanda) — Tap to +1 */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={(e) => handleTapPkPanel('blue', e)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  handleTapPkPanel('blue', e as unknown as React.MouseEvent<HTMLDivElement>);
+                }
+              }}
+              className="relative h-52 sm:h-72 rounded-2xl overflow-hidden border-2 border-cyan-400/85 bg-black shadow-[0_0_28px_rgba(34,211,238,0.4)] cursor-pointer select-none active:scale-[0.99] transition-transform"
+            >
               {renderRightChallengerMedia()}
-              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
-              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-sky-600/85 border border-cyan-300/70 text-[10px] font-extrabold text-white">
+              <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/85 to-transparent pointer-events-none" />
+              <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-sky-600/85 border border-cyan-300/70 text-[10px] font-extrabold text-white pointer-events-none">
                 Sağ Komanda
+              </span>
+              <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-full bg-black/55 text-[9px] font-bold text-cyan-200 pointer-events-none">
+                ❤️ Toxun +1
               </span>
               <p className="absolute bottom-2 left-2.5 right-2 text-[11px] font-bold text-white truncate pointer-events-none">
                 {pkState.rightName || 'Rəqib VIP'}
               </p>
+              {/* Floating Tap Hearts (Right) */}
+              {pkTapHearts
+                .filter((h) => h.side === 'blue')
+                .map((h) => (
+                  <span
+                    key={h.id}
+                    style={{ left: `${h.xPct}%`, top: `${h.yPct}%` }}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 animate-live-heart flex items-center gap-0.5 text-cyan-300 font-black text-xs drop-shadow-[0_2px_8px_rgba(34,211,238,0.95)]"
+                  >
+                    <Heart className="w-6 h-6 text-rose-500 fill-rose-500" />
+                    <span>+1</span>
+                  </span>
+                ))}
             </div>
 
             {/* Centered Electric Neon VS Lightning Bolt on Split Seam */}
@@ -1919,6 +2216,131 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         result={pkResultBanner}
         onClose={() => setPkResultBanner(null)}
       />
+
+      {/* Online Users PK Opponent Picker Modal */}
+      {isPkOpponentModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="PK Rəqib Seçimi"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-[#101626] shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]">
+            <div className="px-4 py-3.5 border-b border-white/10 bg-[#0A0F1D] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-500 to-amber-500 flex items-center justify-center text-white shrink-0">
+                  <Swords className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-extrabold text-white truncate">
+                    PK Yarışı · Rəqib Seçin
+                  </h3>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    5 dəqiqəlik Canlı PK · Onlayn istifadəçiyə dəvət göndər
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPkOpponentModalOpen(false)}
+                aria-label="Bağla"
+                className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-white/10">
+              <input
+                type="text"
+                value={pkOpponentSearch}
+                onChange={(e) => setPkOpponentSearch(e.target.value)}
+                placeholder="İstifadəçi adı axtar..."
+                className="w-full min-h-[40px] rounded-xl bg-[#090E1A] border border-white/15 px-3 text-xs text-white focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => handleStartLivePk()}
+                className="w-full rounded-2xl border border-amber-400/35 bg-gradient-to-r from-amber-500/15 to-rose-500/15 hover:from-amber-500/25 hover:to-rose-500/25 p-3 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-10 h-10 rounded-full bg-gradient-to-tr from-rose-500 to-amber-400 flex items-center justify-center text-white shrink-0">
+                    <Zap className="w-5 h-5" />
+                  </span>
+                  <div className="text-left min-w-0">
+                    <p className="text-xs font-extrabold text-amber-200 truncate">
+                      Açıq PK Arenası Başlat
+                    </p>
+                    <p className="text-[11px] text-slate-300 truncate">
+                      İstənilən izləyici &quot;Rəqib Ol&quot; ilə qoşula bilsin
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-[11px] font-extrabold shrink-0">
+                  Başlat
+                </span>
+              </button>
+
+              {(onlineUsers || [])
+                .filter((u) => {
+                  if (!u || u.id === currentUser.id) return false;
+                  const q = pkOpponentSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    u.fullName.toLowerCase().includes(q) ||
+                    u.username.toLowerCase().includes(q)
+                  );
+                })
+                .sort((a, b) => Number(Boolean(b.isOnline)) - Number(Boolean(a.isOnline)))
+                .slice(0, 30)
+                .map((u) => (
+                  <div
+                    key={u.id}
+                    className="rounded-2xl border border-white/10 bg-[#0A0F1D] p-2.5 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="relative shrink-0">
+                        <img
+                          src={u.avatarUrl || ASSETS.vipAvatar}
+                          alt={u.fullName}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-full object-cover border border-white/20"
+                        />
+                        {u.isOnline && (
+                          <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#0A0F1D]" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white truncate">
+                          {u.fullName}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          @{u.username} · {u.isOnline ? 'Onlayn' : 'Aktiv'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleInvitePkOpponent(u)}
+                      className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 hover:brightness-110 text-white text-[11px] font-extrabold shrink-0 cursor-pointer"
+                    >
+                      Dəvət Göndər
+                    </button>
+                  </div>
+                ))}
+
+              {(onlineUsers || []).filter((u) => u.id !== currentUser.id).length === 0 && (
+                <p className="text-center text-xs text-slate-400 py-4">
+                  Hazırda siyahıda başqa onlayn istifadəçi tapılmadı. Yuxarıdan Açıq PK Arenası başlada bilərsiniz.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

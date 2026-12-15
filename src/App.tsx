@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User as SupabaseAuthUser } from '@supabase/supabase-js';
-import { CheckCircle2, Info, Loader2, ShieldAlert } from 'lucide-react';
+import type { RealtimeChannel, User as SupabaseAuthUser } from '@supabase/supabase-js';
+import { Check, CheckCircle2, Info, Loader2, ShieldAlert, Swords, X } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
@@ -513,6 +513,19 @@ export default function App() {
   blockedMeIdsRef.current = blockedMeIds;
   const deletedDmIdsRef = useRef<Set<string>>(new Set());
   const clearedThreadAtRef = useRef<Record<string, number>>({});
+  const callSignalingChannelRef = useRef<RealtimeChannel | null>(null);
+  const pkSignalingChannelRef = useRef<RealtimeChannel | null>(null);
+  const [incomingPkInvite, setIncomingPkInvite] = useState<{
+    inviteId: string;
+    hostStreamId: string;
+    hostId: string;
+    hostName: string;
+    hostAvatar: string;
+    targetUserId: string;
+  } | null>(null);
+  const [autoJoinPkStreamId, setAutoJoinPkStreamId] = useState<string | null>(
+    null
+  );
   const isApkMode = useMemo(() => isApkOrStandalone(), []);
 
   const [giftEvent, setGiftEvent] = useState<GiftCelebrationEvent | null>(null);
@@ -1332,7 +1345,7 @@ export default function App() {
           }
           if (!active || !Array.isArray(roomsRes.data)) return;
           const rows = (roomsRes.data as Record<string, unknown>[]).filter(
-            (r) => r.is_live !== false
+            (r) => r.is_live !== false && r.status !== 'ended'
           );
           const voiceRows = rows.filter((r) => r.room_type !== 'live');
           const liveRows = rows.filter((r) => r.room_type === 'live');
@@ -1377,6 +1390,96 @@ export default function App() {
       onDirectMessagesChange: async (payload) => {
         if (!currentUserId) return;
         try {
+          const openFriend =
+            activeTabRef.current === 'inbox'
+              ? activeChatFriendIdRef.current
+              : null;
+
+          // Instant zero-latency append when an INSERT event arrives from 'messages' or 'direct_messages'
+          if (payload.eventType === 'INSERT' && payload.newRow) {
+            const instantDm = mapDmFromRow(payload.newRow);
+            if (
+              instantDm.id &&
+              (instantDm.senderId === currentUserId ||
+                instantDm.recipientId === currentUserId) &&
+              !deletedDmIdsRef.current.has(instantDm.id)
+            ) {
+              const peerId =
+                instantDm.senderId === currentUserId
+                  ? instantDm.recipientId
+                  : instantDm.senderId;
+              const isIncoming = instantDm.senderId !== currentUserId;
+              const isChatOpen = openFriend === peerId && !document.hidden;
+              setThreads((prev) => {
+                const existingThread = prev.find((t) => t.friendId === peerId);
+                if (!existingThread) {
+                  return [
+                    ...prev,
+                    {
+                      friendId: peerId,
+                      unreadCount: isIncoming && !isChatOpen ? 1 : 0,
+                      messages: [instantDm.message],
+                    },
+                  ];
+                }
+                if (
+                  existingThread.messages.some((m) => m.id === instantDm.message.id)
+                ) {
+                  return prev;
+                }
+                return prev.map((t) =>
+                  t.friendId === peerId
+                    ? {
+                        ...t,
+                        unreadCount:
+                          isIncoming && !isChatOpen ? t.unreadCount + 1 : 0,
+                        messages: [...t.messages, instantDm.message],
+                      }
+                    : t
+                );
+              });
+            }
+          }
+
+          if (
+            payload.eventType === 'INSERT' &&
+            payload.newRow &&
+            String(
+              payload.newRow.recipient_id || payload.newRow.receiver_id || ''
+            ) === currentUserId
+          ) {
+            const senderId = String(payload.newRow.sender_id || '');
+            if (
+              !blockedByMeIdsRef.current.includes(senderId) &&
+              !blockedMeIdsRef.current.includes(senderId)
+            ) {
+              const messageBody = String(
+                payload.newRow.text ??
+                  payload.newRow.content ??
+                  'Yeni mesaj göndərdi'
+              );
+              const sender = inboxFriendsRef.current.find((f) => f.id === senderId);
+              const senderName = sender?.name || 'Yeni mesaj';
+
+              if (openFriend === senderId && !document.hidden) {
+                void syncMarkDmMessagesRead(senderId, currentUserId);
+              } else {
+                if (openFriend !== senderId) {
+                  notify(`${senderName}: ${messageBody}`, 'info');
+                }
+                playSoftNotificationChime();
+                void showBackgroundSystemNotification({
+                  type: 'direct_message',
+                  friendId: senderId,
+                  senderName,
+                  title: `💬 ${senderName}`,
+                  body: messageBody,
+                  icon: sender?.avatarUrl || '/pwa-192x192.png',
+                });
+              }
+            }
+          }
+
           const cutoffIso = new Date(Date.now() - DM_RETENTION_MS).toISOString();
           const { data, error } = await client
             .from('direct_messages')
@@ -1394,10 +1497,6 @@ export default function App() {
             .slice()
             .reverse()
             .map((r) => mapDmFromRow(r as Record<string, unknown>));
-          const openFriend =
-            activeTabRef.current === 'inbox'
-              ? activeChatFriendIdRef.current
-              : null;
           const serverThreads = buildThreadsFromDmRows(
             rows,
             currentUserId,
@@ -1412,40 +1511,6 @@ export default function App() {
               clearedThreadAtRef.current
             )
           );
-
-          if (
-            payload.eventType === 'INSERT' &&
-            payload.newRow &&
-            String(payload.newRow.recipient_id || '') === currentUserId
-          ) {
-            const senderId = String(payload.newRow.sender_id || '');
-            if (
-              blockedByMeIdsRef.current.includes(senderId) ||
-              blockedMeIdsRef.current.includes(senderId)
-            ) {
-              return;
-            }
-            const messageBody = String(payload.newRow.text || 'Yeni mesaj göndərdi');
-            const sender = inboxFriendsRef.current.find((f) => f.id === senderId);
-            const senderName = sender?.name || 'Yeni mesaj';
-
-            if (openFriend === senderId && !document.hidden) {
-              void syncMarkDmMessagesRead(senderId, currentUserId);
-            } else {
-              if (openFriend !== senderId) {
-                notify(`${senderName}: ${messageBody}`, 'info');
-              }
-              playSoftNotificationChime();
-              void showBackgroundSystemNotification({
-                type: 'direct_message',
-                friendId: senderId,
-                senderName,
-                title: `💬 ${senderName}`,
-                body: messageBody,
-                icon: sender?.avatarUrl || '/pwa-192x192.png',
-              });
-            }
-          }
         } catch {
           // Ignore transient realtime sync error
         }
@@ -1781,6 +1846,166 @@ export default function App() {
       }
     };
 
+    // Dedicated Realtime Broadcast Channels: 'call-signaling' & 'pk-signaling'
+    const callBroadcastChannel = currentUserId
+      ? client
+          .channel('call-signaling', {
+            config: { broadcast: { self: false } },
+          })
+          .on('broadcast', { event: 'incoming-call' }, (msg) => {
+            if (!active || !msg?.payload) return;
+            const p = msg.payload as {
+              id?: string;
+              callerId?: string;
+              callerName?: string;
+              callerAvatar?: string;
+              receiverId?: string;
+              callType?: 'audio' | 'video';
+              roomId?: string;
+            };
+            if (!p.id || !p.callerId || p.receiverId !== currentUserId) return;
+            if (
+              blockedByMeIdsRef.current.includes(p.callerId) ||
+              blockedMeIdsRef.current.includes(p.callerId)
+            ) {
+              return;
+            }
+            setIncomingCall({
+              id: p.id,
+              callerId: p.callerId,
+              callerName: p.callerName || 'Zəng edən',
+              callerAvatar: p.callerAvatar || ASSETS.vipAvatar,
+              receiverId: p.receiverId,
+              callType: p.callType === 'audio' ? 'audio' : 'video',
+              roomId: p.roomId || '',
+            });
+          })
+          .on('broadcast', { event: 'call-status' }, (msg) => {
+            if (!active || !msg?.payload) return;
+            const p = msg.payload as {
+              id?: string;
+              callerId?: string;
+              receiverId?: string;
+              status?: 'accepted' | 'rejected' | 'ended';
+            };
+            if (!p.id || !p.status) return;
+            if (incomingCallRef.current?.id === p.id) {
+              if (
+                p.status === 'ended' ||
+                p.status === 'rejected' ||
+                p.status === 'accepted'
+              ) {
+                setIncomingCall(null);
+              }
+            }
+            if (activeCallRef.current?.id === p.id) {
+              if (p.status === 'accepted') {
+                setActiveCall((prev) =>
+                  prev && prev.id === p.id ? { ...prev, status: 'accepted' } : prev
+                );
+              } else if (p.status === 'rejected') {
+                setActiveCall(null);
+                notify('Qarşı tərəf zəngi rədd etdi', 'info');
+              } else if (p.status === 'ended') {
+                setActiveCall(null);
+                notify('Zəng bitdi', 'info');
+              }
+            }
+          })
+          .subscribe()
+      : null;
+
+    callSignalingChannelRef.current = callBroadcastChannel;
+
+    const pkBroadcastChannel = currentUserId
+      ? client
+          .channel('pk-signaling', {
+            config: { broadcast: { self: false } },
+          })
+          .on('broadcast', { event: 'pk-invite' }, (msg) => {
+            if (!active || !msg?.payload) return;
+            const p = msg.payload as {
+              inviteId?: string;
+              hostStreamId?: string;
+              hostId?: string;
+              hostName?: string;
+              hostAvatar?: string;
+              targetUserId?: string;
+            };
+            if (
+              !p.inviteId ||
+              !p.hostStreamId ||
+              !p.hostId ||
+              p.targetUserId !== currentUserId
+            ) {
+              return;
+            }
+            if (
+              blockedByMeIdsRef.current.includes(p.hostId) ||
+              blockedMeIdsRef.current.includes(p.hostId)
+            ) {
+              return;
+            }
+            playSoftNotificationChime();
+            setIncomingPkInvite({
+              inviteId: p.inviteId,
+              hostStreamId: p.hostStreamId,
+              hostId: p.hostId,
+              hostName: p.hostName || 'Yayımçı',
+              hostAvatar: p.hostAvatar || ASSETS.vipAvatar,
+              targetUserId: p.targetUserId,
+            });
+          })
+          .on('broadcast', { event: 'pk-response' }, (msg) => {
+            if (!active || !msg?.payload) return;
+            const p = msg.payload as {
+              inviteId?: string;
+              hostStreamId?: string;
+              hostId?: string;
+              accepted?: boolean;
+              opponentId?: string;
+              opponentName?: string;
+              opponentAvatar?: string;
+            };
+            if (!p.hostStreamId || p.hostId !== currentUserId) return;
+            if (p.accepted) {
+              const startMs = Date.now();
+              setLiveStreams((prev) =>
+                prev.map((s) => {
+                  if (s.id !== p.hostStreamId) return s;
+                  const nextPk: PkBattleState = {
+                    active: true,
+                    mode: 'video',
+                    startedAtMs: startMs,
+                    durationSec: 300,
+                    seat1Score: 0,
+                    seat2Score: 0,
+                    leftName: s.hostName,
+                    rightName: p.opponentName || 'Rəqib VIP',
+                    leftAvatar: s.hostAvatarUrl,
+                    rightAvatar: p.opponentAvatar || ASSETS.vipAvatar,
+                    rightUserId: p.opponentId,
+                  };
+                  void syncUpdateLiveRoomPkState(s.id, nextPk);
+                  return { ...s, pkState: nextPk };
+                })
+              );
+              notify(
+                `⚔️ ${p.opponentName || 'Rəqib'} PK dəvətini qəbul etdi!`,
+                'success'
+              );
+            } else {
+              notify(
+                `${p.opponentName || 'İstifadəçi'} PK dəvətini rədd etdi`,
+                'info'
+              );
+            }
+          })
+          .subscribe()
+      : null;
+
+    pkSignalingChannelRef.current = pkBroadcastChannel;
+
     const callsSyncInterval = currentUserId
       ? window.setInterval(() => {
           void syncCallsLightweight();
@@ -1789,8 +2014,24 @@ export default function App() {
 
     return () => {
       active = false;
+      callSignalingChannelRef.current = null;
+      pkSignalingChannelRef.current = null;
       if (callsSyncInterval !== null) {
         window.clearInterval(callsSyncInterval);
+      }
+      if (callBroadcastChannel) {
+        try {
+          void client.removeChannel(callBroadcastChannel);
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+      if (pkBroadcastChannel) {
+        try {
+          void client.removeChannel(pkBroadcastChannel);
+        } catch {
+          // Ignore cleanup error
+        }
       }
       if (channel) {
         try {
@@ -4449,6 +4690,22 @@ export default function App() {
       status: 'ringing',
     });
 
+    if (callSignalingChannelRef.current) {
+      void callSignalingChannelRef.current.send({
+        type: 'broadcast',
+        event: 'incoming-call',
+        payload: {
+          id: callId,
+          callerId: profile.id,
+          callerName: profile.fullName,
+          callerAvatar: profile.avatarUrl || ASSETS.vipAvatar,
+          receiverId: friendId,
+          callType,
+          roomId,
+        },
+      });
+    }
+
     setActiveCall({
       id: callId,
       friend: friendObj,
@@ -4463,6 +4720,18 @@ export default function App() {
     if (!incomingCall) return;
     const call = incomingCall;
     void syncUpdateCallStatus(call.id, 'accepted');
+    if (callSignalingChannelRef.current) {
+      void callSignalingChannelRef.current.send({
+        type: 'broadcast',
+        event: 'call-status',
+        payload: {
+          id: call.id,
+          callerId: call.callerId,
+          receiverId: call.receiverId,
+          status: 'accepted',
+        },
+      });
+    }
 
     const matchedFriend = inboxFriends.find((f) => f.id === call.callerId) || {
       id: call.callerId,
@@ -4487,15 +4756,41 @@ export default function App() {
 
   const handleRejectIncomingCall = () => {
     if (!incomingCall) return;
-    void syncUpdateCallStatus(incomingCall.id, 'rejected');
+    const call = incomingCall;
+    void syncUpdateCallStatus(call.id, 'rejected');
+    if (callSignalingChannelRef.current) {
+      void callSignalingChannelRef.current.send({
+        type: 'broadcast',
+        event: 'call-status',
+        payload: {
+          id: call.id,
+          callerId: call.callerId,
+          receiverId: call.receiverId,
+          status: 'rejected',
+        },
+      });
+    }
     setIncomingCall(null);
   };
 
   const handleEndActiveCall = () => {
     if (!activeCall) return;
     const closingCallId = activeCall.id;
+    const peerId = activeCall.friend.id;
     setActiveCall(null);
     void syncUpdateCallStatus(closingCallId, 'ended');
+    if (callSignalingChannelRef.current) {
+      void callSignalingChannelRef.current.send({
+        type: 'broadcast',
+        event: 'call-status',
+        payload: {
+          id: closingCallId,
+          callerId: profile?.id,
+          receiverId: peerId,
+          status: 'ended',
+        },
+      });
+    }
   };
 
   const handleSendDirectMessage = (
@@ -4799,6 +5094,27 @@ export default function App() {
     senderNote?: string;
   }): { ok: boolean; error?: string } => {
     if (!profile) return { ok: false, error: 'Əvvəlcə daxil olun.' };
+    const cleanReceiptUrl = (payload.receiptUrl || '').trim();
+    const cleanTxId = (payload.transactionId || '').trim();
+    const cleanSenderName = (payload.senderNote || '').trim();
+    if (!cleanReceiptUrl || cleanReceiptUrl.startsWith('blob:')) {
+      return {
+        ok: false,
+        error: 'Ödəniş çekinin şəkli (skreynşot) mütləq yüklənməlidir.',
+      };
+    }
+    if (cleanTxId.length < 5) {
+      return {
+        ok: false,
+        error: 'Qəbz kodu və ya əməliyyat nömrəsi minimum 5 simvol olmalıdır.',
+      };
+    }
+    if (cleanSenderName.length < 3) {
+      return {
+        ok: false,
+        error: 'Ad və Soyad minimum 3 simvol olmalıdır.',
+      };
+    }
     const tempId = `pay_${Date.now()}`;
     const newReq: PaymentReceiptRequest = {
       id: tempId,
@@ -5176,6 +5492,17 @@ export default function App() {
                 handleLeaveSeat(activeVoiceRoom.id);
               }
               setActiveVoiceRoomId(null);
+              setActiveTab('home');
+            }}
+            onEndRoom={(roomId) => {
+              if (profile) {
+                handleLeaveSeat(roomId);
+              }
+              setVoiceRooms((prev) => prev.filter((r) => r.id !== roomId));
+              void syncDeleteVoiceRoom(roomId);
+              setActiveVoiceRoomId(null);
+              setActiveTab('home');
+              notify('Səsli otaq yayımı bitirildi.', 'info');
             }}
             onSyncRoomSeats={handleSyncSingleRoomSeats}
             onSitInSeat={handleSitInSeat}
@@ -5229,14 +5556,50 @@ export default function App() {
       {activeLiveStream && (
         <ErrorBoundary
           fallbackTitle="Canlı yayım bağlandı"
-          onReset={() => setActiveLiveStreamId(null)}
+          onReset={() => {
+            setActiveLiveStreamId(null);
+            setAutoJoinPkStreamId(null);
+          }}
         >
           <LiveStreamScreen
             stream={activeLiveStream}
             currentUser={activeProfile}
+            onlineUsers={safePlatformUsers}
             giftCatalog={safeGiftCatalog}
             isFollowingHost={safeFollowingIds.includes(activeLiveStream.hostId)}
-            onExit={() => setActiveLiveStreamId(null)}
+            autoJoinAsChallenger={autoJoinPkStreamId === activeLiveStream.id}
+            onExit={() => {
+              setActiveLiveStreamId(null);
+              setAutoJoinPkStreamId(null);
+              setActiveTab('home');
+            }}
+            onEndBroadcast={(streamId) => {
+              setLiveStreams((prev) => prev.filter((s) => s.id !== streamId));
+              void syncDeleteLiveStream(streamId);
+              setActiveLiveStreamId(null);
+              setAutoJoinPkStreamId(null);
+              setActiveTab('home');
+              notify('Canlı yayım bitirildi.', 'info');
+            }}
+            onSendPkInvite={async (opponent) => {
+              if (!pkSignalingChannelRef.current || !profile) return false;
+              const inviteId = `pki_${Date.now()}_${Math.random()
+                .toString(36)
+                .slice(2, 6)}`;
+              const result = await pkSignalingChannelRef.current.send({
+                type: 'broadcast',
+                event: 'pk-invite',
+                payload: {
+                  inviteId,
+                  hostStreamId: activeLiveStream.id,
+                  hostId: profile.id,
+                  hostName: profile.fullName,
+                  hostAvatar: profile.avatarUrl || ASSETS.vipAvatar,
+                  targetUserId: opponent.id,
+                },
+              });
+              return result === 'ok';
+            }}
             onToggleFollowHost={() =>
               handleToggleFollow(
                 activeLiveStream.hostId,
@@ -5612,6 +5975,98 @@ export default function App() {
           onComplete={() => setGiftEvent(null)}
         />
       </ErrorBoundary>
+
+      {/* Incoming Live PK Battle Invite Modal */}
+      {profile && incomingPkInvite && (
+        <div
+          className="fixed inset-0 z-[145] bg-black/80 backdrop-blur-lg flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gələn PK Dəvəti"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-amber-400/35 bg-gradient-to-b from-[#161E35] to-[#0A0F1D] p-6 text-center space-y-5 shadow-2xl">
+            <div className="relative mx-auto w-24 h-24 rounded-full p-1 bg-gradient-to-tr from-rose-500 via-amber-400 to-cyan-400 shadow-[0_0_28px_rgba(244,63,94,0.6)]">
+              <img
+                src={incomingPkInvite.hostAvatar || ASSETS.vipAvatar}
+                alt={incomingPkInvite.hostName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full rounded-full object-cover border-2 border-[#0A0F1D]"
+              />
+              <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[10px] font-black inline-flex items-center gap-1 shadow">
+                <Swords className="w-3 h-3" />
+                <span>PK DƏVƏTİ</span>
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <h3 className="font-display text-lg font-extrabold text-white">
+                {incomingPkInvite.hostName}
+              </h3>
+              <p className="text-xs text-slate-300">
+                Sizi 5 dəqiqəlik Canlı PK döyüşünə dəvət edir!
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const inv = incomingPkInvite;
+                  setIncomingPkInvite(null);
+                  if (pkSignalingChannelRef.current) {
+                    void pkSignalingChannelRef.current.send({
+                      type: 'broadcast',
+                      event: 'pk-response',
+                      payload: {
+                        inviteId: inv.inviteId,
+                        hostStreamId: inv.hostStreamId,
+                        hostId: inv.hostId,
+                        accepted: false,
+                        opponentId: profile.id,
+                        opponentName: profile.fullName,
+                        opponentAvatar: profile.avatarUrl,
+                      },
+                    });
+                  }
+                }}
+                className="min-h-[46px] rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-rose-600/35 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+                <span>Rədd Et</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const inv = incomingPkInvite;
+                  setIncomingPkInvite(null);
+                  if (pkSignalingChannelRef.current) {
+                    void pkSignalingChannelRef.current.send({
+                      type: 'broadcast',
+                      event: 'pk-response',
+                      payload: {
+                        inviteId: inv.inviteId,
+                        hostStreamId: inv.hostStreamId,
+                        hostId: inv.hostId,
+                        accepted: true,
+                        opponentId: profile.id,
+                        opponentName: profile.fullName,
+                        opponentAvatar: profile.avatarUrl || ASSETS.vipAvatar,
+                      },
+                    });
+                  }
+                  setAutoJoinPkStreamId(inv.hostStreamId);
+                  setActiveLiveStreamId(inv.hostStreamId);
+                }}
+                className="min-h-[46px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/35 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Qəbul Et</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PulTok Incoming Voice/Video Call Screen */}
       {profile && (

@@ -93,6 +93,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     (activePackages[1] || activePackages[0]).id
   );
   const [senderProofInput, setSenderProofInput] = useState('');
+  const [senderFullName, setSenderFullName] = useState('');
   const [senderNote, setSenderNote] = useState('');
   const [receiptUrl, setReceiptUrl] = useState('');
   const [isUploadingReceipt, setIsUploadingReceipt] = useState(false);
@@ -218,50 +219,62 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     }
   };
 
+  const hasValidReceiptImage =
+    Boolean(receiptUrl.trim()) && !receiptUrl.trim().startsWith('blob:');
+  const hasValidProofCode = senderProofInput.trim().length >= 5;
+  const hasValidFullName = senderFullName.trim().length >= 3;
+  const isPaymentFormValid =
+    hasValidReceiptImage &&
+    hasValidProofCode &&
+    hasValidFullName &&
+    !isUploadingReceipt;
+
   const handleConfirmPaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setBuyError('');
     setBuySuccessMsg('');
 
     const rawProof = senderProofInput.trim();
-    const hasReceiptImage = Boolean(receiptUrl.trim());
+    const rawFullName = senderFullName.trim();
 
-    if (!hasReceiptImage) {
-      if (buyMethod === 'card_to_card') {
-        const digitsOnly = rawProof.replace(/\s+/g, '');
-        const isPureDigits = /^\d+$/.test(digitsOnly);
-        if (isPureDigits && digitsOnly.length !== 16) {
-          setBuyError(
-            'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya 16 rəqəmli kart / əməliyyat kodunu yazın.'
-          );
-          return;
-        }
-        if (rawProof.length < 4) {
-          setBuyError(
-            'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya kart / əməliyyat kodunu daxil edin.'
-          );
-          return;
-        }
-      } else if (rawProof.length < 4) {
-        setBuyError(
-          'Zəhmət olmasa ödəniş çekinin şəklini yükləyin və ya telefon nömrəsi / qəbz kodunu daxil edin.'
-        );
-        return;
-      }
+    if (!hasValidReceiptImage) {
+      setBuyError('Ödəniş çekinin şəkli (skreynşot) mütləq yüklənməlidir.');
+      return;
+    }
+
+    if (rawProof.length < 5) {
+      setBuyError(
+        'Qəbz kodu və ya əməliyyat nömrəsi minimum 5 simvol olmalıdır.'
+      );
+      return;
+    }
+
+    if (rawFullName.length < 3) {
+      setBuyError('Ad və Soyad minimum 3 simvol olmalıdır.');
+      return;
+    }
+
+    if (isUploadingReceipt) {
+      setBuyError('Çek şəkli hələ yüklənir, zəhmət olmasa gözləyin.');
+      return;
     }
 
     const activeMethod: PaymentMethod = buyMethod === 'm10' ? 'm10' : 'bank_card';
     const activeChannel: PaymentChannel =
       buyMethod === 'm10' ? 'm10' : 'card_to_card';
 
+    const combinedNote = [rawFullName, senderNote.trim()]
+      .filter(Boolean)
+      .join(' · ');
+
     const res = onSubmitPaymentReceipt({
       packageItem: selectedPackage,
       method: activeMethod,
       paymentChannel: activeChannel,
       region: 'az',
-      transactionId: rawProof || 'Ödəniş çeki (şəkil)',
-      receiptUrl: receiptUrl.trim() || undefined,
-      senderNote: senderNote.trim() || undefined,
+      transactionId: rawProof,
+      receiptUrl: receiptUrl.trim(),
+      senderNote: combinedNote,
     });
 
     if (!res.ok) {
@@ -270,6 +283,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     }
 
     setSenderProofInput('');
+    setSenderFullName('');
     setSenderNote('');
     setReceiptUrl('');
     setBuySuccessMsg(
@@ -751,20 +765,40 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   <div>
                     <label className="block text-xs font-semibold text-slate-200 mb-1.5">
                       {buyMethod === 'card_to_card'
-                        ? 'Öz 16-Rəqəmli Kart Nömrəniz və ya Əməliyyat Kodu'
-                        : 'Ödəniş Etdiyiniz Telefon Nömrəsi və ya Qəbz Kodu'}
-                      {!receiptUrl ? ' *' : ' (istəyə bağlı)'}
+                        ? 'Qəbz Kodu / Əməliyyat Nömrəsi * (min. 5 simvol)'
+                        : 'Qəbz Kodu / Ödəniş Nömrəsi * (min. 5 simvol)'}
                     </label>
                     <input
                       type="text"
+                      required
+                      minLength={5}
                       value={senderProofInput}
                       onChange={(e) => handleSenderProofChange(e.target.value)}
                       placeholder={
                         buyMethod === 'card_to_card'
-                          ? '4169 7388 •••• •••• və ya TX-849201'
-                          : '+99450XXXXXXX və ya m10 qəbz kodu'
+                          ? 'Məs: TX-849201 və ya kart nömrəsi'
+                          : 'Məs: m10 qəbz kodu və ya +99450XXXXXXX'
                       }
                       className="w-full min-h-[46px] rounded-xl border border-white/15 bg-[#090E1A] px-3.5 py-2.5 text-xs sm:text-sm text-white font-mono-num tracking-wide focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
+                      Ad və Soyad * (min. 3 simvol)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={3}
+                      value={senderFullName}
+                      onChange={(e) => {
+                        setBuyError('');
+                        setBuySuccessMsg('');
+                        setSenderFullName(e.target.value);
+                      }}
+                      placeholder="Ödəniş edən şəxsin Ad və Soyadı"
+                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090E1A] px-3.5 py-2 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
                     />
                   </div>
 
@@ -776,9 +810,43 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       type="text"
                       value={senderNote}
                       onChange={(e) => setSenderNote(e.target.value)}
-                      placeholder="Məs: Ad Soyad və ya köçürmə saatı"
-                      className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#090E1A] px-3.5 py-2 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                      placeholder="Məs: Köçürmə saatı"
+                      className="w-full min-h-[42px] rounded-xl border border-white/10 bg-[#090E1A] px-3.5 py-2 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
                     />
+                  </div>
+
+                  {/* 3-Step Mandatory Lock Checklist */}
+                  <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-bold">
+                    <div
+                      className={`px-2 py-1.5 rounded-lg border flex items-center gap-1 truncate ${
+                        hasValidReceiptImage
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-400/30 text-rose-300'
+                      }`}
+                    >
+                      <span>{hasValidReceiptImage ? '✓' : '•'}</span>
+                      <span className="truncate">Çek şəkli</span>
+                    </div>
+                    <div
+                      className={`px-2 py-1.5 rounded-lg border flex items-center gap-1 truncate ${
+                        hasValidProofCode
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-400/30 text-rose-300'
+                      }`}
+                    >
+                      <span>{hasValidProofCode ? '✓' : '•'}</span>
+                      <span className="truncate">Kod (min 5)</span>
+                    </div>
+                    <div
+                      className={`px-2 py-1.5 rounded-lg border flex items-center gap-1 truncate ${
+                        hasValidFullName
+                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-400/30 text-rose-300'
+                      }`}
+                    >
+                      <span>{hasValidFullName ? '✓' : '•'}</span>
+                      <span className="truncate">Ad Soyad (min 3)</span>
+                    </div>
                   </div>
                 </div>
 
@@ -798,13 +866,14 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
                 <button
                   type="submit"
-                  disabled={isUploadingReceipt}
-                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20 disabled:opacity-60"
+                  disabled={!isPaymentFormValid}
+                  className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold hover:brightness-105 transition-all inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-amber-500/20 disabled:opacity-45 disabled:grayscale disabled:cursor-not-allowed"
                 >
                   <ShieldCheck className="w-4 h-4 text-slate-950" />
                   <span>
-                    Ödənişi Təsdiqlə ({selectedPackage.coins} Qızıl Sikkə ·{' '}
-                    {selectedPackage.aznPrice}.00 AZN)
+                    {isPaymentFormValid
+                      ? `Təsdiqə Göndər (${selectedPackage.coins} Qızıl · ${selectedPackage.aznPrice}.00 AZN)`
+                      : 'Təsdiqə Göndər (3 sahəni tam doldurun)'}
                   </span>
                 </button>
 

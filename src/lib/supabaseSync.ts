@@ -122,13 +122,10 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
   const rowCover = row.cover_url ? sanitizeSafeUrl(String(row.cover_url)) : '';
   const rowLinks = normalizeSocialLinks(row.social_links);
 
-  const rawGold =
-    row.gold_coins !== undefined && row.gold_coins !== null
-      ? Number(row.gold_coins)
-      : Number(row.coins ?? 0);
+  const rawGold = Number(row.coins ?? 0);
   const rawSilver =
-    row.silver_coins !== undefined && row.silver_coins !== null
-      ? Number(row.silver_coins)
+    row.withdrawable_coins !== undefined && row.withdrawable_coins !== null
+      ? Number(row.withdrawable_coins)
       : cachedExtras?.silverCoins ?? 0;
   const hasWithdrawableAzn =
     row.withdrawable_azn !== undefined && row.withdrawable_azn !== null;
@@ -193,8 +190,11 @@ function buildBaseProfileRow(p: UserProfile) {
 export function mapProfileToRow(p: UserProfile) {
   return {
     ...buildBaseProfileRow(p),
-    gold_coins: Math.max(0, Math.floor(p.coins ?? 0)),
-    silver_coins: Math.max(0, Math.floor(p.silverCoins ?? 0)),
+    coins: Math.max(0, Math.floor(p.coins ?? 0)),
+    withdrawable_coins: Math.max(
+      0,
+      Math.floor(p.withdrawableCoins ?? p.silverCoins ?? 0)
+    ),
     withdrawable_azn: resolveProfileWithdrawableAzn(p),
   };
 }
@@ -472,7 +472,7 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
       ? rawType
       : 'text';
 
-  let text = String(row.text || '');
+  let text = String(row.text ?? row.content ?? '');
   let sharedPostId: string | undefined;
   let sharedPostPreview: DirectChatMessage['sharedPostPreview'];
 
@@ -514,10 +514,11 @@ export function mapDmFromRow(row: Record<string, unknown>): DmMessageRow {
     ? Number(idTsMatch[1])
     : undefined;
 
+  const resolvedRecipientId = String(row.recipient_id || row.receiver_id || '');
   return {
     id: idStr,
     senderId: String(row.sender_id || ''),
-    recipientId: String(row.recipient_id || ''),
+    recipientId: resolvedRecipientId,
     message: {
       id: idStr,
       senderId: String(row.sender_id || ''),
@@ -641,7 +642,7 @@ function isMissingColumnError(err: { message?: string; code?: string } | null | 
 
 async function tryUpdateOptionalBalanceColumn(
   userId: string,
-  column: 'gold_coins' | 'silver_coins' | 'withdrawable_azn',
+  column: 'coins' | 'withdrawable_coins' | 'withdrawable_azn',
   value: number
 ) {
   if (!supabase || !userId) return;
@@ -680,7 +681,7 @@ export async function syncAddSilverCoins(userId: string, nextSilverCoins: number
   const cleanSilver = Math.max(0, Math.floor(nextSilverCoins));
   writeProfileExtras(userId, { silverCoins: cleanSilver });
   if (!supabase) return;
-  await tryUpdateOptionalBalanceColumn(userId, 'silver_coins', cleanSilver);
+  await tryUpdateOptionalBalanceColumn(userId, 'withdrawable_coins', cleanSilver);
 }
 
 export async function syncUpsertProfile(p: UserProfile) {
@@ -695,48 +696,31 @@ export async function syncUpsertProfile(p: UserProfile) {
 
   const baseCols = buildBaseProfileRow(p);
   const goldCoins = Math.max(0, Math.floor(p.coins ?? 0));
-  const silverCoins = Math.max(0, Math.floor(p.silverCoins ?? 0));
   const withdrawableAzn = resolveProfileWithdrawableAzn(p);
-  const withdrawableCoins = Math.max(0, Math.floor(p.withdrawableCoins ?? 0));
+  const withdrawableCoins = Math.max(
+    0,
+    Math.floor(p.withdrawableCoins ?? p.silverCoins ?? 0)
+  );
 
-  // 1. Try writing all dual-balance + legacy columns if both exist
-  const { error: dualAndLegacyErr } = await supabase.from('profiles').upsert(
+  // 1. Write using canonical Supabase columns (coins, withdrawable_coins, withdrawable_azn)
+  const { error: upsertErr } = await supabase.from('profiles').upsert(
     {
       ...baseCols,
-      gold_coins: goldCoins,
-      silver_coins: silverCoins,
-      withdrawable_azn: withdrawableAzn,
       coins: goldCoins,
       withdrawable_coins: withdrawableCoins,
-    },
-    { onConflict: 'id' }
-  );
-  if (!dualAndLegacyErr) return;
-
-  if (!isMissingColumnError(dualAndLegacyErr)) {
-    reportSupabaseError(dualAndLegacyErr, 'profiles.upsert');
-    return;
-  }
-
-  // 2. Try writing strictly the new schema columns (gold_coins, silver_coins, withdrawable_azn)
-  const { error: strictDualErr } = await supabase.from('profiles').upsert(
-    {
-      ...baseCols,
-      gold_coins: goldCoins,
-      silver_coins: silverCoins,
       withdrawable_azn: withdrawableAzn,
     },
     { onConflict: 'id' }
   );
-  if (!strictDualErr) return;
+  if (!upsertErr) return;
 
-  if (!isMissingColumnError(strictDualErr)) {
-    reportSupabaseError(strictDualErr, 'profiles.upsert');
+  if (!isMissingColumnError(upsertErr)) {
+    reportSupabaseError(upsertErr, 'profiles.upsert');
     return;
   }
 
-  // 3. Fallback for partial schema (legacy coins/withdrawable_coins + optional dual columns)
-  const { error: legacyErr } = await supabase.from('profiles').upsert(
+  // 2. Fallback when optional withdrawable_azn column is absent
+  const { error: fallbackErr } = await supabase.from('profiles').upsert(
     {
       ...baseCols,
       coins: goldCoins,
@@ -744,13 +728,11 @@ export async function syncUpsertProfile(p: UserProfile) {
     },
     { onConflict: 'id' }
   );
-  if (legacyErr) {
-    reportSupabaseError(legacyErr, 'profiles.upsert');
+  if (fallbackErr) {
+    reportSupabaseError(fallbackErr, 'profiles.upsert');
     return;
   }
   if (p.id) {
-    void tryUpdateOptionalBalanceColumn(p.id, 'gold_coins', goldCoins);
-    void tryUpdateOptionalBalanceColumn(p.id, 'silver_coins', silverCoins);
     void tryUpdateOptionalBalanceColumn(p.id, 'withdrawable_azn', withdrawableAzn);
   }
 }
@@ -1098,14 +1080,27 @@ export async function syncCloseUserActiveRooms(
 
 export async function syncDeleteVoiceRoom(roomId: string) {
   if (!supabase) return;
+  const nowIso = new Date().toISOString();
   const { error } = await supabase
     .from('live_rooms')
     .update({
       is_live: false,
+      status: 'ended',
       participant_count: 0,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     })
     .eq('id', roomId);
+  if (error && isMissingColumnError(error)) {
+    const { error: fallbackErr } = await supabase
+      .from('live_rooms')
+      .update({
+        is_live: false,
+        participant_count: 0,
+        updated_at: nowIso,
+      })
+      .eq('id', roomId);
+    if (!fallbackErr) return;
+  }
   if (error) {
     const { error: delErr } = await supabase.from('live_rooms').delete().eq('id', roomId);
     if (delErr) reportSupabaseError(delErr, 'live_rooms.delete');
@@ -1138,14 +1133,27 @@ export async function syncUpsertLiveStream(stream: LiveStreamRoom) {
 
 export async function syncDeleteLiveStream(streamId: string) {
   if (!supabase) return;
+  const nowIso = new Date().toISOString();
   const { error } = await supabase
     .from('live_rooms')
     .update({
       is_live: false,
+      status: 'ended',
       participant_count: 0,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     })
     .eq('id', streamId);
+  if (error && isMissingColumnError(error)) {
+    const { error: fallbackErr } = await supabase
+      .from('live_rooms')
+      .update({
+        is_live: false,
+        participant_count: 0,
+        updated_at: nowIso,
+      })
+      .eq('id', streamId);
+    if (!fallbackErr) return;
+  }
   if (error) {
     const { error: delErr } = await supabase.from('live_rooms').delete().eq('id', streamId);
     if (delErr) reportSupabaseError(delErr, 'live_rooms.delete_live');
@@ -2670,8 +2678,10 @@ export async function syncClaimDailyBonusRpc(
           ? data
           : data?.message || '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!';
       const silver =
-        typeof data === 'object' && data && typeof data.silver_coins === 'number'
-          ? data.silver_coins
+        typeof data === 'object' &&
+        data &&
+        typeof data.withdrawable_coins === 'number'
+          ? data.withdrawable_coins
           : 100;
       return { ok: true, message: msg, silverCoinsAwarded: silver };
     }
@@ -3186,13 +3196,13 @@ export async function syncClaimReferralBonus(
   const refId = String(refRow.id);
   const cached = readProfileExtrasMap()[refId];
   const currentSilver =
-    refRow.silver_coins !== undefined && refRow.silver_coins !== null
-      ? Number(refRow.silver_coins)
+    refRow.withdrawable_coins !== undefined && refRow.withdrawable_coins !== null
+      ? Number(refRow.withdrawable_coins)
       : cached?.silverCoins ?? 0;
   const nextSilver = currentSilver + 200;
 
   writeProfileExtras(refId, { silverCoins: nextSilver });
-  await tryUpdateOptionalBalanceColumn(refId, 'silver_coins', nextSilver);
+  await tryUpdateOptionalBalanceColumn(refId, 'withdrawable_coins', nextSilver);
 
   return {
     ok: true,
@@ -3299,7 +3309,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
       Array.isArray(liveRoomsRes.data)
         ? (liveRoomsRes.data as Record<string, unknown>[])
         : []
-    ).filter((r) => r.is_live !== false);
+    ).filter((r) => r.is_live !== false && r.status !== 'ended');
     const voiceRows = rawRooms.filter((r) => r.room_type !== 'live');
     const liveRows = rawRooms.filter((r) => r.room_type === 'live');
     const allSeats = Array.isArray(seatsRes.data)
@@ -3425,6 +3435,11 @@ export function subscribePulTokRealtime(handlers: {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'direct_messages' },
+        (payload) => handlers.onDirectMessagesChange(extractPayload(payload))
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
         (payload) => handlers.onDirectMessagesChange(extractPayload(payload))
       )
       .on(
