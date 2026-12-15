@@ -93,12 +93,14 @@ import {
   syncAppendVoiceRoomMessage,
   syncBanUserProfile,
   syncBlockUser,
+  syncClaimDailyBonusRpc,
   syncClaimReferralBonus,
   syncCleanupExpiredStories,
   syncCleanupOldMessages,
   syncClearDmConversation,
   syncCloseUserActiveRooms,
   syncCreateCall,
+  syncDeleteMyAccountRpc,
   syncCreateUserReport,
   syncDeleteDmMessage,
   syncDeleteLiveStream,
@@ -4539,10 +4541,15 @@ export default function App() {
           window.localStorage.getItem(dailyBonusStorageKey) === todayDateKey))
   );
 
-  const handleClaimDailyBonus = () => {
+  const handleClaimDailyBonus = async () => {
     if (!requireAuth('Günlük bonus almaq üçün daxil olun') || !profile) return;
     if (dailyBonusClaimedToday) {
       notify('Günlük bonus bu gün artıq alınıb. Sabah yenidən yoxlayın!', 'info');
+      return;
+    }
+    const rpcRes = await syncClaimDailyBonusRpc(profile.id);
+    if (!rpcRes.ok) {
+      notify(rpcRes.message, 'error');
       return;
     }
     try {
@@ -4551,10 +4558,15 @@ export default function App() {
       // Ignore storage error
     }
     setDailyBonusClaimedDate(todayDateKey);
-    awardSilverCoinsToProfile(
-      100,
-      '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!'
-    );
+    const addedSilver = rpcRes.silverCoinsAwarded || 100;
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        silverCoins: (prev.silverCoins ?? 0) + addedSilver,
+      };
+    });
+    notify(rpcRes.message, 'success');
   };
 
   const handleClaimYoutubeTask = (task: YouTubeTaskItem): boolean => {
@@ -5185,6 +5197,38 @@ export default function App() {
               void supabase?.auth.signOut();
               setProfile(null);
               notify('Hesabdan çıxış edildi');
+            }}
+            onDeleteAccount={async () => {
+              const targetUserId = profile?.id;
+              if (!targetUserId) return;
+              const res = await syncDeleteMyAccountRpc(targetUserId as string);
+              if (!res.ok) {
+                notify(res.message, 'error');
+                return;
+              }
+              if (activeVoiceRoomId) {
+                handleLeaveSeat(activeVoiceRoomId);
+              }
+              setIsAdminOpen(false);
+              setIsWalletOpen(false);
+              setIsCreateOpen(false);
+              setIsAuthOpen(false);
+              setActiveVoiceRoomId(null);
+              setActiveLiveStreamId(null);
+              setActiveChatFriendId(null);
+              setActiveTab('home');
+              try {
+                logoutOneSignal();
+              } catch {
+                // Ignore OneSignal errors
+              }
+              try {
+                void supabase?.auth.signOut();
+              } catch {
+                // Ignore signOut error
+              }
+              setProfile(null);
+              notify('Hesabınız və bütün məlumatlarınız həmişəlik silindi.', 'success');
             }}
           />
         </ErrorBoundary>

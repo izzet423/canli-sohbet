@@ -7,8 +7,10 @@ import {
   ChevronRight,
   Copy,
   Disc3,
+  Download,
   Flag,
   Heart,
+  Loader2,
   LogIn,
   Megaphone,
   MessageCircle,
@@ -117,10 +119,146 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [storyProgress, setStoryProgress] = useState(0);
   const [isStoryPaused, setIsStoryPaused] = useState(false);
   const [storyReplyText, setStoryReplyText] = useState('');
+  const [watermarkCorner, setWatermarkCorner] = useState<'tl' | 'br'>('tl');
+  const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
   const singleTapTimerRef = useRef<number | null>(null);
+
+  // TikTok style: alternate watermark between top-left and bottom-right every 4 seconds
+  useEffect(() => {
+    const watermarkTimer = window.setInterval(() => {
+      setWatermarkCorner((prev) => (prev === 'tl' ? 'br' : 'tl'));
+    }, 4000);
+    return () => window.clearInterval(watermarkTimer);
+  }, []);
+
+  const handleDownloadMedia = async (post: FeedPost) => {
+    if (downloadingPostId) return;
+    setDownloadingPostId(post.id);
+
+    try {
+      const cleanUsername = (post.authorUsername || 'user').replace(/[^a-zA-Z0-9_]/g, '');
+
+      if (post.mediaType === 'image') {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Şəkil yüklənə bilmədi.'));
+          img.src = post.mediaUrl;
+        });
+
+        const canvas = document.createElement('canvas');
+        const width = img.naturalWidth || 1080;
+        const height = img.naturalHeight || 1920;
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas konteksti yaradıla bilmədi.');
+
+        // 1. Draw original photo
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // 2. Watermark stamp on bottom-right corner
+        const scale = Math.max(0.6, width / 1080);
+        const padX = 40 * scale;
+        const padY = 56 * scale;
+        const boxW = 260 * scale;
+        const boxH = 74 * scale;
+        const boxX = width - boxW - padX;
+        const boxY = height - boxH - padY;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(boxX, boxY, boxW, boxH, 18 * scale);
+        } else {
+          ctx.rect(boxX, boxY, boxW, boxH);
+        }
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1.5 * scale;
+        ctx.stroke();
+
+        // PulTok logo icon
+        const iconSize = 46 * scale;
+        const iconX = boxX + 14 * scale;
+        const iconY = boxY + (boxH - iconSize) / 2;
+        const grad = ctx.createLinearGradient(iconX, iconY, iconX + iconSize, iconY + iconSize);
+        grad.addColorStop(0, '#F59E0B');
+        grad.addColorStop(0.5, '#EC4899');
+        grad.addColorStop(1, '#8B5CF6');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(iconX, iconY, iconSize, iconSize, 12 * scale);
+        } else {
+          ctx.rect(iconX, iconY, iconSize, iconSize);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${24 * scale}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', iconX + iconSize / 2, iconY + iconSize / 2 + 1);
+
+        // PulTok title and @username text
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `900 ${21 * scale}px sans-serif`;
+        ctx.fillText('PulTok', iconX + iconSize + 12 * scale, boxY + 30 * scale);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.font = `700 ${15 * scale}px sans-serif`;
+        ctx.fillText(`@${cleanUsername}`, iconX + iconSize + 12 * scale, boxY + 54 * scale);
+        ctx.restore();
+
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = `PulTok_${cleanUsername}.jpg`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(blobUrl);
+        }, 'image/jpeg', 0.95);
+      } else {
+        // Video download as PulTok_username.mp4
+        try {
+          const res = await fetch(post.mediaUrl);
+          const blob = await res.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = `PulTok_${cleanUsername}.mp4`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          const a = document.createElement('a');
+          a.href = post.mediaUrl;
+          a.target = '_blank';
+          a.download = `PulTok_${cleanUsername}.mp4`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
+      }
+    } catch (err) {
+      console.error('Download error:', err);
+    } finally {
+      setDownloadingPostId(null);
+    }
+  };
 
   const safePosts = Array.isArray(posts) ? posts : [];
   const safeFollowingIds = Array.isArray(followingIds) ? followingIds : [];
@@ -575,6 +713,29 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                     {/* Contrast Scrim */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/35 pointer-events-none" />
 
+                    {/* TikTok-Style Oscillating Watermark (alternates corners every 4s) */}
+                    <div
+                      className={`absolute z-20 pointer-events-none select-none transition-all duration-700 ease-in-out ${
+                        watermarkCorner === 'tl'
+                          ? 'top-[calc(64px+env(safe-area-inset-top))] left-3.5'
+                          : 'bottom-[calc(140px+env(safe-area-inset-bottom))] right-20'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/50 backdrop-blur-xs border border-white/20 text-white shadow-xl opacity-85">
+                        <span className="w-5 h-5 rounded-lg bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 flex items-center justify-center text-white text-[10px] font-black shadow-xs">
+                          P
+                        </span>
+                        <div className="flex flex-col text-left leading-none">
+                          <span className="text-[11px] font-black tracking-wider text-white drop-shadow">
+                            PulTok
+                          </span>
+                          <span className="text-[9px] font-bold text-white/80 drop-shadow">
+                            @{post.authorUsername}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Play/Pause Center Indicator for Video */}
                     {post.mediaType === 'video' && isPaused && (
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -724,6 +885,26 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         </span>
                         <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
                           {formatCompactCount(post.sharesCount)}
+                        </span>
+                      </button>
+
+                      {/* Yüklə (Download with Watermark) */}
+                      <button
+                        type="button"
+                        disabled={downloadingPostId === post.id}
+                        onClick={() => handleDownloadMedia(post)}
+                        aria-label="Yüklə"
+                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform disabled:opacity-60"
+                      >
+                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 transition-colors">
+                          {downloadingPostId === post.id ? (
+                            <Loader2 className="w-6 h-6 text-amber-300 animate-spin" />
+                          ) : (
+                            <Download className="w-6 h-6 text-white" />
+                          )}
+                        </span>
+                        <span className="text-[11px] font-bold text-white drop-shadow">
+                          {downloadingPostId === post.id ? 'Yüklənir' : 'Yüklə'}
                         </span>
                       </button>
 

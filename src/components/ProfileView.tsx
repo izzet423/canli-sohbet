@@ -15,6 +15,7 @@ import {
   Loader2,
   Megaphone,
   Send,
+  Shield,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -55,6 +56,7 @@ import {
   VipProfileStatsRow,
 } from './ProfileSocialShared';
 import { PWAInstallButton } from './PWAInstallButton';
+import { LegalPolicyModal } from './LegalPolicyModal';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -127,6 +129,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 }) => {
   const [contentTab, setContentTab] = useState<ProfileShowcaseTab>('posts');
   const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const [isLegalOpen, setIsLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const [isMediaSheetOpen, setIsMediaSheetOpen] = useState(false);
   const [isEditExtrasOpen, setIsEditExtrasOpen] = useState(false);
   const [isStoryPreviewOpen, setIsStoryPreviewOpen] = useState(false);
@@ -757,31 +761,52 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* PWA Install & Background Notifications Card */}
         <PWAInstallButton />
 
-        {/* Site Announcement & Rules Strip */}
-        {((!hideAds && siteSettings?.announcementBanner?.trim()) ||
-          siteSettings?.siteRules?.trim()) && (
-          <section className="rounded-2xl border border-white/10 bg-[#121728]/90 backdrop-blur-lg p-3.5 space-y-2.5">
-            {!hideAds && siteSettings?.announcementBanner?.trim() && (
-              <div className="flex items-start gap-2 text-xs text-amber-200">
-                <Megaphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <p className="leading-relaxed">{siteSettings.announcementBanner}</p>
-              </div>
-            )}
-            {siteSettings?.siteRules?.trim() && (
-              <button
-                type="button"
-                onClick={() => setIsRulesOpen(true)}
-                className="w-full min-h-[38px] px-3 rounded-xl bg-white/6 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 flex items-center justify-between cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-amber-300" />
-                  <span>{siteSettings.siteName || 'PulTok'} Qaydaları</span>
-                </span>
-                <span className="text-[11px] text-amber-300">Oxu</span>
-              </button>
-            )}
-          </section>
-        )}
+        {/* Site Announcement, Rules & Google Play Legal Policies */}
+        <section className="rounded-2xl border border-white/10 bg-[#121728]/90 backdrop-blur-lg p-3.5 space-y-2.5">
+          {!hideAds && siteSettings?.announcementBanner?.trim() && (
+            <div className="flex items-start gap-2 text-xs text-amber-200">
+              <Megaphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">{siteSettings.announcementBanner}</p>
+            </div>
+          )}
+          {siteSettings?.siteRules?.trim() && (
+            <button
+              type="button"
+              onClick={() => setIsRulesOpen(true)}
+              className="w-full min-h-[38px] px-3 rounded-xl bg-white/6 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 flex items-center justify-between cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-amber-300" />
+                <span>{siteSettings.siteName || 'PulTok'} Qaydaları</span>
+              </span>
+              <span className="text-[11px] text-amber-300">Oxu</span>
+            </button>
+          )}
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setLegalTab('privacy');
+                setIsLegalOpen(true);
+              }}
+              className="min-h-[36px] px-2.5 rounded-xl bg-white/6 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-cyan-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Məxfilik Siyasəti</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLegalTab('terms');
+                setIsLegalOpen(true);
+              }}
+              className="min-h-[36px] px-2.5 rounded-xl bg-white/6 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-amber-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Shield className="w-3.5 h-3.5 text-amber-400" />
+              <span>İstifadə Şərtləri</span>
+            </button>
+          </div>
+        </section>
 
         {/* 3. 4-Tab Modern Showcase (Paylaşımlar, Bəyəndiklərim, Əlfəcinlər, Hədiyyələr) */}
         <Profile4TabShowcase
@@ -1110,6 +1135,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      <LegalPolicyModal
+        isOpen={isLegalOpen}
+        initialTab={legalTab}
+        onClose={() => setIsLegalOpen(false)}
+      />
     </div>
   );
 };

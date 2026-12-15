@@ -889,6 +889,34 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
+                      WhatsApp Sürətli Alış Nömrəsi
+                    </label>
+                    <input
+                      type="text"
+                      value={payDraft.whatsappNumber || ''}
+                      onChange={(e) =>
+                        setPayDraft((p) => ({ ...p, whatsappNumber: e.target.value }))
+                      }
+                      placeholder="+994773771896"
+                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      Telegram İstifadəçi Adı
+                    </label>
+                    <input
+                      type="text"
+                      value={payDraft.telegramUsername || ''}
+                      onChange={(e) =>
+                        setPayDraft((p) => ({ ...p, telegramUsername: e.target.value }))
+                      }
+                      placeholder="pultok_admin"
+                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
                       Binance Pay ID
                     </label>
                     <input

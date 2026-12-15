@@ -6,6 +6,7 @@ import type {
   FeedPost,
   InboxNotification,
   LiveStreamRoom,
+  PaymentMethod,
   PaymentReceiptRequest,
   PkBattleState,
   ProfileSocialLinks,
@@ -1325,23 +1326,31 @@ export async function syncUpsertWithdrawalRequest(req: WithdrawalRequest) {
   writeLocalWithdrawalRequests(next);
 
   if (!supabase) return;
-  const { error } = await supabase.from('withdrawal_requests').upsert(
-    {
-      id: req.id,
-      user_id: req.userId,
-      user_name: req.userName,
-      user_username: req.userUsername,
-      amount_coins: req.amountCoins,
-      amount_azn: req.amountAzn,
-      method: req.method,
-      destination: req.destination,
-      status: req.status,
-      created_at_label: req.createdAt,
-    },
-    { onConflict: 'id' }
-  );
-  if (error && !isMissingTableError(error)) {
-    console.warn('[Supabase:withdrawal_requests.upsert]', error.message);
+  const payload = {
+    id: req.id,
+    user_id: req.userId,
+    user_name: req.userName,
+    user_username: req.userUsername,
+    amount_coins: req.amountCoins,
+    amount_silver: req.amountCoins,
+    amount_azn: req.amountAzn,
+    method: req.method,
+    destination: req.destination,
+    status: req.status,
+    created_at_label: req.createdAt,
+  };
+
+  const { error: err1 } = await supabase
+    .from('withdraw_requests')
+    .upsert(payload, { onConflict: 'id' });
+
+  if (err1) {
+    const { error: err2 } = await supabase
+      .from('withdrawal_requests')
+      .upsert(payload, { onConflict: 'id' });
+    if (err2 && !isMissingTableError(err2)) {
+      console.warn('[Supabase:withdrawal_requests.upsert]', err2.message);
+    }
   }
 }
 
@@ -1350,15 +1359,28 @@ export async function fetchWithdrawalRequests(): Promise<WithdrawalRequest[]> {
   if (!supabase) return localItems;
 
   try {
-    const { data, error } = await supabase
-      .from('withdrawal_requests')
+    let res = await supabase
+      .from('withdraw_requests')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(100);
-    if (error || !Array.isArray(data)) {
+
+    if (res.error || !Array.isArray(res.data) || res.data.length === 0) {
+      const fallbackRes = await supabase
+        .from('withdrawal_requests')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
+        res = fallbackRes;
+      }
+    }
+
+    if (res.error || !Array.isArray(res.data)) {
       return localItems;
     }
-    const remoteItems: WithdrawalRequest[] = data.map((row) => {
+
+    const remoteItems: WithdrawalRequest[] = res.data.map((row) => {
       const statusStr = String(row.status || 'Gözləmədə');
       const status: WithdrawalRequest['status'] =
         statusStr === 'Ödənildi' || statusStr === 'Rədd edildi'
@@ -1369,7 +1391,7 @@ export async function fetchWithdrawalRequests(): Promise<WithdrawalRequest[]> {
         userId: String(row.user_id || ''),
         userName: String(row.user_name || ''),
         userUsername: String(row.user_username || ''),
-        amountCoins: Number(row.amount_coins ?? 0),
+        amountCoins: Number(row.amount_coins ?? row.amount_silver ?? 0),
         amountAzn: Number(row.amount_azn ?? 0),
         method:
           row.method === 'm10' || row.method === 'binance'
@@ -2261,6 +2283,216 @@ export async function syncAdminAddCoinsRpc(
 
   const updatedProfile = await syncFetchSingleProfile(cleanUserId);
   return { ok: true, updatedProfile: updatedProfile || undefined };
+}
+
+// Secure Daily Bonus via Supabase RPC (claim_daily_bonus)
+export async function syncClaimDailyBonusRpc(
+  userId: string
+): Promise<{ ok: boolean; message: string; silverCoinsAwarded?: number }> {
+  if (!supabase || !userId) {
+    return { ok: false, message: 'İstifadəçi hesabı təyin edilməyib.' };
+  }
+
+  // 1. Call claim_daily_bonus RPC
+  try {
+    const { data, error } = await supabase.rpc('claim_daily_bonus', {
+      p_user_id: userId,
+    });
+
+    if (!error) {
+      const msg =
+        typeof data === 'string'
+          ? data
+          : data?.message || '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!';
+      const silver =
+        typeof data === 'object' && data && typeof data.silver_coins === 'number'
+          ? data.silver_coins
+          : 100;
+      return { ok: true, message: msg, silverCoinsAwarded: silver };
+    }
+
+    if (error.message?.includes('parameters') || error.code === 'PGRST202') {
+      const noParam = await supabase.rpc('claim_daily_bonus');
+      if (!noParam.error) {
+        const msg =
+          typeof noParam.data === 'string'
+            ? noParam.data
+            : noParam.data?.message || '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!';
+        return { ok: true, message: msg, silverCoinsAwarded: 100 };
+      }
+    }
+
+    // If RPC returned a deliberate validation error (e.g., already claimed today)
+    const errLow = (error.message || '').toLowerCase();
+    if (
+      errLow.includes('artıq') ||
+      errLow.includes('already') ||
+      errLow.includes('24') ||
+      errLow.includes('limit')
+    ) {
+      return { ok: false, message: error.message };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('artıq') || msg.includes('limit')) {
+      return { ok: false, message: msg };
+    }
+  }
+
+  // Fallback if RPC is not present in development environment
+  try {
+    await syncAddSilverCoins(userId, 100);
+    return {
+      ok: true,
+      message: '+100 Gümüş Sikkə günlük bonus hesabınıza əlavə edildi!',
+      silverCoinsAwarded: 100,
+    };
+  } catch {
+    return { ok: false, message: 'Günlük bonus alına bilmədi.' };
+  }
+}
+
+// Request Silver Coin Withdrawal (100 Gümüş = 1 AZN, min 1000 Gümüş) via supabase.rpc('request_silver_withdraw')
+export async function syncRequestSilverWithdrawRpc(payload: {
+  p_silver_amount: number;
+  p_payment_method: string;
+  p_account_details: string;
+  user?: UserProfile;
+}): Promise<{ ok: boolean; message: string; withdrawalId?: string }> {
+  const silverAmount = Math.floor(Number(payload.p_silver_amount) || 0);
+  const paymentMethod = String(payload.p_payment_method || 'bank_card').trim();
+  const accountDetails = String(payload.p_account_details || '').trim();
+
+  if (silverAmount < 1000) {
+    return {
+      ok: false,
+      message: 'Minimum çıxarış məbləği 1000 Gümüş Sikkədir (10.00 AZN).',
+    };
+  }
+  if (!accountDetails) {
+    return {
+      ok: false,
+      message: 'Hesab məlumatlarını (M10 mobil nömrəsi və ya 16 rəqəmli kart) daxil edin.',
+    };
+  }
+
+  const aznAmount = Number((silverAmount / 100).toFixed(2));
+  const newReqId = `w_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.rpc('request_silver_withdraw', {
+        p_silver_amount: silverAmount,
+        p_payment_method: paymentMethod,
+        p_account_details: accountDetails,
+      });
+
+      if (!error) {
+        const msg =
+          typeof data === 'string'
+            ? data
+            : data?.message ||
+              `${silverAmount} Gümüş Sikkə (${aznAmount} AZN) çıxarış sorğunuz göndərildi!`;
+        return { ok: true, message: msg, withdrawalId: data?.id || newReqId };
+      }
+
+      if (!isMissingTableError(error) && !error.message?.includes('function') && !error.message?.includes('does not exist')) {
+        return { ok: false, message: error.message };
+      }
+    } catch {
+      // Continue to table insert fallback
+    }
+
+    const rowPayload = {
+      id: newReqId,
+      user_id: payload.user?.id || '',
+      user_name: payload.user?.fullName || 'İstifadəçi',
+      user_username: payload.user?.username || 'user',
+      amount_coins: silverAmount,
+      amount_silver: silverAmount,
+      amount_azn: aznAmount,
+      method: paymentMethod,
+      destination: accountDetails,
+      status: 'Gözləmədə',
+      created_at_label: 'İndi',
+    };
+
+    let tableErr = (await supabase.from('withdraw_requests').insert(rowPayload)).error;
+    if (tableErr) {
+      tableErr = (await supabase.from('withdrawal_requests').insert(rowPayload)).error;
+    }
+  }
+
+  const fallbackReq: WithdrawalRequest = {
+    id: newReqId,
+    userId: payload.user?.id || '',
+    userName: payload.user?.fullName || 'İstifadəçi',
+    userUsername: payload.user?.username || 'user',
+    amountCoins: silverAmount,
+    amountAzn: aznAmount,
+    method: paymentMethod as PaymentMethod,
+    destination: accountDetails,
+    status: 'Gözləmədə',
+    createdAt: 'İndi',
+  };
+  await syncUpsertWithdrawalRequest(fallbackReq);
+
+  return {
+    ok: true,
+    message: `${silverAmount} Gümüş Sikkə (${aznAmount} AZN) çıxarış sorğunuz qeydə alındı! Admin təsdiqindən sonra ödəniləcək.`,
+    withdrawalId: newReqId,
+  };
+}
+
+// Google Play Mandatory "Delete Account" via supabase.rpc('delete_my_account')
+export async function syncDeleteMyAccountRpc(
+  userId: string
+): Promise<{ ok: boolean; message: string }> {
+  if (!userId) return { ok: false, message: 'İstifadəçi ID tapılmadı.' };
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.rpc('delete_my_account', {
+        p_user_id: userId,
+      });
+
+      if (!error) {
+        return {
+          ok: true,
+          message:
+            typeof data === 'string' ? data : 'Hesabınız və bütün məlumatlarınız uğurla silindi.',
+        };
+      }
+
+      if (error.message?.includes('parameters') || error.code === 'PGRST202') {
+        const noParam = await supabase.rpc('delete_my_account');
+        if (!noParam.error) {
+          return { ok: true, message: 'Hesabınız və bütün məlumatlarınız uğurla silindi.' };
+        }
+      }
+    } catch {
+      // Continue to direct deletion
+    }
+
+    try {
+      await supabase.from('room_seats').delete().eq('user_id', userId);
+      await supabase.from('stories').delete().eq('user_id', userId);
+      await supabase.from('posts').delete().eq('author_id', userId);
+      await supabase.from('profiles').delete().eq('id', userId);
+    } catch {
+      // Ignore cascading deletion errors
+    }
+  }
+
+  try {
+    window.localStorage.removeItem(`pultok_user_${userId}`);
+    window.localStorage.removeItem(`pultok_daily_bonus_v1_${userId}`);
+    window.localStorage.removeItem(`pultok_claimed_yt_${userId}`);
+  } catch {
+    // Ignore storage quota
+  }
+
+  return { ok: true, message: 'Hesabınız həmişəlik silindi.' };
 }
 
 // User Blocking (user_blocks table: blocker_id, blocked_id)

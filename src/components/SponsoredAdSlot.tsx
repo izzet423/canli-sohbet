@@ -15,12 +15,17 @@ interface SponsoredAdSlotProps {
  * Səsli otaq və canlı yayım audio axınını heç vaxt kəsmir.
  */
 export const SponsoredAdSlot: React.FC<SponsoredAdSlotProps> = ({
-  clientId = 'ca-pub-7306555788309091',
+  clientId = '',
   slotIndex = 0,
   placement = 'pultok-rooms-list',
   variant = 'rooms',
 }) => {
   const adPushedRef = useRef(false);
+
+  const trimmedClientId = (clientId || '').trim();
+  if (!trimmedClientId) {
+    return null;
+  }
 
   useEffect(() => {
     if (adPushedRef.current) return;

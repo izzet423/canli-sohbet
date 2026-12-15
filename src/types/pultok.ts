@@ -58,6 +58,9 @@ export interface FeedComment {
   authorUsername: string;
   authorAvatarUrl: string;
   text: string;
+  audioUrl?: string;
+  gifUrl?: string;
+  audioDurationSec?: number;
   createdAt: string;
 }
 
@@ -241,6 +244,8 @@ export interface PaymentSettingsConfig {
   m10Number: string;
   cardNumber?: string;
   cardHolderName?: string;
+  whatsappNumber?: string;
+  telegramUsername?: string;
   binancePayId?: string;
   binanceAddress: string;
   binanceNetwork: string;

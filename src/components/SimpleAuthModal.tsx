@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Loader2, LogOut, Save, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Camera,
+  Loader2,
+  LogOut,
+  Save,
+  Shield,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ASSETS } from '../data/seedData';
 import { inspectMediaFileForNsfw } from '../lib/security';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { uploadImageToPultokServer } from '../lib/supabaseSync';
+import { LegalPolicyModal } from './LegalPolicyModal';
 import type { UserProfile } from '../types/pultok';
 
 interface SimpleAuthModalProps {
@@ -12,6 +22,7 @@ interface SimpleAuthModalProps {
   onClose: () => void;
   onUpdateProfile: (updates: Partial<UserProfile>) => boolean | void;
   onSignOut: () => void;
+  onDeleteAccount?: () => Promise<void> | void;
 }
 
 export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
@@ -20,6 +31,7 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
   onClose,
   onUpdateProfile,
   onSignOut,
+  onDeleteAccount,
 }) => {
   const [fullName, setFullName] = useState(profile.fullName);
   const [username, setUsername] = useState(profile.username);
@@ -27,6 +39,10 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
   const [avatarUrl, setAvatarUrl] = useState(profile.avatarUrl);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState('');
+  const [confirmDeleteStep, setConfirmDeleteStep] = useState<0 | 1>(0);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isLegalOpen, setIsLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
 
   useEffect(() => {
     if (isOpen) {
@@ -204,8 +220,102 @@ export const SimpleAuthModal: React.FC<SimpleAuthModalProps> = ({
               <span>Çıxış</span>
             </button>
           </div>
+
+          {/* Google Play Mandatory Legal Documents */}
+          <div className="pt-2 border-t border-white/10 space-y-2">
+            <p className="text-[11px] font-bold text-slate-400">Hüquqi Siyasətlər (Google Play)</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('privacy');
+                  setIsLegalOpen(true);
+                }}
+                className="min-h-[38px] px-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-cyan-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Məxfilik Siyasəti</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('terms');
+                  setIsLegalOpen(true);
+                }}
+                className="min-h-[38px] px-2.5 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-amber-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>İstifadə Şərtləri</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Google Play Mandatory "Hesabımı Sil" Section */}
+          <div className="pt-2 border-t border-rose-500/20">
+            {confirmDeleteStep === 0 ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteStep(1)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-rose-500/40 bg-rose-950/20 hover:bg-rose-900/30 text-rose-300 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                <span>Hesabımı Həmişəlik Sil</span>
+              </button>
+            ) : (
+              <div className="rounded-2xl border border-rose-500/50 bg-rose-950/50 p-3.5 space-y-3 shadow-lg">
+                <div className="flex items-start gap-2 text-rose-200">
+                  <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-1">
+                    <p className="font-extrabold text-white">Hesabınızı həmişəlik silmək istəyirsiniz?</p>
+                    <p className="text-rose-200/90 leading-relaxed text-[11px]">
+                      Bütün videolarınız, şərhləriniz, sikkələriniz və profiliniz sistemdən həmişəlik silinəcək və bərpa edilə bilməz.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isDeletingAccount}
+                    onClick={async () => {
+                      setIsDeletingAccount(true);
+                      try {
+                        if (onDeleteAccount) {
+                          await onDeleteAccount();
+                        }
+                        onClose();
+                      } finally {
+                        setIsDeletingAccount(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    {isDeletingAccount ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isDeletingAccount ? 'Silinir...' : 'Bəli, Həmişəlik Sil'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingAccount}
+                    onClick={() => setConfirmDeleteStep(0)}
+                    className="min-h-[40px] px-3 rounded-xl border border-white/10 bg-white/10 hover:bg-white/15 text-slate-300 text-xs font-bold inline-flex items-center justify-center cursor-pointer"
+                  >
+                    Ləğv Et
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </form>
       </div>
+
+      <LegalPolicyModal
+        isOpen={isLegalOpen}
+        initialTab={legalTab}
+        onClose={() => setIsLegalOpen(false)}
+      />
     </div>
   );
 };

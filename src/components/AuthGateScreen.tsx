@@ -5,6 +5,7 @@ import {
   Lock,
   LogIn,
   Mail,
+  Shield,
   Sparkles,
   User,
   UserPlus,
@@ -13,6 +14,7 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { sanitizeText } from '../lib/security';
 import { ApkDownloadButton } from './ApkDownloadButton';
+import { LegalPolicyModal } from './LegalPolicyModal';
 
 interface AuthGateScreenProps {
   siteName?: string;
@@ -44,6 +46,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [isLegalOpen, setIsLegalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
@@ -497,9 +501,42 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
                   : 'Qeydiyyatdan Keç (+1000 Sikkə)'}
               </span>
             </button>
+
+            {/* Google Play Mandatory Legal Agreement Links */}
+            <div className="pt-2 text-center text-[11px] text-slate-400 leading-relaxed border-t border-white/5">
+              <span>Daxil olmaqla PulTok-un </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('terms');
+                  setIsLegalOpen(true);
+                }}
+                className="text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer"
+              >
+                İstifadə Şərtləri (18+)
+              </button>
+              <span> və </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLegalTab('privacy');
+                  setIsLegalOpen(true);
+                }}
+                className="text-cyan-300 hover:text-cyan-200 underline font-semibold cursor-pointer"
+              >
+                Məxfilik Siyasəti
+              </button>
+              <span> ilə razılaşırsınız.</span>
+            </div>
           </form>
         )}
       </div>
+
+      <LegalPolicyModal
+        isOpen={isLegalOpen}
+        initialTab={legalTab}
+        onClose={() => setIsLegalOpen(false)}
+      />
     </div>
   );
 };

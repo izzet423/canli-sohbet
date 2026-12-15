@@ -43,16 +43,18 @@ export const MIN_WITHDRAWAL_COINS = 500;
 export const DEFAULT_ADMIN_CARD_NUMBER = '4169 7388 0045 8912';
 
 export const COIN_PACKAGES: CoinPackage[] = [
-  { id: 'pkg-100', coins: 100, aznPrice: 2, usdtPrice: 1.2 },
-  { id: 'pkg-500', coins: 500, aznPrice: 9, usdtPrice: 5.3, popular: true },
-  { id: 'pkg-1500', coins: 1500, aznPrice: 25, usdtPrice: 14.7 },
-  { id: 'pkg-5000', coins: 5000, aznPrice: 80, usdtPrice: 47.0 },
+  { id: 'pkg-500', coins: 500, aznPrice: 5, usdtPrice: 2.9 },
+  { id: 'pkg-1200', coins: 1200, aznPrice: 10, usdtPrice: 5.9, popular: true },
+  { id: 'pkg-5000', coins: 5000, aznPrice: 40, usdtPrice: 23.5 },
+  { id: 'pkg-10000', coins: 10000, aznPrice: 75, usdtPrice: 44.0 },
 ];
 
 export const INITIAL_PAYMENT_SETTINGS: PaymentSettingsConfig = {
   m10Number: '+994773771896',
   cardNumber: DEFAULT_ADMIN_CARD_NUMBER,
   cardHolderName: 'PulTok Rəsmi Kart',
+  whatsappNumber: '+994773771896',
+  telegramUsername: 'pultok_admin',
   binancePayId: '543306504',
   binanceAddress: '',
   binanceNetwork: 'USDT (TRC20 / BEP20)',
