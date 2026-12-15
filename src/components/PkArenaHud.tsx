@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Zap } from 'lucide-react';
+import { Flame, X, Zap } from 'lucide-react';
 
 export interface PkComboBannerState {
   id: string;
@@ -16,6 +16,8 @@ interface PkArenaHudProps {
   rightScore: number;
   remainingSec: number;
   comboBanner: PkComboBannerState | null;
+  onEndPk?: () => void;
+  canEndPk?: boolean;
 }
 
 export const PkArenaHud: React.FC<PkArenaHudProps> = ({
@@ -25,6 +27,8 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
   rightScore,
   remainingSec,
   comboBanner,
+  onEndPk,
+  canEndPk,
 }) => {
   const total = leftScore + rightScore;
   const redPct =
@@ -93,6 +97,17 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
               {mins}:{secs}
             </span>
           </span>
+          {canEndPk && onEndPk && (
+            <button
+              type="button"
+              onClick={onEndPk}
+              title="PK Yarışını dərhal bitir və qalibi elan et"
+              className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold border border-rose-300/70 shadow-[0_0_12px_rgba(244,63,94,0.6)] inline-flex items-center gap-1 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+            >
+              <X className="w-3 h-3" />
+              <span>PK-nı Bitir</span>
+            </button>
+          )}
         </div>
 
         {/* Right Team (Sağ Komanda) */}

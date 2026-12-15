@@ -4383,6 +4383,42 @@ export default function App() {
     return true;
   };
 
+  const handlePayForVideoAccess = async (cost = 50): Promise<boolean> => {
+    if (!profile) {
+      notify('Ödəniş üçün daxil olun', 'error');
+      return false;
+    }
+    const currentCoins = profile.coins ?? 0;
+    if (currentCoins < cost) {
+      notify(`Kameranı açıq saxlamaq üçün ${cost} Qızıl Sikkə lazımdır. Balansınız: ${currentCoins}`, 'error');
+      setIsWalletOpen(true);
+      return false;
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { error } = await supabase.rpc('pay_for_video_access', { p_cost: cost });
+        if (error) {
+          console.warn('pay_for_video_access rpc fallback:', error);
+        }
+      } catch (err) {
+        console.warn('pay_for_video_access error:', err);
+      }
+    }
+
+    const nextCoins = Math.max(0, currentCoins - cost);
+    const updatedSelf: UserProfile = { ...profile, coins: nextCoins };
+    setProfile(updatedSelf);
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.id === profile.id ? updatedSelf : u))
+    );
+    if (isSupabaseConfigured) {
+      void syncUpsertProfile(updatedSelf);
+    }
+    notify(`Kamera limitsiz açıldı! (${cost} Qızıl Sikkə ödənildi)`, 'success');
+    return true;
+  };
+
   // Live Stream Handlers
   const handleSendLiveMessage = (streamId: string, text: string): boolean => {
     if (!requireAuth('Canlı yayımda yazmaq üçün daxil olun') || !profile) return false;
@@ -5242,11 +5278,42 @@ export default function App() {
 
   const handleClaimYoutubeTask = (task: YouTubeTaskItem): boolean => {
     if (!requireAuth('YouTube mükafatı üçün daxil olun') || !profile) return false;
-    const reward = Math.max(10, Math.floor(task.rewardCoins || 100));
-    awardSilverCoinsToProfile(
-      reward,
-      `+${reward} Gümüş Sikkə YouTube tapşırığından qazanıldı!`
+    const reward = 100;
+
+    // Call supabase.rpc('claim_youtube_bonus')
+    if (isSupabaseConfigured && supabase) {
+      void (async () => {
+        try {
+          const { error } = await supabase.rpc('claim_youtube_bonus', {
+            p_user_id: profile.id,
+            p_coins: reward,
+          });
+          if (error) {
+            try {
+              await supabase.rpc('claim_youtube_bonus');
+            } catch {
+              // fallback
+            }
+          }
+        } catch {
+          // RPC fallback
+        }
+      })();
+    }
+
+    // Award in-app Gold Coins ('coins' - Saytdaxili Sikkə)
+    const updatedSelf: UserProfile = {
+      ...profile,
+      coins: (profile.coins ?? 0) + reward,
+    };
+    setProfile(updatedSelf);
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.id === profile.id ? updatedSelf : u))
     );
+    if (isSupabaseConfigured) {
+      void syncUpsertProfile(updatedSelf);
+    }
+    notify(`+${reward} Saytdaxili Sikkə qazanıldı! (Hədiyyə və kamera üçün)`, 'success');
     return true;
   };
 
@@ -5718,6 +5785,7 @@ export default function App() {
               if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
               setIsWalletOpen(true);
             }}
+            onPayForVideoAccess={handlePayForVideoAccess}
           />
         </ErrorBoundary>
       )}
@@ -6281,9 +6349,12 @@ export default function App() {
             currentUserId={profile.id}
             currentUserAvatarUrl={profile.avatarUrl}
             currentUserName={profile.fullName}
+            currentUserCoins={profile.coins ?? 0}
             roomId={activeCall?.roomId}
             callStatus={activeCall?.status}
             onClose={handleEndActiveCall}
+            onOpenWallet={() => setIsWalletOpen(true)}
+            onPayForVideoAccess={handlePayForVideoAccess}
           />
         </ErrorBoundary>
       )}

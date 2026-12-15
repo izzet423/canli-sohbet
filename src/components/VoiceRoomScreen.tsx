@@ -9,6 +9,7 @@ import {
   Crown,
   Dices,
   Flag,
+  Flame,
   Gift,
   Mic,
   MicOff,
@@ -51,11 +52,8 @@ import type {
   VoiceRoom,
   VoiceRoomTheme,
 } from '../types/pultok';
-import {
-  GiftDrawerSheet,
-  type GiftCurrencyType,
-  type GiftRecipientOption,
-} from './GiftDrawerSheet';
+import { CameraPaywallModal, CameraTrialCountdownBadge } from './CameraPaywallModal';
+import { GiftDrawerSheet, type GiftCurrencyType, type GiftRecipientOption } from './GiftDrawerSheet';
 import { LuxuryGiftIcon3D } from './LuxuryGiftIcon3D';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
@@ -330,6 +328,7 @@ interface VoiceRoomScreenProps {
     text: string;
   }) => void;
   onOpenWallet: () => void;
+  onPayForVideoAccess?: (cost?: number) => Promise<boolean> | boolean;
 }
 
 export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
@@ -355,6 +354,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onOpenPublicProfile,
   onRemoteGiftReceived,
   onOpenWallet,
+  onPayForVideoAccess,
 }) => {
   const [chatInput, setChatInput] = useState('');
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
@@ -363,6 +363,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [dbRoomMessages, setDbRoomMessages] = useState<RoomChatMessage[]>([]);
+
+  // 20s Free Seat Camera Trial & 50 Gold Coins Paywall (Microphone audio is always 100% free)
+  const [cameraTrialSec, setCameraTrialSec] = useState(20);
+  const [isVideoPaid, setIsVideoPaid] = useState(false);
+  const [showPaywallModal, setShowPaywallModal] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
 
   const [moderationTarget, setModerationTarget] = useState<{
     seatNumber: number;
@@ -735,6 +741,15 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             ? `⚔️ PK Yarışı bərabərliklə bitdi! (${s1} - ${s2})`
             : `👑 PK Qalibi: ${winnerName}! (${s1} - ${s2})`,
       });
+      try {
+        roomChannelRef.current?.send({
+          type: 'broadcast',
+          event: 'pk_ended',
+          payload: { s1, s2, winnerName, winnerSide, endedAt },
+        });
+      } catch {
+        // broadcast fallback
+      }
     }
   };
 
@@ -1052,6 +1067,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           });
         }
       })
+      .on('broadcast', { event: 'pk_ended' }, (msg) => {
+        if (!active || !msg?.payload) return;
+        const p = msg.payload as { s1?: number; s2?: number };
+        finalizePkBattle(
+          typeof p.s1 === 'number' && typeof p.s2 === 'number'
+            ? { s1: p.s1, s2: p.s2 }
+            : undefined,
+          false
+        );
+      })
       .on(
         'postgres_changes',
         {
@@ -1131,19 +1156,69 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [combinedMessages.length]);
 
+  // 20s Free Seat Camera Countdown Timer (turns off camera and shows paywall when expired)
+  useEffect(() => {
+    if (!isCameraOn || isVideoPaid) return;
+    if (cameraTrialSec <= 0) {
+      setIsCameraOn(false);
+      onToggleSeatCamera?.(room.id, false);
+      setShowPaywallModal(true);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCameraTrialSec((prev) => {
+        if (prev <= 1) {
+          setIsCameraOn(false);
+          onToggleSeatCamera?.(room.id, false);
+          setShowPaywallModal(true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isCameraOn, isVideoPaid, cameraTrialSec, room.id, onToggleSeatCamera]);
+
   const handleToggleSeatCamera = () => {
-    if (!isSeated) {
-      const firstEmpty = safeSeats.find((s) => !s.occupantId);
-      if (firstEmpty) {
-        onSitInSeat(room.id, firstEmpty.seatNumber);
+    if (!isCameraOn) {
+      if (!isVideoPaid && cameraTrialSec <= 0) {
+        setShowPaywallModal(true);
+        return;
+      }
+      if (!isSeated) {
+        const firstEmpty = safeSeats.find((s) => !s.occupantId);
+        if (firstEmpty) {
+          onSitInSeat(room.id, firstEmpty.seatNumber);
+          setIsCameraOn(true);
+          onToggleSeatCamera?.(room.id, true);
+        }
+        return;
+      }
+      setIsCameraOn(true);
+      onToggleSeatCamera?.(room.id, true);
+    } else {
+      setIsCameraOn(false);
+      onToggleSeatCamera?.(room.id, false);
+    }
+  };
+
+  const handlePayForVideo = async () => {
+    if (isPaying) return;
+    setIsPaying(true);
+    try {
+      let success = false;
+      if (onPayForVideoAccess) {
+        success = await onPayForVideoAccess(50);
+      }
+      if (success) {
+        setIsVideoPaid(true);
+        setShowPaywallModal(false);
         setIsCameraOn(true);
         onToggleSeatCamera?.(room.id, true);
       }
-      return;
+    } finally {
+      setIsPaying(false);
     }
-    const nextCameraOn = !isCameraOn;
-    setIsCameraOn(nextCameraOn);
-    onToggleSeatCamera?.(room.id, nextCameraOn);
   };
 
   const showSeatNotice = (msg: string) => {
@@ -2056,6 +2131,25 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         </div>
       )}
 
+      {/* 20s Free Seat Camera Countdown Badge */}
+      {isCameraOn && !isVideoPaid && cameraTrialSec > 0 && (
+        <CameraTrialCountdownBadge remainingSec={cameraTrialSec} />
+      )}
+
+      {/* 50 Gold Coins Camera Paywall Modal */}
+      <CameraPaywallModal
+        isOpen={showPaywallModal}
+        currentUserCoins={currentUser.coins ?? 0}
+        cost={50}
+        isProcessing={isPaying}
+        onPayAndEnable={handlePayForVideo}
+        onContinueAudioOnly={() => setShowPaywallModal(false)}
+        onOpenWallet={() => {
+          setShowPaywallModal(false);
+          onOpenWallet();
+        }}
+      />
+
       {/* Main Responsive Stage: Mobile Stacked / Desktop Two-Column VIP Lounge */}
       <div className="relative z-10 flex-1 min-h-0 max-w-6xl w-full mx-auto flex flex-col lg:grid lg:grid-cols-12 lg:gap-5 lg:px-5 lg:py-4 overflow-hidden">
         {/* LEFT / TOP STAGE: Chest, PK, Kral Taxtı & 7 VIP Seats */}
@@ -2108,14 +2202,34 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </div>
 
             {pkState?.active && (
-              <PkArenaHud
-                leftName={seat1?.occupantName || room.ownerName || '1-ci Yer'}
-                rightName={seat2?.occupantName || '2-ci Yer'}
-                leftScore={pkState.seat1Score}
-                rightScore={pkState.seat2Score}
-                remainingSec={pkRemainingSec}
-                comboBanner={pkComboBanner}
-              />
+              <div className="space-y-2">
+                {isRoomHost && (
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow">
+                      <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                      <span>Səsli Otaq PK Yarışı Aktivdir</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => finalizePkBattle(undefined, true)}
+                      className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-xs font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>PK-nı Bitir</span>
+                    </button>
+                  </div>
+                )}
+                <PkArenaHud
+                  leftName={seat1?.occupantName || room.ownerName || '1-ci Yer'}
+                  rightName={seat2?.occupantName || '2-ci Yer'}
+                  leftScore={pkState.seat1Score}
+                  rightScore={pkState.seat2Score}
+                  remainingSec={pkRemainingSec}
+                  comboBanner={pkComboBanner}
+                  canEndPk={isRoomHost}
+                  onEndPk={() => finalizePkBattle(undefined, true)}
+                />
+              </div>
             )}
           </div>
 

@@ -6,6 +6,7 @@ import {
   Coins,
   Crown,
   Eye,
+  Flame,
   Gift,
   Heart,
   Mic,
@@ -457,6 +458,15 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             ? `⚔️ Video PK bərabərliklə bitdi! (${s1} - ${s2})`
             : `👑 Video PK Qalibi: ${winnerName}! (${s1} - ${s2})`,
       });
+      try {
+        liveChannelRef.current?.send({
+          type: 'broadcast',
+          event: 'pk_ended',
+          payload: { s1, s2, winnerName, winnerSide, endedAt },
+        });
+      } catch {
+        // broadcast fallback
+      }
     }
   };
 
@@ -723,6 +733,16 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         } else {
           triggerPkCombo(side, p.senderName || 'VIP', p.emoji || '🎁');
         }
+      })
+      .on('broadcast', { event: 'pk_ended' }, (msg) => {
+        if (!active || !msg?.payload) return;
+        const p = msg.payload as { s1?: number; s2?: number };
+        finalizeLivePk(
+          typeof p.s1 === 'number' && typeof p.s2 === 'number'
+            ? { s1: p.s1, s2: p.s2 }
+            : undefined,
+          false
+        );
       })
       .on(
         'postgres_changes',
@@ -1750,6 +1770,22 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       {/* ACTIVE VIDEO PK STAGE: Top Energy HUD + 2 Equal Side-by-Side Tap-to-Score HD Video Windows + Electric VS Lightning + Bottom Seats */}
       {pkState?.active ? (
         <div className="relative z-20 px-3 sm:px-4 space-y-2.5 shrink-0">
+          {canToggleBroadcastCam && (
+            <div className="flex items-center justify-between max-w-4xl mx-auto px-1">
+              <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow">
+                <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                <span>Canlı PK Döyüşü Aktivdir</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => finalizeLivePk(undefined, true)}
+                className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-xs font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <X className="w-4 h-4" />
+                <span>PK-nı Bitir</span>
+              </button>
+            </div>
+          )}
           <PkArenaHud
             leftName={pkState.leftName || stream.hostName}
             rightName={pkState.rightName || 'Rəqib VIP'}
@@ -1757,6 +1793,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             rightScore={pkState.seat2Score}
             remainingSec={pkRemainingSec}
             comboBanner={pkComboBanner}
+            canEndPk={canToggleBroadcastCam}
+            onEndPk={() => finalizeLivePk(undefined, true)}
           />
 
           {/* 2 Equal Side-by-Side Interactive Tap-to-Score HD Video Panels */}

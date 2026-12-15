@@ -711,12 +711,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             {task.channelHandle}
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-400/15 border border-cyan-300/30 text-cyan-200 font-bold">
-                          <span>🥈</span>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/30 text-amber-200 font-bold">
+                          <span>🪙</span>
                           <span>
                             {isClaimed
-                              ? `+${task.rewardCoins} Gümüş Sikkə Alındı ✓`
-                              : `+${task.rewardCoins} Gümüş Sikkə`}
+                              ? '+100 Saytdaxili Sikkə Alındı ✓'
+                              : '+100 Saytdaxili Sikkə'}
                           </span>
                         </span>
                       </div>
@@ -750,7 +750,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <span>
                         {isClaimed
                           ? 'Kanala Bax'
-                          : `Abunə Ol (+${task.rewardCoins} Gümüş Sikkə)`}
+                          : 'Abunə Ol (+100 Saytdaxili Sikkə)'}
                       </span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
                     </a>

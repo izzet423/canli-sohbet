@@ -15,6 +15,7 @@ import {
   isZegoCloudConfigured,
 } from '../lib/zegocloud';
 import type { InboxFriend } from '../types/pultok';
+import { CameraPaywallModal, CameraTrialCountdownBadge } from './CameraPaywallModal';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
@@ -25,9 +26,12 @@ interface DmVideoCallModalProps {
   currentUserId?: string;
   currentUserAvatarUrl?: string;
   currentUserName?: string;
+  currentUserCoins?: number;
   roomId?: string;
   callStatus?: 'ringing' | 'accepted';
   onClose: () => void;
+  onOpenWallet?: () => void;
+  onPayForVideoAccess?: (cost?: number) => Promise<boolean> | boolean;
 }
 
 export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
@@ -37,9 +41,12 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   currentUserId = 'self',
   currentUserAvatarUrl = ASSETS.vipAvatar,
   currentUserName = 'Sən',
+  currentUserCoins = 0,
   roomId,
   callStatus = 'accepted',
   onClose,
+  onOpenWallet,
+  onPayForVideoAccess,
 }) => {
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(callMode === 'video');
@@ -51,6 +58,12 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
   const [mediaProbeDone, setMediaProbeDone] = useState(false);
   const [probedHasCam, setProbedHasCam] = useState(false);
   const [probedHasMic, setProbedHasMic] = useState(true);
+
+  // 20-second Free Camera Trial & 50 Gold Coins Paywall (Microphone audio is always 100% free)
+  const [cameraTrialSec, setCameraTrialSec] = useState(20);
+  const [isVideoPaid, setIsVideoPaid] = useState(false);
+  const [showPaywallModal, setShowPaywallModal] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -140,6 +153,9 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
     setMicOn(true);
     setCamOn(callMode === 'video');
     setCallSeconds(0);
+    setCameraTrialSec(20);
+    setIsVideoPaid(false);
+    setShowPaywallModal(false);
 
     const timer = window.setInterval(() => {
       setCallSeconds((prev) => prev + 1);
@@ -149,6 +165,27 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
       window.clearInterval(timer);
     };
   }, [isOpen, friend, callMode]);
+
+  // 20s Free Camera Countdown Timer (turns off camera automatically when expired, showing paywall)
+  useEffect(() => {
+    if (!isOpen || !friend || !camOn || isVideoPaid) return;
+    if (cameraTrialSec <= 0) {
+      setCamOn(false);
+      setShowPaywallModal(true);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCameraTrialSec((prev) => {
+        if (prev <= 1) {
+          setCamOn(false);
+          setShowPaywallModal(true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, friend, camOn, isVideoPaid, cameraTrialSec]);
 
   // Fallback local getUserMedia stream (supports front/back camera flip without resetting timer)
   useEffect(() => {
@@ -279,6 +316,36 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
     setCameraFacing((prev) => (prev === 'user' ? 'environment' : 'user'));
   };
 
+  const handleToggleCam = () => {
+    if (!camOn) {
+      if (!isVideoPaid && cameraTrialSec <= 0) {
+        setShowPaywallModal(true);
+        return;
+      }
+      setCamOn(true);
+    } else {
+      setCamOn(false);
+    }
+  };
+
+  const handlePayForVideo = async () => {
+    if (isPaying) return;
+    setIsPaying(true);
+    try {
+      let success = false;
+      if (onPayForVideoAccess) {
+        success = await onPayForVideoAccess(50);
+      }
+      if (success) {
+        setIsVideoPaid(true);
+        setShowPaywallModal(false);
+        setCamOn(true);
+      }
+    } finally {
+      setIsPaying(false);
+    }
+  };
+
   if (useZegoRealCall) {
     return (
       <div
@@ -287,6 +354,25 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
         aria-modal="true"
         aria-label={`${friend.name} ilə canlı zəng`}
       >
+        {/* 20s Free Camera Countdown Badge */}
+        {callMode === 'video' && probedHasCam && !isVideoPaid && cameraTrialSec > 0 && (
+          <CameraTrialCountdownBadge remainingSec={cameraTrialSec} />
+        )}
+
+        {/* 50 Coin Paywall Modal */}
+        <CameraPaywallModal
+          isOpen={showPaywallModal}
+          currentUserCoins={currentUserCoins}
+          cost={50}
+          isProcessing={isPaying}
+          onPayAndEnable={handlePayForVideo}
+          onContinueAudioOnly={() => setShowPaywallModal(false)}
+          onOpenWallet={() => {
+            setShowPaywallModal(false);
+            onOpenWallet?.();
+          }}
+        />
+
         <header className="relative z-30 pt-[max(12px,env(safe-area-inset-top))] px-4 pb-2.5 bg-[#090D18]/90 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
@@ -378,6 +464,25 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
       aria-modal="true"
       aria-label={`${friend.name} ilə video zəng`}
     >
+      {/* 20s Free Camera Countdown Badge */}
+      {camOn && !isVideoPaid && cameraTrialSec > 0 && (
+        <CameraTrialCountdownBadge remainingSec={cameraTrialSec} />
+      )}
+
+      {/* 50 Gold Coins Camera Paywall Modal */}
+      <CameraPaywallModal
+        isOpen={showPaywallModal}
+        currentUserCoins={currentUserCoins}
+        cost={50}
+        isProcessing={isPaying}
+        onPayAndEnable={handlePayForVideo}
+        onContinueAudioOnly={() => setShowPaywallModal(false)}
+        onOpenWallet={() => {
+          setShowPaywallModal(false);
+          onOpenWallet?.();
+        }}
+      />
+
       {/* Full-Screen Remote / Backdrop Layer */}
       <div className="relative flex-1 w-full overflow-hidden flex items-center justify-center">
         <img
@@ -476,7 +581,7 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
 
         <button
           type="button"
-          onClick={() => setCamOn((prev) => !prev)}
+          onClick={handleToggleCam}
           aria-label={camOn ? 'Kameranı bağla' : 'Kameranı aç'}
           className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
             camOn
