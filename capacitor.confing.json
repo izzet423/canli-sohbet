@@ -1,0 +1,12 @@
+{
+  "appId": "com.pultok.app",
+  "appName": "PulTok",
+  "webDir": "dist",
+  "server": {
+    "url": "https://pultok.com",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
