@@ -163,6 +163,24 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [isChatMenuOpen, setIsChatMenuOpen] = useState(false);
   const [confirmClearChat, setConfirmClearChat] = useState(false);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [deleteConfirmFriend, setDeleteConfirmFriend] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [hiddenFriendIds, setHiddenFriendIds] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(
+        `pultok_hidden_chats_${currentUser.id || 'guest'}`
+      );
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, boolean>)
+        : {};
+    } catch {
+      return {};
+    }
+  });
 
   // Story Editor & Viewer state
   const [isStoryEditorOpen, setIsStoryEditorOpen] = useState(false);
@@ -206,7 +224,51 @@ export const InboxView: React.FC<InboxViewProps> = ({
     setIsChatMenuOpen(false);
     setConfirmClearChat(false);
     setActiveActionMsgId(null);
-  }, [activeFriendId]);
+    if (activeFriendId && hiddenFriendIds[activeFriendId]) {
+      setHiddenFriendIds((prev) => {
+        const next = { ...prev };
+        delete next[activeFriendId];
+        try {
+          window.localStorage.setItem(
+            `pultok_hidden_chats_${currentUser.id || 'guest'}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+    }
+  }, [activeFriendId, hiddenFriendIds, currentUser.id]);
+
+  // Unhide friend card automatically if a new message arrives for a previously deleted thread
+  useEffect(() => {
+    const friendsWithMessages = safeThreads
+      .filter((t) => Array.isArray(t.messages) && t.messages.filter(isMessageWithin7Days).length > 0)
+      .map((t) => t.friendId);
+    if (friendsWithMessages.some((fid) => hiddenFriendIds[fid])) {
+      setHiddenFriendIds((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const fid of friendsWithMessages) {
+          if (next[fid]) {
+            delete next[fid];
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        try {
+          window.localStorage.setItem(
+            `pultok_hidden_chats_${currentUser.id || 'guest'}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+    }
+  }, [safeThreads, hiddenFriendIds, currentUser.id]);
 
   useEffect(() => {
     if (!isRecordingVoice) {
@@ -910,8 +972,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     </div>
                   )}
 
-                  {/* Quick Hover / Long-Press Delete (Trash) + Options for own messages */}
-                  {isMine && !isEditing && (
+                  {/* Quick Hover / Long-Press Permanent Delete (Trash) + Options for BOTH sent & received messages */}
+                  {!isEditing && (
                     <div
                       className={`flex items-center gap-1 shrink-0 transition-opacity ${
                         isMenuOpen
@@ -927,14 +989,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
                             onDeleteMessage(activeFriend.id, msg.id);
                             setActiveActionMsgId(null);
                           }}
-                          title="Mesajı sil"
-                          aria-label="Sil"
-                          className="w-7 h-7 rounded-full bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/30 text-rose-300 flex items-center justify-center cursor-pointer"
+                          title="Birdəfəlik sil"
+                          aria-label="Birdəfəlik sil"
+                          className="w-7 h-7 rounded-full bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {msg.mediaType === 'text' && onEditMessage && (
+                      {isMine && msg.mediaType === 'text' && onEditMessage && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1457,88 +1519,197 @@ export const InboxView: React.FC<InboxViewProps> = ({
           )}
         </section>
 
-        {/* 2. Direct Chat Threads List with Unread Badge */}
+        {/* 2. Direct Chat Threads List with Unread Badge & Permanent Delete Button */}
         <section className="px-4 space-y-2" aria-label="Söhbətlər">
           <h2 className="text-xs font-bold text-slate-400">Söhbətlər</h2>
 
           <div className="space-y-1.5">
-            {safeFriends.map((friend) => {
-              const thread = safeThreads.find((t) => t.friendId === friend.id);
-              const threadMsgs = (
-                Array.isArray(thread?.messages) ? thread.messages : []
-              ).filter(isMessageWithin7Days);
-              const lastMsg = threadMsgs[threadMsgs.length - 1];
-              const unread = thread?.unreadCount || 0;
+            {safeFriends
+              .filter((friend) => !hiddenFriendIds[friend.id])
+              .map((friend) => {
+                const thread = safeThreads.find((t) => t.friendId === friend.id);
+                const threadMsgs = (
+                  Array.isArray(thread?.messages) ? thread.messages : []
+                ).filter(isMessageWithin7Days);
+                const lastMsg = threadMsgs[threadMsgs.length - 1];
+                const unread = thread?.unreadCount || 0;
 
-              return (
-                <div
-                  key={friend.id}
-                  onClick={() => onSelectFriend(friend.id)}
-                  className="w-full min-h-[68px] rounded-2xl border border-white/8 bg-[#121728] hover:border-white/20 px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
-                >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenPublicProfile?.(friend.id);
-                    }}
-                    className="relative shrink-0 cursor-pointer"
-                    aria-label={`${friend.name} profili`}
+                const startCardLongPress = () => {
+                  if (longPressTimerRef.current) {
+                    window.clearTimeout(longPressTimerRef.current);
+                  }
+                  longPressTimerRef.current = window.setTimeout(() => {
+                    setDeleteConfirmFriend({ id: friend.id, name: friend.name });
+                  }, 550);
+                };
+                const cancelCardLongPress = () => {
+                  if (longPressTimerRef.current) {
+                    window.clearTimeout(longPressTimerRef.current);
+                    longPressTimerRef.current = null;
+                  }
+                };
+
+                return (
+                  <div
+                    key={friend.id}
+                    onClick={() => onSelectFriend(friend.id)}
+                    onTouchStart={startCardLongPress}
+                    onTouchEnd={cancelCardLongPress}
+                    onTouchMove={cancelCardLongPress}
+                    className="w-full min-h-[68px] rounded-2xl border border-white/8 bg-[#121728] hover:border-white/20 px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer"
                   >
-                    <img
-                      src={friend.avatarUrl}
-                      alt={friend.name}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-full object-cover border border-white/10"
-                    />
-                    {friend.isOnline && (
-                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#121728]" />
-                    )}
-                  </button>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-bold text-white truncate">
-                        {friend.name}
-                      </p>
-                      <span className="text-[11px] text-slate-400 shrink-0">
-                        {lastMsg?.createdAt || friend.lastSeen}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <p
-                        className={`text-xs truncate ${
-                          unread > 0 ? 'text-white font-semibold' : 'text-slate-400'
-                        }`}
-                      >
-                        {lastMsg
-                          ? lastMsg.mediaType === 'gift'
-                            ? `${lastMsg.giftEmoji || '🎁'} ${lastMsg.giftName}`
-                            : lastMsg.mediaType === 'audio'
-                            ? '🎤 Səsli mesaj'
-                            : lastMsg.mediaType === 'video'
-                            ? '🎬 Video'
-                            : lastMsg.mediaType === 'image'
-                            ? '🖼️ Şəkil'
-                            : lastMsg.mediaType === 'post_share'
-                            ? '🔗 Paylaşım göndərdi'
-                            : lastMsg.text
-                          : 'Yeni söhbətə başla'}
-                      </p>
-
-                      {unread > 0 && (
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold flex items-center justify-center tabular-nums shrink-0">
-                          {unread}
-                        </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenPublicProfile?.(friend.id);
+                      }}
+                      className="relative shrink-0 cursor-pointer"
+                      aria-label={`${friend.name} profili`}
+                    >
+                      <img
+                        src={friend.avatarUrl}
+                        alt={friend.name}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-full object-cover border border-white/10"
+                      />
+                      {friend.isOnline && (
+                        <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#121728]" />
                       )}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-bold text-white truncate">
+                          {friend.name}
+                        </p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[11px] text-slate-400">
+                            {lastMsg?.createdAt || friend.lastSeen}
+                          </span>
+                          {onClearConversation && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteConfirmFriend({ id: friend.id, name: friend.name });
+                              }}
+                              title="Söhbəti birdəfəlik sil"
+                              aria-label={`${friend.name} söhbətini sil`}
+                              className="w-7 h-7 rounded-full bg-rose-500/20 hover:bg-rose-500 text-rose-200 hover:text-white border border-rose-400/35 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <p
+                          className={`text-xs truncate ${
+                            unread > 0 ? 'text-white font-semibold' : 'text-slate-400'
+                          }`}
+                        >
+                          {lastMsg
+                            ? lastMsg.mediaType === 'gift'
+                              ? `${lastMsg.giftEmoji || '🎁'} ${lastMsg.giftName}`
+                              : lastMsg.mediaType === 'audio'
+                              ? '🎤 Səsli mesaj'
+                              : lastMsg.mediaType === 'video'
+                              ? '🎬 Video'
+                              : lastMsg.mediaType === 'image'
+                              ? '🖼️ Şəkil'
+                              : lastMsg.mediaType === 'post_share'
+                              ? '🔗 Paylaşım göndərdi'
+                              : lastMsg.text
+                            : 'Yeni söhbətə başla'}
+                        </p>
+
+                        {unread > 0 && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-extrabold flex items-center justify-center tabular-nums shrink-0">
+                            {unread}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+
+            {safeFriends.filter((f) => !hiddenFriendIds[f.id]).length === 0 && (
+              <div className="rounded-2xl border border-white/10 bg-[#121728]/70 p-6 text-center text-xs text-slate-400">
+                Aktiv söhbət yoxdur. Yuxarıdakı dostlar siyahısından və ya axtarışdan yeni söhbətə başlayın.
+              </div>
+            )}
           </div>
         </section>
+
+        {/* Delete Conversation Confirmation Modal */}
+        {deleteConfirmFriend && (
+          <div
+            onClick={() => setDeleteConfirmFriend(null)}
+            className="fixed inset-0 z-[125] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Söhbəti birdəfəlik sil"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl border border-rose-500/35 bg-[#121728] p-5 space-y-4 shadow-2xl animate-sheet-up"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-rose-500/20 border border-rose-400/40 text-rose-300 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-white truncate">
+                    {deleteConfirmFriend.name}
+                  </h3>
+                  <p className="text-[11px] text-rose-300 font-semibold">
+                    Söhbəti birdəfəlik sil
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Bu söhbəti və bütün mesajları (oxunmamış mesajlar daxil) bazadan birdəfəlik silmək istəyirsiniz?
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmFriend(null)}
+                  className="min-h-[42px] rounded-xl border border-white/12 bg-white/8 hover:bg-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  Ləğv Et
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = deleteConfirmFriend.id;
+                    onClearConversation?.(targetId);
+                    setHiddenFriendIds((prev) => {
+                      const next = { ...prev, [targetId]: true };
+                      try {
+                        window.localStorage.setItem(
+                          `pultok_hidden_chats_${currentUser.id || 'guest'}`,
+                          JSON.stringify(next)
+                        );
+                      } catch {
+                        // Ignore storage error
+                      }
+                      return next;
+                    });
+                    setDeleteConfirmFriend(null);
+                  }}
+                  className="min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer shadow-lg"
+                >
+                  Bəli, Sil
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Story Media Viewer Modal */}

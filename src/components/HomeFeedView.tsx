@@ -14,12 +14,16 @@ import {
   LogIn,
   Megaphone,
   MessageCircle,
+  Mic,
   Music2,
+  Pause,
   Play,
   Plus,
   Send,
   Share2,
+  Smile,
   Sparkles,
+  Square,
   Volume2,
   VolumeX,
   X,
@@ -31,8 +35,25 @@ import type {
   UserProfile,
 } from '../types/pultok';
 import { ASSETS } from '../data/seedData';
+import { uploadVoiceMessageToChatMedia } from '../lib/supabaseSync';
 import { ApkDownloadButton } from './ApkDownloadButton';
+import { EmojiPicker } from './EmojiPicker';
 import { SponsoredAdSlot } from './SponsoredAdSlot';
+
+const COMMENT_GIFS: Array<{ id: string; label: string; tags: string; url: string }> = [
+  { id: 'g1', label: 'Alqış', tags: 'alqis super ela bravo clap', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' },
+  { id: 'g2', label: 'Ürək', tags: 'urek sevgi ask love heart', url: 'https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif' },
+  { id: 'g3', label: 'Gülüş', tags: 'gulus haha lol komik laugh', url: 'https://media.giphy.com/media/3o7TKr3nzbh5WgCFxe/giphy.gif' },
+  { id: 'g4', label: 'Şok / Vau', tags: 'sok vau wow heyret', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
+  { id: 'g5', label: 'Alov', tags: 'alov od fire super', url: 'https://media.giphy.com/media/3oz8xIsloV7zOmt81G/giphy.gif' },
+  { id: 'g6', label: 'Əla', tags: 'ela super ok thumb like', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
+  { id: 'g7', label: 'Rəqs', tags: 'reqs party dance eylence', url: 'https://media.giphy.com/media/l0amJzVHIAfl7jMDos/giphy.gif' },
+  { id: 'g8', label: 'Pul / Sikkə', tags: 'pul sikke money rich vip', url: 'https://media.giphy.com/media/LdOyjZ7io5Msw/giphy.gif' },
+  { id: 'g9', label: 'Təbrik', tags: 'tebrik bayram party qutlama', url: 'https://media.giphy.com/media/artj92V8o75VPL7AeQ/giphy.gif' },
+  { id: 'g10', label: 'Kral / VIP', tags: 'kral vip tac crown king', url: 'https://media.giphy.com/media/26u4cqiYI30juCOGY/giphy.gif' },
+  { id: 'g11', label: 'Bravo', tags: 'bravo super best', url: 'https://media.giphy.com/media/yoJC2El7xJkYCadlWE/giphy.gif' },
+  { id: 'g12', label: 'Möhtəşəm', tags: 'mohtesem ela perfect', url: 'https://media.giphy.com/media/yJFeycRK2DB4c/giphy.gif' },
+];
 
 interface HomeFeedViewProps {
   posts: FeedPost[];
@@ -53,7 +74,11 @@ interface HomeFeedViewProps {
   onOpenCreateStory?: () => void;
   onToggleLike: (postId: string) => void;
   onToggleBookmark: (postId: string) => void;
-  onAddComment: (postId: string, text: string) => boolean | void;
+  onAddComment: (
+    postId: string,
+    text: string,
+    extras?: { audioUrl?: string; gifUrl?: string; audioDurationSec?: number }
+  ) => boolean | void;
   onSharePost: (postId: string) => void;
   onSharePostToFriend?: (post: FeedPost, friendId: string) => void;
   onReportPost?: (post: FeedPost, reason: string) => void;
@@ -121,10 +146,51 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [storyReplyText, setStoryReplyText] = useState('');
   const [watermarkCorner, setWatermarkCorner] = useState<'tl' | 'br'>('tl');
   const [downloadingPostId, setDownloadingPostId] = useState<string | null>(null);
+  const [isCommentEmojiOpen, setIsCommentEmojiOpen] = useState(false);
+  const [isCommentGifOpen, setIsCommentGifOpen] = useState(false);
+  const [gifSearchQuery, setGifSearchQuery] = useState('');
+  const [isRecordingVoiceComment, setIsRecordingVoiceComment] = useState(false);
+  const [voiceCommentSeconds, setVoiceCommentSeconds] = useState(0);
+  const [isUploadingVoiceComment, setIsUploadingVoiceComment] = useState(false);
+  const [voiceCommentError, setVoiceCommentError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
   const singleTapTimerRef = useRef<number | null>(null);
+  const commentRecorderRef = useRef<MediaRecorder | null>(null);
+  const commentAudioChunksRef = useRef<Blob[]>([]);
+  const commentRecordStartRef = useRef<number>(0);
+  const commentPointerDownRef = useRef<number>(0);
+  const commentCancelRecordRef = useRef<boolean>(false);
+
+  // Comment voice recording timer & cleanup when comment modal closes
+  useEffect(() => {
+    if (!activeCommentPostId) {
+      setIsCommentEmojiOpen(false);
+      setIsCommentGifOpen(false);
+      setVoiceCommentError(null);
+      if (commentRecorderRef.current && commentRecorderRef.current.state !== 'inactive') {
+        commentCancelRecordRef.current = true;
+        try {
+          commentRecorderRef.current.stop();
+        } catch {
+          // Ignore cleanup error
+        }
+      }
+      setIsRecordingVoiceComment(false);
+    }
+  }, [activeCommentPostId]);
+
+  useEffect(() => {
+    if (!isRecordingVoiceComment) {
+      setVoiceCommentSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setVoiceCommentSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecordingVoiceComment]);
 
   // TikTok style: alternate watermark between top-left and bottom-right every 4 seconds
   useEffect(() => {
@@ -391,6 +457,151 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     const result = onAddComment(activeCommentPost.id, commentText.trim());
     if (result === false) return;
     setCommentText('');
+    setIsCommentEmojiOpen(false);
+    setIsCommentGifOpen(false);
+  };
+
+  const handleSelectCommentGif = (gifUrl: string) => {
+    if (!activeCommentPost) return;
+    const result = onAddComment(activeCommentPost.id, 'GIF', { gifUrl });
+    if (result === false) return;
+    setIsCommentGifOpen(false);
+    setIsCommentEmojiOpen(false);
+    setGifSearchQuery('');
+  };
+
+  const stopCommentVoiceRecording = (cancel = false) => {
+    commentCancelRecordRef.current = cancel;
+    if (commentRecorderRef.current && commentRecorderRef.current.state !== 'inactive') {
+      try {
+        commentRecorderRef.current.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    setIsRecordingVoiceComment(false);
+  };
+
+  const startCommentVoiceRecording = async () => {
+    if (!activeCommentPost) return;
+    if (isGuest && onOpenAuthPrompt) {
+      onOpenAuthPrompt();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceCommentError('Bu cihazda səs yazma dəstəklənmir.');
+      return;
+    }
+    setVoiceCommentError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const supportedTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/mpeg',
+      ];
+      const mimeType =
+        supportedTypes.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      commentAudioChunksRef.current = [];
+      commentCancelRecordRef.current = false;
+      commentRecordStartRef.current = Date.now();
+      const targetPostId = activeCommentPost.id;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          commentAudioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const wasCancelled = commentCancelRecordRef.current;
+        commentCancelRecordRef.current = false;
+        if (wasCancelled) {
+          commentAudioChunksRef.current = [];
+          return;
+        }
+
+        const duration = Math.max(
+          1,
+          Math.round((Date.now() - commentRecordStartRef.current) / 1000)
+        );
+        const resolvedMime = (recorder.mimeType || mimeType || 'audio/webm')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+        const ext: 'webm' | 'mp4' | 'mp3' | 'ogg' = resolvedMime.includes('mp4')
+          ? 'mp4'
+          : resolvedMime.includes('mpeg')
+          ? 'mp3'
+          : resolvedMime.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+        const blob = new Blob(commentAudioChunksRef.current, {
+          type: resolvedMime || 'audio/webm',
+        });
+        commentAudioChunksRef.current = [];
+
+        if (blob.size < 100) {
+          setVoiceCommentError('Səs qeydə alınmadı. Yenidən cəhd edin.');
+          return;
+        }
+
+        setIsUploadingVoiceComment(true);
+        try {
+          const audioFile = new File([blob], `comment_voice_${Date.now()}.${ext}`, {
+            type: resolvedMime || 'audio/webm',
+          });
+          const audioUrl = await uploadVoiceMessageToChatMedia(audioFile, ext);
+          if (!audioUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.startsWith('blob:')) {
+            throw new Error('Etibarlı səs linki alına bilmədi.');
+          }
+          setVoiceCommentError(null);
+          onAddComment(targetPostId, 'Səsli şərh', {
+            audioUrl,
+            audioDurationSec: duration,
+          });
+        } catch (err) {
+          setVoiceCommentError(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Səsli şərh yüklənə bilmədi.'
+          );
+        } finally {
+          setIsUploadingVoiceComment(false);
+        }
+      };
+
+      commentRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecordingVoiceComment(true);
+      setIsCommentEmojiOpen(false);
+      setIsCommentGifOpen(false);
+    } catch {
+      commentRecorderRef.current = null;
+      setIsRecordingVoiceComment(false);
+      setVoiceCommentError('Səsli şərh üçün mikrofon icazəsi tələb olunur.');
+    }
+  };
+
+  const handleCommentMicPointerDown = () => {
+    if (isRecordingVoiceComment || isUploadingVoiceComment) return;
+    commentPointerDownRef.current = Date.now();
+    void startCommentVoiceRecording();
+  };
+
+  const handleCommentMicPointerUp = () => {
+    if (!isRecordingVoiceComment) return;
+    const heldMs = Date.now() - commentPointerDownRef.current;
+    if (heldMs >= 450) {
+      stopCommentVoiceRecording(false);
+    }
   };
 
   const openCreatorProfile = (userId: string, fallbackName?: string) => {
@@ -1228,34 +1439,211 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         <span className="font-bold text-white">{c.authorName}</span>
                         <span className="text-[11px] text-slate-400">{c.createdAt}</span>
                       </div>
-                      <p className="text-xs sm:text-sm text-slate-200 mt-0.5 leading-relaxed">
-                        {c.text}
-                      </p>
+
+                      {c.audioUrl ? (
+                        <div className="mt-1.5">
+                          <CommentVoicePlayer
+                            audioUrl={c.audioUrl}
+                            fallbackDurationSec={c.audioDurationSec || 4}
+                          />
+                        </div>
+                      ) : c.gifUrl ? (
+                        <div className="mt-1.5">
+                          <img
+                            src={c.gifUrl}
+                            alt="GIF şərh"
+                            loading="lazy"
+                            className="max-w-[180px] max-h-40 rounded-xl border border-white/15 object-cover shadow-md"
+                          />
+                        </div>
+                      ) : (
+                        <p className="text-xs sm:text-sm text-slate-200 mt-0.5 leading-relaxed">
+                          {c.text}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ))
               )}
             </div>
 
+            {/* Voice Comment Error Alert */}
+            {voiceCommentError && (
+              <div className="mx-3 mb-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
+                <span>{voiceCommentError}</span>
+                <button
+                  type="button"
+                  onClick={() => setVoiceCommentError(null)}
+                  className="text-rose-200 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Emoji Picker Panel for Comments */}
+            {isCommentEmojiOpen && (
+              <div className="px-3 pb-2 border-t border-white/10 bg-[#0D1322] flex justify-center">
+                <EmojiPicker
+                  onSelectEmoji={(em) => setCommentText((prev) => `${prev}${em}`)}
+                  onClose={() => setIsCommentEmojiOpen(false)}
+                  className="w-full max-w-none border-white/10"
+                />
+              </div>
+            )}
+
+            {/* GIF Picker Panel for Comments */}
+            {isCommentGifOpen && (
+              <div className="p-3 border-t border-white/10 bg-[#0D1322] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={gifSearchQuery}
+                    onChange={(e) => setGifSearchQuery(e.target.value)}
+                    placeholder="GIF axtar (məs: alqış, ürək, gülüş)..."
+                    className="flex-1 min-h-[34px] rounded-xl bg-white/8 border border-white/15 px-3 text-xs text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setIsCommentGifOpen(false)}
+                    aria-label="GIF panelini bağla"
+                    className="w-8 h-8 rounded-lg bg-white/8 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-2 max-h-40 overflow-y-auto">
+                  {COMMENT_GIFS.filter((g) => {
+                    const q = gifSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      g.label.toLowerCase().includes(q) ||
+                      g.tags.toLowerCase().includes(q)
+                    );
+                  }).map((gif) => (
+                    <button
+                      key={gif.id}
+                      type="button"
+                      onClick={() => handleSelectCommentGif(gif.url)}
+                      className="group relative h-20 rounded-xl overflow-hidden border border-white/15 hover:border-amber-400 bg-black/50 cursor-pointer"
+                    >
+                      <img
+                        src={gif.url}
+                        alt={gif.label}
+                        loading="lazy"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/65 text-[9px] font-bold text-white px-1 py-0.5 truncate">
+                        {gif.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <form
               onSubmit={handleCommentSubmit}
-              className="p-3 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0B0F19] flex items-center gap-2"
+              className="p-3 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0B0F19] flex items-center gap-1.5"
             >
-              <input
-                type="text"
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder="Şərh əlavə et..."
-                className="flex-1 min-h-[44px] rounded-full bg-white/8 border border-white/10 px-4 text-xs sm:text-sm text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!commentText.trim()}
-                aria-label="Şərh göndər"
-                className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <Send className="w-4 h-4" />
-              </button>
+              {isRecordingVoiceComment ? (
+                <div className="flex-1 min-h-[44px] rounded-full bg-rose-500/15 border border-rose-400/45 px-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                    <span className="text-xs font-bold text-rose-200 tabular-nums">
+                      Səs yazılır: {Math.floor(voiceCommentSeconds / 60)}:
+                      {String(voiceCommentSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => stopCommentVoiceRecording(true)}
+                      aria-label="Ləğv et"
+                      className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopCommentVoiceRecording(false)}
+                      aria-label="Səsli şərhi göndər"
+                      className="min-w-[36px] h-8 px-2.5 rounded-full bg-rose-500 hover:bg-rose-400 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Göndər</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1 min-h-[44px] rounded-full bg-white/8 border border-white/10 pl-3.5 pr-1.5 flex items-center gap-1 focus-within:border-amber-400">
+                    <input
+                      type="text"
+                      value={commentText}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      placeholder="Şərh əlavə et..."
+                      className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCommentGifOpen(false);
+                        setIsCommentEmojiOpen((prev) => !prev);
+                      }}
+                      title="Smaylik"
+                      aria-label="Smaylik seç"
+                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                        isCommentEmojiOpen
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-300 hover:text-amber-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <Smile className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCommentEmojiOpen(false);
+                        setIsCommentGifOpen((prev) => !prev);
+                      }}
+                      title="GIF"
+                      aria-label="GIF seç"
+                      className={`h-7 px-2 rounded-full text-[10px] font-black tracking-tight flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                        isCommentGifOpen
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-white/10 text-amber-300 hover:bg-white/20'
+                      }`}
+                    >
+                      GIF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isUploadingVoiceComment}
+                      onPointerDown={handleCommentMicPointerDown}
+                      onPointerUp={handleCommentMicPointerUp}
+                      onPointerCancel={() => stopCommentVoiceRecording(true)}
+                      title="Səsli şərh (basıb saxla və ya toxun)"
+                      aria-label="Səsli şərh yaz"
+                      className="w-8 h-8 rounded-full text-slate-300 hover:text-rose-300 hover:bg-white/10 disabled:opacity-45 flex items-center justify-center transition-colors cursor-pointer shrink-0 touch-none"
+                    >
+                      {isUploadingVoiceComment ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-amber-300" />
+                      ) : (
+                        <Mic className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!commentText.trim() || isUploadingVoiceComment}
+                    aria-label="Şərh göndər"
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </form>
           </div>
         </div>
@@ -1478,5 +1866,110 @@ const VideoSlide: React.FC<{
       muted={!isActive || isFeedPaused || isPaused || isMuted}
       className="w-full h-full object-cover"
     />
+  );
+};
+
+interface CommentVoicePlayerProps {
+  audioUrl: string;
+  fallbackDurationSec: number;
+}
+
+const CommentVoicePlayer: React.FC<CommentVoicePlayerProps> = ({
+  audioUrl,
+  fallbackDurationSec,
+}) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [durationSec, setDurationSec] = useState(
+    Math.max(1, Math.round(fallbackDurationSec || 1))
+  );
+
+  const formatTime = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  const togglePlay = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+      return;
+    }
+    try {
+      document.querySelectorAll<HTMLAudioElement>('audio').forEach((el) => {
+        if (el !== audio) {
+          try {
+            el.pause();
+          } catch {
+            // Ignore pause errors
+          }
+        }
+      });
+      await audio.play();
+      setIsPlaying(true);
+    } catch {
+      setIsPlaying(false);
+    }
+  };
+
+  const ratio = durationSec > 0 ? Math.min(1, Math.max(0, currentSec / durationSec)) : 0;
+
+  return (
+    <div className="inline-flex items-center gap-2.5 rounded-2xl border border-amber-400/30 bg-white/8 px-3 py-2 min-w-[195px] max-w-[250px]">
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        preload="metadata"
+        onLoadedMetadata={() => {
+          const d = audioRef.current?.duration;
+          if (d && Number.isFinite(d) && d > 0) {
+            setDurationSec(Math.max(1, Math.round(d)));
+          }
+        }}
+        onTimeUpdate={() => {
+          const c = audioRef.current?.currentTime;
+          if (typeof c === 'number' && Number.isFinite(c)) {
+            setCurrentSec(c);
+          }
+        }}
+        onPause={() => setIsPlaying(false)}
+        onEnded={() => {
+          setIsPlaying(false);
+          setCurrentSec(0);
+        }}
+        className="hidden"
+      />
+      <button
+        type="button"
+        onClick={togglePlay}
+        aria-label={isPlaying ? 'Səsi dayandır' : 'Səsi dinlə'}
+        className="w-8 h-8 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer"
+      >
+        {isPlaying ? (
+          <Pause className="w-3.5 h-3.5 fill-current" />
+        ) : (
+          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+        )}
+      </button>
+      <div className="flex-1 min-w-0 space-y-1">
+        <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+          <div
+            className="h-full bg-amber-400 rounded-full transition-all duration-100"
+            style={{ width: `${Math.round(ratio * 100)}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-300">
+          <span>
+            {isPlaying || currentSec > 0 ? formatTime(currentSec) : formatTime(durationSec)}
+          </span>
+          <span className="text-amber-300/90">🎤 Səs</span>
+        </div>
+      </div>
+    </div>
   );
 };

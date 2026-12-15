@@ -2891,10 +2891,20 @@ export default function App() {
     );
   };
 
-  const handleAddComment = (postId: string, text: string): boolean => {
+  const handleAddComment = (
+    postId: string,
+    text: string,
+    extras?: { audioUrl?: string; gifUrl?: string; audioDurationSec?: number }
+  ): boolean => {
     if (!requireAuth('Şərh yazmaq üçün daxil olun') || !profile) return false;
-    const cleaned = validateAndModerateText(text, 'Şərh', 'add_comment');
+    const hasMedia = Boolean(extras?.audioUrl || extras?.gifUrl);
+    const cleaned = hasMedia
+      ? sanitizeText(text || (extras?.audioUrl ? 'Səsli şərh' : 'GIF'), 500)
+      : validateAndModerateText(text, 'Şərh', 'add_comment');
     if (!cleaned) return false;
+
+    const safeAudioUrl = extras?.audioUrl ? sanitizeSafeUrl(extras.audioUrl) : undefined;
+    const safeGifUrl = extras?.gifUrl ? sanitizeSafeUrl(extras.gifUrl) : undefined;
 
     const targetPost = posts.find((p) => p.id === postId);
     setPosts((prev) =>
@@ -2911,6 +2921,9 @@ export default function App() {
               authorUsername: profile.username,
               authorAvatarUrl: profile.avatarUrl,
               text: cleaned,
+              audioUrl: safeAudioUrl || undefined,
+              gifUrl: safeGifUrl || undefined,
+              audioDurationSec: extras?.audioDurationSec,
               createdAt: 'İndi',
             },
           ],
@@ -2928,7 +2941,11 @@ export default function App() {
         actorAvatarUrl: profile.avatarUrl,
         type: 'comment',
         title: `${profile.fullName} paylaşımına şərh yazdı`,
-        body: cleaned.slice(0, 100),
+        body: safeAudioUrl
+          ? '🎤 Səsli şərh göndərdi'
+          : safeGifUrl
+          ? '🖼️ GIF göndərdi'
+          : cleaned.slice(0, 100),
         postId: targetPost.id,
       });
     }

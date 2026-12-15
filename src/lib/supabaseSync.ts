@@ -205,9 +205,25 @@ export function mapPostFromRow(
   const likedBy = Array.isArray(row.liked_by)
     ? (row.liked_by as string[])
     : [];
-  const comments = Array.isArray(row.comments)
-    ? (row.comments as FeedComment[])
+  const rawComments = Array.isArray(row.comments)
+    ? (row.comments as Array<Record<string, unknown>>)
     : [];
+  const comments: FeedComment[] = rawComments.map((c) => ({
+    id: String(c.id || `c_${Math.random().toString(36).slice(2, 8)}`),
+    authorName: String(c.authorName || c.author_name || 'İstifadəçi'),
+    authorUsername: String(c.authorUsername || c.author_username || 'user'),
+    authorAvatarUrl: String(c.authorAvatarUrl || c.author_avatar_url || ASSETS.vipAvatar),
+    text: String(c.text || ''),
+    audioUrl: (c.audioUrl || c.audio_url) ? String(c.audioUrl || c.audio_url) : undefined,
+    gifUrl: (c.gifUrl || c.gif_url) ? String(c.gifUrl || c.gif_url) : undefined,
+    audioDurationSec:
+      c.audioDurationSec !== undefined
+        ? Number(c.audioDurationSec)
+        : c.audio_duration_sec !== undefined
+        ? Number(c.audio_duration_sec)
+        : undefined,
+    createdAt: String(c.createdAt || c.created_at || 'İndi'),
+  }));
   return {
     id: String(row.id || ''),
     authorId: String(row.author_id || ''),
@@ -251,6 +267,11 @@ export function mapPostToRow(post: FeedPost) {
       authorName: sanitizeText(c.authorName, 80),
       authorUsername: sanitizeText(c.authorUsername, 40),
       text: sanitizeText(c.text, 500),
+      audioUrl: c.audioUrl ? sanitizeSafeUrl(c.audioUrl) : undefined,
+      gifUrl: c.gifUrl ? sanitizeSafeUrl(c.gifUrl) : undefined,
+      audio_url: c.audioUrl ? sanitizeSafeUrl(c.audioUrl) : undefined,
+      gif_url: c.gifUrl ? sanitizeSafeUrl(c.gifUrl) : undefined,
+      audioDurationSec: c.audioDurationSec,
     })),
     created_at_label: post.createdAt,
   };
@@ -1235,6 +1256,11 @@ export async function syncDeleteDmMessage(msgId: string): Promise<boolean> {
     .from('direct_messages')
     .delete()
     .eq('id', msgId);
+  try {
+    await supabase.from('messages').delete().eq('id', msgId);
+  } catch {
+    // Ignore if optional messages table is not present
+  }
   if (error) {
     reportSupabaseError(error, 'direct_messages.delete');
     return false;
@@ -1254,10 +1280,34 @@ export async function syncClearDmConversation(
     .from('direct_messages')
     .delete()
     .or(`and(sender_id.eq.${u},recipient_id.eq.${f}),and(sender_id.eq.${f},recipient_id.eq.${u})`);
+
   if (error) {
-    reportSupabaseError(error, 'direct_messages.clear_conversation');
-    return false;
+    // Fallback to explicit two-way delete queries
+    const del1 = await supabase
+      .from('direct_messages')
+      .delete()
+      .eq('sender_id', userId)
+      .eq('recipient_id', friendId);
+    const del2 = await supabase
+      .from('direct_messages')
+      .delete()
+      .eq('sender_id', friendId)
+      .eq('recipient_id', userId);
+    if (del1.error && del2.error) {
+      reportSupabaseError(error, 'direct_messages.clear_conversation');
+      return false;
+    }
   }
+
+  try {
+    await supabase
+      .from('messages')
+      .delete()
+      .or(`and(sender_id.eq.${u},receiver_id.eq.${f}),and(sender_id.eq.${f},receiver_id.eq.${u})`);
+  } catch {
+    // Ignore if optional messages table is not present
+  }
+
   return true;
 }
 
