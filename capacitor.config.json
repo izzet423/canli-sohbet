@@ -4,9 +4,10 @@
   "webDir": "dist",
   "server": {
     "url": "https://pultok.com",
-    "cleartext": true
-  },
-  "android": {
-    "allowMixedContent": true
+    "cleartext": false,
+    "allowNavigation": [
+      "pultok.com",
+      "*.pultok.com"
+    ]
   }
 }
