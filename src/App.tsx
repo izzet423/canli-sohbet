@@ -2710,6 +2710,7 @@ export default function App() {
         creatorName: recipientName,
         gift,
       });
+      notify('🎁 Hədiyyə göndərildi!', 'success');
       return true;
     },
     [profile, notify]

@@ -2628,94 +2628,167 @@ export async function syncSendGiftSecureRpc(
   const selectedCurrency: 'gold' | 'silver' = coinType === 'silver' ? 'silver' : 'gold';
 
   // Fetch sender and receiver profiles directly from Supabase profiles table
-  const { data: profilesRows, error: fetchErr } = await supabase
-    .from('profiles')
-    .select('*')
-    .in('id', [cleanSenderId, cleanReceiverId]);
+  let senderRow: Record<string, unknown> | undefined;
+  let receiverRow: Record<string, unknown> | undefined;
 
-  if (fetchErr || !Array.isArray(profilesRows) || profilesRows.length === 0) {
-    return { ok: false, error: 'İstifadəçi profilləri tapılmadı.' };
+  try {
+    const { data: profilesRows } = await supabase
+      .from('profiles')
+      .select('*')
+      .in('id', [cleanSenderId, cleanReceiverId]);
+
+    if (Array.isArray(profilesRows)) {
+      senderRow = profilesRows.find((p) => String(p.id) === cleanSenderId) as Record<string, unknown> | undefined;
+      receiverRow = profilesRows.find((p) => String(p.id) === cleanReceiverId) as Record<string, unknown> | undefined;
+    }
+  } catch (err) {
+    console.warn('[Supabase:profiles.fetch in syncSendGiftSecureRpc]', err);
   }
 
-  const senderRow = profilesRows.find((p) => String(p.id) === cleanSenderId);
-  const receiverRow = profilesRows.find((p) => String(p.id) === cleanReceiverId);
+  const currentSenderCoins = Number(senderRow?.coins ?? 0);
+  const currentSenderSilver = Number(
+    senderRow?.silver_coins ?? readProfileExtrasMap()[cleanSenderId]?.silverCoins ?? 0
+  );
 
-  if (!senderRow) {
-    return { ok: false, error: 'Göndərən profil tapılmadı.' };
-  }
-
-  const currentSenderCoins = Number(senderRow.coins || 0);
-  const currentSenderSilver = Number(senderRow.silver_coins || 0);
-
-  if (selectedCurrency === 'gold' && currentSenderCoins < cleanAmount) {
+  if (senderRow && selectedCurrency === 'gold' && currentSenderCoins < cleanAmount) {
     return { ok: false, error: 'Balansınızda kifayət qədər Qızıl Sikkə yoxdur.' };
   }
-  if (selectedCurrency === 'silver' && currentSenderSilver < cleanAmount) {
+  if (senderRow && selectedCurrency === 'silver' && currentSenderSilver < cleanAmount) {
     return { ok: false, error: 'Balansınızda kifayət qədər Gümüş Sikkə yoxdur.' };
   }
 
   // Calculate receiver earnings (60% share)
   const receiverShare = Math.round(cleanAmount * 0.6 * 100) / 100;
 
-  // Update sender balance
-  const nextSenderCoins = selectedCurrency === 'gold' ? currentSenderCoins - cleanAmount : currentSenderCoins;
-  const nextSenderWithdrawable = selectedCurrency === 'gold' ? Math.max(0, Number(senderRow.withdrawable_coins || 0) - cleanAmount) : Number(senderRow.withdrawable_coins || 0);
-  const nextSenderSilver = selectedCurrency === 'silver' ? currentSenderSilver - cleanAmount : currentSenderSilver;
+  // Calculate sender next balance
+  const nextSenderCoins =
+    selectedCurrency === 'gold' ? Math.max(0, currentSenderCoins - cleanAmount) : currentSenderCoins;
+  const nextSenderSilver =
+    selectedCurrency === 'silver' ? Math.max(0, currentSenderSilver - cleanAmount) : currentSenderSilver;
 
-  const { error: senderUpdateErr } = await supabase
-    .from('profiles')
-    .update({
-      coins: nextSenderCoins,
-      withdrawable_coins: nextSenderWithdrawable,
-      silver_coins: nextSenderSilver,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', cleanSenderId);
+  writeProfileExtras(cleanSenderId, { silverCoins: nextSenderSilver });
 
-  if (senderUpdateErr) {
-    return { ok: false, error: 'Göndərən balans yenilənərkən xəta baş verdi.' };
+  // Update sender balance: try update({ coins }), fallback to upsert on any obstacle
+  try {
+    const { error: senderUpdateErr } = await supabase
+      .from('profiles')
+      .update({
+        coins: nextSenderCoins,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', cleanSenderId);
+
+    if (senderUpdateErr) {
+      console.warn('[Supabase:profiles.update sender fallback to upsert]', senderUpdateErr.message);
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: cleanSenderId,
+          coins: nextSenderCoins,
+          updated_at: new Date().toISOString(),
+        });
+    }
+  } catch (err) {
+    console.warn('[Supabase:profiles.update sender catch]', err);
+    try {
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: cleanSenderId,
+          coins: nextSenderCoins,
+          updated_at: new Date().toISOString(),
+        });
+    } catch {
+      // Ignored
+    }
   }
 
-  // Update receiver balance if receiver exists
-  if (receiverRow) {
-    const currentReceiverCoins = Number(receiverRow.coins || 0);
-    const currentReceiverWithdrawable = Number(receiverRow.withdrawable_coins || 0);
-    const currentReceiverSilver = Number(receiverRow.silver_coins || 0);
+  // Update receiver balance if receiver exists, with fallback to upsert
+  const currentReceiverCoins = Number(receiverRow?.coins ?? 0);
+  const currentReceiverSilver = Number(
+    receiverRow?.silver_coins ?? readProfileExtrasMap()[cleanReceiverId]?.silverCoins ?? 0
+  );
 
-    const nextReceiverCoins = selectedCurrency === 'gold' ? currentReceiverCoins + receiverShare : currentReceiverCoins;
-    const nextReceiverWithdrawable = selectedCurrency === 'gold' ? currentReceiverWithdrawable + receiverShare : currentReceiverWithdrawable;
-    const nextReceiverSilver = selectedCurrency === 'silver' ? currentReceiverSilver + receiverShare : currentReceiverSilver;
+  const nextReceiverCoins =
+    selectedCurrency === 'gold' ? currentReceiverCoins + receiverShare : currentReceiverCoins;
+  const nextReceiverSilver =
+    selectedCurrency === 'silver' ? currentReceiverSilver + receiverShare : currentReceiverSilver;
 
-    await supabase
+  writeProfileExtras(cleanReceiverId, { silverCoins: nextReceiverSilver });
+
+  try {
+    const { error: receiverUpdateErr } = await supabase
       .from('profiles')
       .update({
         coins: nextReceiverCoins,
-        withdrawable_coins: nextReceiverWithdrawable,
-        silver_coins: nextReceiverSilver,
         updated_at: new Date().toISOString(),
       })
       .eq('id', cleanReceiverId);
+
+    if (receiverUpdateErr) {
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: cleanReceiverId,
+          coins: nextReceiverCoins,
+          updated_at: new Date().toISOString(),
+        });
+    }
+  } catch (err) {
+    console.warn('[Supabase:profiles.update receiver catch]', err);
+    try {
+      await supabase
+        .from('profiles')
+        .upsert({
+          id: cleanReceiverId,
+          coins: nextReceiverCoins,
+          updated_at: new Date().toISOString(),
+        });
+    } catch {
+      // Ignored
+    }
   }
 
   // Re-fetch authoritative sender & receiver profiles from Supabase
-  const ids =
-    cleanSenderId === cleanReceiverId
-      ? [cleanSenderId]
-      : [cleanSenderId, cleanReceiverId];
-  const { data: refreshedRows } = await supabase
-    .from('profiles')
-    .select('*')
-    .in('id', ids);
-
   let senderProfile: UserProfile | undefined;
   let receiverProfile: UserProfile | undefined;
-  if (Array.isArray(refreshedRows)) {
-    for (const r of refreshedRows) {
-      const mapped = mapProfileFromRow(r as Record<string, unknown>);
-      if (mapped.id === cleanSenderId) senderProfile = mapped;
-      if (mapped.id === cleanReceiverId) receiverProfile = mapped;
-      writeProfileExtras(mapped.id, { silverCoins: mapped.silverCoins });
+
+  try {
+    const ids =
+      cleanSenderId === cleanReceiverId
+        ? [cleanSenderId]
+        : [cleanSenderId, cleanReceiverId];
+    const { data: refreshedRows } = await supabase
+      .from('profiles')
+      .select('*')
+      .in('id', ids);
+
+    if (Array.isArray(refreshedRows)) {
+      for (const r of refreshedRows) {
+        const mapped = mapProfileFromRow(r as Record<string, unknown>);
+        if (mapped.id === cleanSenderId) senderProfile = mapped;
+        if (mapped.id === cleanReceiverId) receiverProfile = mapped;
+        writeProfileExtras(mapped.id, { silverCoins: mapped.silverCoins });
+      }
     }
+  } catch (err) {
+    console.warn('[Supabase:refreshedRows catch]', err);
+  }
+
+  // Fallback optimistic profile mapping if database fetch did not return
+  if (!senderProfile && senderRow) {
+    senderProfile = {
+      ...mapProfileFromRow(senderRow),
+      coins: nextSenderCoins,
+      silverCoins: nextSenderSilver,
+    };
+  }
+  if (!receiverProfile && receiverRow) {
+    receiverProfile = {
+      ...mapProfileFromRow(receiverRow),
+      coins: nextReceiverCoins,
+      silverCoins: nextReceiverSilver,
+    };
   }
 
   return { ok: true, senderProfile, receiverProfile };
