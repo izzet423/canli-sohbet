@@ -10,6 +10,7 @@ interface ApkDownloadButtonProps {
   apkDownloadUrl?: string;
   compact?: boolean;
   className?: string;
+  label?: string;
 }
 
 function isRunningInsideInstalledApp(): boolean {
@@ -54,6 +55,7 @@ function triggerDirectApkDownload(url: string) {
 export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
   compact = false,
   className = '',
+  label,
 }) => {
   const { canInstall, isInstalled, promptInstall } = usePWAInstall();
 
@@ -74,20 +76,22 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
     triggerDirectApkDownload(GITHUB_APK_FALLBACK_URL);
   };
 
+  const displayText = label ? label.replace(/^[⚡\s]+/, '').trim() : 'Tətbiqi Yüklə';
+
   return (
     <button
       type="button"
       onClick={() => void handleClick()}
-      aria-label="Tətbiqi Yüklə"
-      title="Tətbiqi Yüklə"
-      className={`inline-flex items-center justify-center gap-1 rounded-full bg-[#FACC15] hover:bg-[#eab308] text-black font-extrabold shadow-lg shadow-yellow-500/35 active:scale-[0.98] transition-all cursor-pointer shrink-0 ${
+      aria-label={label || 'Tətbiqi Yüklə'}
+      title={label || 'Tətbiqi Yüklə'}
+      className={`inline-flex items-center justify-center gap-1 rounded-full bg-[#FACC15] hover:bg-[#eab308] text-black font-extrabold shadow-lg shadow-yellow-500/35 active:scale-[0.98] transition-all cursor-pointer shrink-0 whitespace-nowrap ${
         compact
-          ? 'min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 text-[10px] sm:text-xs'
+          ? 'min-h-[30px] sm:min-h-[34px] px-2 sm:px-2.5 text-[10px] sm:text-xs'
           : 'min-h-[44px] px-4 text-xs sm:text-sm'
       } ${className}`}
     >
       <Zap className="w-3.5 h-3.5 fill-black text-black shrink-0" />
-      <span className="whitespace-nowrap">Tətbiqi Yüklə</span>
+      <span className="whitespace-nowrap shrink-0">{displayText}</span>
     </button>
   );
 };

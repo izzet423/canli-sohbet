@@ -809,102 +809,201 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex flex-col items-center">
       {/* Top Floating Feed Switcher + Wallet / Login Pill + APK Download */}
       <div
-        className={`absolute top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-3 flex items-center justify-between gap-1 sm:gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent pointer-events-none ${
-          showBrowserApkBanner ? 'pt-2.5' : 'pt-[max(12px,env(safe-area-inset-top))]'
+        className={`absolute top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-2 bg-gradient-to-b from-black/90 via-black/55 to-transparent pointer-events-none ${
+          showBrowserApkBanner ? 'pt-2' : 'pt-[max(10px,env(safe-area-inset-top))]'
         }`}
       >
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {onOpenNotifications && !isGuest && (
+        {/* MOBILE 2-ROW HEADER (Prevents any overlap or squeezing on narrow screens) */}
+        <div className="flex md:hidden flex-col gap-1.5 w-full">
+          {/* Row 1: Left (Logo + ⚡ Yüklə), Right (Coin/Diamond Balance + 🔔 Notification) */}
+          <div className="flex items-center justify-between gap-2 w-full pointer-events-auto">
+            {/* Left: PulTok logo + ⚡ Yüklə */}
+            <div className="flex items-center gap-1.5 shrink-0 min-w-0">
+              <span className="text-sm font-black tracking-tight bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 bg-clip-text text-transparent drop-shadow-sm whitespace-nowrap shrink-0">
+                PulTok
+              </span>
+              <ApkDownloadButton
+                compact={true}
+                label="⚡ Yüklə"
+                apkDownloadUrl={apkDownloadUrl}
+                className="whitespace-nowrap shrink-0"
+              />
+            </div>
+
+            {/* Right: Coin / Diamond balance and Bell */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isGuest && onOpenAuthPrompt ? (
+                <button
+                  type="button"
+                  onClick={onOpenAuthPrompt}
+                  className="min-h-[30px] px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-md shrink-0 whitespace-nowrap"
+                >
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">Daxil Ol</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenWallet}
+                  className="min-h-[30px] px-2 py-1 rounded-full bg-black/60 backdrop-blur-md border border-amber-400/40 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-black/80 transition-colors tabular-nums shrink-0 whitespace-nowrap shadow-sm"
+                >
+                  <span className="inline-flex items-center gap-0.5 text-amber-300 shrink-0 whitespace-nowrap">
+                    <span>🪙</span>
+                    <span>{coins}</span>
+                  </span>
+                  <span className="w-px h-3 bg-white/20 shrink-0" />
+                  <span className="inline-flex items-center gap-0.5 text-cyan-200 shrink-0 whitespace-nowrap">
+                    <span>🥈</span>
+                    <span>{silverCoins}</span>
+                  </span>
+                </button>
+              )}
+
+              {onOpenNotifications && !isGuest && (
+                <button
+                  type="button"
+                  onClick={onOpenNotifications}
+                  aria-label="Bildirişlər"
+                  className="relative min-w-[32px] min-h-[32px] rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer shrink-0 whitespace-nowrap shadow-sm"
+                >
+                  <Bell className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  {unreadNotificationsCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shrink-0">
+                      {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Centered "İzlədiklərim" and "Sənin Üçün" tabs */}
+          <div className="flex items-center justify-center gap-6 py-0.5 w-full pointer-events-auto">
             <button
               type="button"
-              onClick={onOpenNotifications}
-              aria-label="Bildirişlər"
-              className="md:hidden relative min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+              onClick={() => setFeedFilter('following')}
+              className={`relative py-1 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                feedFilter === 'following'
+                  ? 'text-white'
+                  : 'text-white/60 hover:text-white/85'
+              }`}
             >
-              <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-              {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
-                  {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
-                </span>
+              <span className="whitespace-nowrap">İzlədiklərim</span>
+              {feedFilter === 'following' && (
+                <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
               )}
             </button>
-          )}
-          {onOpenSearch && (
+
             <button
               type="button"
-              onClick={onOpenSearch}
-              aria-label="Axtarış"
-              className="md:hidden relative min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+              onClick={() => setFeedFilter('for_you')}
+              className={`relative py-1 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                feedFilter === 'for_you'
+                  ? 'text-white'
+                  : 'text-white/60 hover:text-white/85'
+              }`}
             >
-              <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
+              <span className="whitespace-nowrap">Sənin Üçün</span>
+              {feedFilter === 'for_you' && (
+                <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
+              )}
             </button>
-          )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-5 pointer-events-auto mx-auto md:mx-0 min-w-0">
-          <button
-            type="button"
-            onClick={() => setFeedFilter('following')}
-            className={`relative py-1.5 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
-              feedFilter === 'following' ? 'text-white' : 'text-white/60 hover:text-white/85'
-            }`}
-          >
-            <span>İzlədiklərim</span>
-            {feedFilter === 'following' && (
-              <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
-            )}
-          </button>
+        {/* DESKTOP HEADER (Single row) */}
+        <div className="hidden md:flex items-center justify-between gap-4 w-full pointer-events-auto">
+          {/* Left: PulTok logo + APK Download */}
+          <div className="flex items-center gap-3 shrink-0">
+            <span className="text-base font-black tracking-tight bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 bg-clip-text text-transparent whitespace-nowrap shrink-0">
+              PulTok
+            </span>
+            <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} className="whitespace-nowrap shrink-0" />
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setFeedFilter('for_you')}
-            className={`relative py-1.5 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
-              feedFilter === 'for_you' ? 'text-white' : 'text-white/60 hover:text-white/85'
-            }`}
-          >
-            <span>Sənin Üçün</span>
-            {feedFilter === 'for_you' && (
-              <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
-            )}
-          </button>
-        </div>
-
-        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
-          <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} />
-
-          {isGuest && onOpenAuthPrompt ? (
+          {/* Center: Tabs */}
+          <div className="flex items-center gap-6">
             <button
               type="button"
-              onClick={onOpenAuthPrompt}
-              className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-lg shrink-0 whitespace-nowrap"
+              onClick={() => setFeedFilter('following')}
+              className={`relative py-1.5 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                feedFilter === 'following' ? 'text-white' : 'text-white/60 hover:text-white/85'
+              }`}
             >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Daxil Ol</span>
+              <span className="whitespace-nowrap">İzlədiklərim</span>
+              {feedFilter === 'following' && (
+                <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
+              )}
             </button>
-          ) : (
+
             <button
               type="button"
-              onClick={onOpenWallet}
-              className="min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
+              onClick={() => setFeedFilter('for_you')}
+              className={`relative py-1.5 text-sm font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                feedFilter === 'for_you' ? 'text-white' : 'text-white/60 hover:text-white/85'
+              }`}
             >
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <span>🪙</span>
-                <span>{coins}</span>
-              </span>
-              <span className="w-px h-3 bg-white/20" />
-              <span className="inline-flex items-center gap-1 text-cyan-200">
-                <span>🥈</span>
-                <span>{silverCoins}</span>
-              </span>
+              <span className="whitespace-nowrap">Sənin Üçün</span>
+              {feedFilter === 'for_you' && (
+                <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
+              )}
             </button>
-          )}
+          </div>
+
+          {/* Right: Wallet / Login + Notification Bell */}
+          <div className="flex items-center gap-2 shrink-0">
+            {isGuest && onOpenAuthPrompt ? (
+              <button
+                type="button"
+                onClick={onOpenAuthPrompt}
+                className="min-h-[36px] px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-lg shrink-0 whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">Daxil Ol</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenWallet}
+                className="min-h-[36px] px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0 whitespace-nowrap"
+              >
+                <span className="inline-flex items-center gap-1 text-amber-300 shrink-0 whitespace-nowrap">
+                  <span>🪙</span>
+                  <span>{coins}</span>
+                </span>
+                <span className="w-px h-3 bg-white/20 shrink-0" />
+                <span className="inline-flex items-center gap-1 text-cyan-200 shrink-0 whitespace-nowrap">
+                  <span>🥈</span>
+                  <span>{silverCoins}</span>
+                </span>
+              </button>
+            )}
+
+            {onOpenNotifications && !isGuest && (
+              <button
+                type="button"
+                onClick={onOpenNotifications}
+                aria-label="Bildirişlər"
+                className="relative min-w-[36px] min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Bell className="w-4 h-4 text-amber-300 shrink-0" />
+                {unreadNotificationsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shrink-0">
+                    {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
       {/* Top Floating 24h Circular Status (Story) Strip */}
       <div
         className={`absolute left-0 right-0 z-20 px-3 py-1.5 flex items-center gap-3 overflow-x-auto no-scrollbar pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent ${
-          showBrowserApkBanner ? 'top-[46px]' : 'top-[calc(50px+env(safe-area-inset-top))]'
+          showBrowserApkBanner
+            ? 'top-[78px] md:top-[46px]'
+            : 'top-[calc(76px+env(safe-area-inset-top))] md:top-[calc(50px+env(safe-area-inset-top))]'
         }`}
       >
         {/* Add My Status Button */}
@@ -972,7 +1071,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       {!hideAds && announcementBanner?.trim() && !bannerDismissed && (
         <div
           className={`absolute left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg ${
-            showBrowserApkBanner ? 'top-[134px]' : 'top-[calc(138px+env(safe-area-inset-top))]'
+            showBrowserApkBanner
+              ? 'top-[162px] md:top-[134px]'
+              : 'top-[calc(160px+env(safe-area-inset-top))] md:top-[calc(138px+env(safe-area-inset-top))]'
           }`}
         >
           <Megaphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />

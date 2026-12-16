@@ -389,6 +389,23 @@ create policy "Public update media bucket"
   on storage.objects for update
   using (bucket_id = 'media');
 
+-- Push Subscriptions (Web Push / Mobile PWA notifications)
+create table if not exists public.push_subscriptions (
+  id uuid default gen_random_uuid() primary key,
+  user_id text not null,
+  endpoint text not null unique,
+  p256dh text,
+  auth text,
+  created_at timestamptz default timezone('utc'::text, now()) not null,
+  updated_at timestamptz default timezone('utc'::text, now()) not null
+);
+
+create index if not exists idx_push_subscriptions_user_id on public.push_subscriptions(user_id);
+
+alter table public.push_subscriptions enable row level security;
+drop policy if exists "Allow all push_subscriptions" on public.push_subscriptions;
+create policy "Allow all push_subscriptions" on public.push_subscriptions for all using (true) with check (true);
+
 -- Realtime Publication
 drop publication if exists supabase_realtime;
 create publication supabase_realtime for table
@@ -409,4 +426,6 @@ create publication supabase_realtime for table
   public.user_reports,
   public.app_settings,
   public.payment_receipts,
-  public.withdrawal_requests;
+  public.withdrawal_requests,
+  public.push_subscriptions;
+

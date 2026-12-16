@@ -140,3 +140,114 @@ export async function showBackgroundSystemNotification(
     // Ignore Notification constructor errors in restricted browsers
   }
 }
+
+export const VAPID_PUBLIC_KEY =
+  'BEO4ePYHujrUwEo7E2tUquSu_J71Xikc4_miwSh0sQfWrtnEN5f0amkr_4QoPjdlXklX9HCANSiycW7qK4N0597k';
+
+export function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding)
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export async function subscribeUserToWebPush(userId: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !userId) return false;
+  try {
+    if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+      return false;
+    }
+
+    let permission = Notification.permission;
+    if (permission === 'default') {
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        return false;
+      }
+    }
+    if (permission !== 'granted') {
+      return false;
+    }
+
+    const registration = await navigator.serviceWorker.ready;
+    if (!registration.pushManager) {
+      return false;
+    }
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const convertedVapidKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: convertedVapidKey as unknown as BufferSource,
+      });
+    }
+
+    if (!subscription) return false;
+
+    const subJson = subscription.toJSON();
+    const endpoint = subscription.endpoint;
+    const p256dh = subJson.keys?.p256dh || '';
+    const auth = subJson.keys?.auth || '';
+
+    if (!endpoint) return false;
+
+    const { isSupabaseConfigured, supabase } = await import('./supabase');
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from('push_subscriptions').upsert(
+        {
+          user_id: userId,
+          endpoint,
+          p256dh,
+          auth,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'endpoint' }
+      );
+      if (error) {
+        console.warn('Could not save push subscription to Supabase:', error.message);
+      }
+    }
+    return true;
+  } catch (err) {
+    console.warn('subscribeUserToWebPush error:', err);
+    return false;
+  }
+}
+
+export async function sendWebPushNotification(params: {
+  userId: string;
+  title: string;
+  body: string;
+  url?: string;
+  type?: 'call' | 'message' | 'notification';
+}): Promise<boolean> {
+  try {
+    const { isSupabaseConfigured, supabase } = await import('./supabase');
+    if (!isSupabaseConfigured || !supabase) return false;
+    const { error } = await supabase.functions.invoke('send-push', {
+      body: {
+        user_id: params.userId,
+        title: params.title,
+        body: params.body,
+        url: params.url || (params.type === 'call' ? '/messages' : '/'),
+        type: params.type || 'message',
+      },
+    });
+    if (error) {
+      console.warn('supabase.functions.invoke send-push warning:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('sendWebPushNotification exception:', err);
+    return false;
+  }
+}

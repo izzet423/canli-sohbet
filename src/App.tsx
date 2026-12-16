@@ -59,7 +59,9 @@ import { initOneSignalAndLogin, logoutOneSignal } from './lib/oneSignal';
 import {
   playSoftNotificationChime,
   requestBrowserNotificationPermission,
+  sendWebPushNotification,
   showBackgroundSystemNotification,
+  subscribeUserToWebPush,
 } from './lib/pushNotifications';
 import {
   canPublishWithinDailyQuota,
@@ -1008,6 +1010,7 @@ export default function App() {
 
     try {
       void requestBrowserNotificationPermission();
+      void subscribeUserToWebPush(currentUserId);
     } catch {
       // Ignore notification permission errors
     }
@@ -1119,15 +1122,21 @@ export default function App() {
           action?: string;
           payload?: Record<string, unknown>;
         };
-        if (!msg || msg.type !== 'PULTOK_NOTIFICATION_ACTION' || !msg.payload) {
+        if (
+          !msg ||
+          (msg.type !== 'PULTOK_NOTIFICATION_ACTION' &&
+            msg.type !== 'PULTOK_PUSH_CLICKED' &&
+            msg.type !== 'PULTOK_PUSH_ACTION') ||
+          !msg.payload
+        ) {
           return;
         }
 
         const payload = msg.payload;
         const actionType = String(payload.actionType || payload.type || '');
-        if (actionType === 'incoming_call') {
-          const callId = String(payload.callId || '');
-          const callerId = String(payload.callerId || '');
+        if (actionType === 'incoming_call' || actionType === 'call') {
+          const callId = String(payload.callId || payload.id || '');
+          const callerId = String(payload.callerId || payload.user_id || '');
           const callerName = String(payload.callerName || 'Zəng edən');
           const callerAvatar = String(payload.callerAvatarUrl || ASSETS.vipAvatar);
           const callType = payload.callType === 'audio' ? 'audio' : 'video';
@@ -1177,10 +1186,16 @@ export default function App() {
               roomId,
             });
           }
-        } else if (actionType === 'direct_message') {
-          const friendId = String(payload.friendId || '');
+        } else if (
+          actionType === 'direct_message' ||
+          actionType === 'message' ||
+          payload.url === '/messages'
+        ) {
+          const friendId = String(
+            payload.friendId || payload.senderId || payload.user_id || ''
+          );
+          setActiveTab('inbox');
           if (friendId) {
-            setActiveTab('inbox');
             setActiveChatFriendId(friendId);
             void syncMarkDmMessagesRead(friendId, currentUserId);
           }
@@ -5082,6 +5097,15 @@ export default function App() {
       });
     }
 
+    // Trigger high-priority Web Push Notification with call ringing
+    void sendWebPushNotification({
+      userId: friendId,
+      title: 'Gələn Zəng 📞',
+      body: `${profile.fullName || 'İstifadəçi'} sizə zəng edir...`,
+      url: '/messages',
+      type: 'call',
+    });
+
     setActiveCall({
       id: callId,
       friend: friendObj,
@@ -5246,6 +5270,18 @@ export default function App() {
         notify('Mesaj serverə yazılarkən xəta baş verdi.', 'error');
       }
     });
+
+    // Send Web Push Notification to recipient
+    void sendWebPushNotification({
+      userId: friendId,
+      title: profile.fullName || 'Yeni Mesaj 💬',
+      body: finalText
+        ? `${profile.fullName}: ${finalText.length > 50 ? finalText.slice(0, 47) + '...' : finalText}`
+        : `${profile.fullName} sizə yeni mesaj göndərdi`,
+      url: '/messages',
+      type: 'message',
+    });
+
     void syncCleanupOldMessages();
 
     // Friendly instant reply only for local starter demo bots when Supabase Realtime isn't driving a real peer
