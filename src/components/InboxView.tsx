@@ -854,13 +854,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
             const isEditing = editingMsgId === msg.id;
 
             const startLongPress = () => {
-              if (!isMine) return;
               if (longPressTimerRef.current) {
                 window.clearTimeout(longPressTimerRef.current);
               }
               longPressTimerRef.current = window.setTimeout(() => {
                 setActiveActionMsgId(msg.id);
-              }, 450);
+              }, 400);
             };
             const cancelLongPress = () => {
               if (longPressTimerRef.current) {
@@ -872,15 +871,17 @@ export const InboxView: React.FC<InboxViewProps> = ({
             return (
               <div
                 key={msg.id}
+                onClick={() => {
+                  setActiveActionMsgId((prev) => (prev === msg.id ? null : msg.id));
+                }}
                 onTouchStart={startLongPress}
                 onTouchEnd={cancelLongPress}
                 onTouchMove={cancelLongPress}
                 onContextMenu={(e) => {
-                  if (!isMine) return;
                   e.preventDefault();
                   setActiveActionMsgId((prev) => (prev === msg.id ? null : msg.id));
                 }}
-                className={`group relative flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                className={`group relative flex flex-col ${isMine ? 'items-end' : 'items-start'} cursor-pointer`}
               >
                 <div className={`flex items-end gap-1.5 max-w-[88%] ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
                   {msg.mediaType === 'gift' ? (
@@ -1022,82 +1023,65 @@ export const InboxView: React.FC<InboxViewProps> = ({
                     </div>
                   )}
 
-                  {/* Quick Hover / Long-Press Permanent Delete (Trash) + Options for BOTH sent & received messages */}
-                  {!isEditing && (
+                  {/* WhatsApp-Style Tap / Long-Press Action Menu (Copy, Edit, Delete) */}
+                  {!isEditing && isMenuOpen && (
                     <div
-                      className={`flex items-center gap-1 shrink-0 transition-opacity ${
-                        isMenuOpen
-                          ? 'opacity-100'
-                          : 'opacity-80 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100'
-                      }`}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`absolute top-full ${
+                        isMine ? 'right-0' : 'left-0'
+                      } mt-1.5 rounded-2xl border border-white/15 bg-[#141A2D] shadow-2xl p-1.5 flex flex-col min-w-[150px] z-30 animate-in fade-in zoom-in-95 duration-150`}
                     >
-                      {onDeleteMessage && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteMessage(activeFriend.id, msg.id);
-                            setActiveActionMsgId(null);
-                          }}
-                          title="Birdəfəlik sil"
-                          aria-label="Birdəfəlik sil"
-                          className="w-7 h-7 rounded-full bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/40 text-rose-200 flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            void navigator.clipboard.writeText(msg.text || '');
+                            if (onNotify) onNotify('Kopyalandı', 'success');
+                          } catch {
+                            // ignore clipboard errors
+                          }
+                          setActiveActionMsgId(null);
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-xs font-bold text-slate-100 flex items-center gap-2 cursor-pointer transition-colors text-left"
+                      >
+                        <span className="text-sm">📋</span>
+                        <span>Kopyala</span>
+                      </button>
+
                       {isMine && msg.mediaType === 'text' && onEditMessage && (
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveActionMsgId((prev) => (prev === msg.id ? null : msg.id));
+                          onClick={() => {
+                            setEditingMsgId(msg.id);
+                            setEditingText(msg.text);
+                            setActiveActionMsgId(null);
                           }}
-                          aria-label="Mesaj əməliyyatları"
-                          className="w-6 h-6 rounded-full text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                          className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-xs font-bold text-amber-300 flex items-center gap-2 cursor-pointer transition-colors text-left"
                         >
-                          <MoreVertical className="w-3.5 h-3.5" />
+                          <Edit3 className="w-4 h-4" />
+                          <span>Redaktə et</span>
+                        </button>
+                      )}
+
+                      {onDeleteMessage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Show Delete confirmation / choice (Hamı üçün sil / Məndən sil)
+                            if (window.confirm('Bu mesajı silmək istədiyinizdən əminsiniz?')) {
+                              onDeleteMessage(activeFriend.id, msg.id);
+                            }
+                            setActiveActionMsgId(null);
+                          }}
+                          className="w-full px-3 py-2 rounded-xl hover:bg-rose-500/20 text-xs font-bold text-rose-300 flex items-center gap-2 cursor-pointer transition-colors text-left"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>Sil</span>
                         </button>
                       )}
                     </div>
                   )}
                 </div>
-
-                {/* Edit / Delete Popover */}
-                {isMine && isMenuOpen && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="mt-1 rounded-xl border border-white/15 bg-[#151C2F] shadow-xl p-1 flex items-center gap-1 z-20"
-                  >
-                    {msg.mediaType === 'text' && onEditMessage && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMsgId(msg.id);
-                          setEditingText(msg.text);
-                          setActiveActionMsgId(null);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-[11px] font-bold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                        <span>Redaktə et</span>
-                      </button>
-                    )}
-                    {onDeleteMessage && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteMessage(activeFriend.id, msg.id);
-                          setActiveActionMsgId(null);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg hover:bg-rose-500/20 text-[11px] font-bold text-rose-300 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Sil</span>
-                      </button>
-                    )}
-                  </div>
-                )}
 
                 <div className="flex items-center gap-1 mt-1 px-1 text-[10px] text-slate-500">
                   <span>{msg.createdAt}</span>
@@ -1120,7 +1104,10 @@ export const InboxView: React.FC<InboxViewProps> = ({
         )}
 
         {/* Bottom Composer: Mic + Image/Video (max 50MB) + Emoji + Gift + Input + Send */}
-        <footer className="px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#101626] shrink-0">
+        <footer
+          className="px-3 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] border-t border-white/10 bg-[#101626] shrink-0 transition-all duration-200"
+          style={{ paddingBottom: 'calc(max(16px, env(safe-area-inset-bottom)) + env(keyboard-inset-height, 0px))' }}
+        >
           {isChatBlocked ? (
             <div className="px-3 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/40 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-rose-200 flex items-center gap-1.5">
