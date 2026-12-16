@@ -1,4 +1,4 @@
-name: Build PulTok Android APK
+name: Build PulTok Official Release APK
 
 on:
   push:
@@ -61,25 +61,27 @@ jobs:
           convert public/pwa-512x512.png -resize 192x192 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           convert public/pwa-512x512.png -resize 192x192 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
 
-      - name: Build Debug APK
+      - name: Generate Official Keystore and Sign Release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../PulTok.apk
+          ./gradlew assembleRelease
+          keytool -genkeypair -v -keystore pultok-release.keystore -alias pultok -keyalg RSA -keysize 2048 -validity 10000 -storepass pultok2026 -keypass pultok2026 -dname "CN=PulTok Official, OU=PulTok, O=PulTok, L=Baku, S=Baku, C=AZ"
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | tail -n 1)/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-release-aligned.apk
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | tail -n 1)/apksigner sign --ks pultok-release.keystore --ks-pass pass:pultok2026 --key-pass pass:pultok2026 --out ../PulTok.apk app-release-aligned.apk
 
-      - name: Upload PulTok APK Artifact
+      - name: Upload PulTok Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: PulTok-Android-APK
+          name: PulTok-Official-Release-APK
           path: PulTok.apk
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: PulTok Android Tətbiqi
-          body: PulTok rəsmi Android tətbiqi (.apk) — birbaşa yükləmə.
+          name: PulTok Rəsmi Android Tətbiqi
+          body: PulTok rəsmi imzalanmış Android tətbiqi (.apk) — birbaşa yükləmə.
           files: PulTok.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
