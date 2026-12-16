@@ -73,7 +73,9 @@ export interface FeedPost {
   caption: string;
   mediaType: 'image' | 'video';
   mediaUrl: string;
+  posterUrl?: string;
   audioTitle: string;
+  originalAudioUrl?: string;
   likesCount: number;
   commentsCount: number;
   bookmarksCount: number;

@@ -5,7 +5,11 @@ import { AdminPanelModal } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { BottomNavBar } from './components/BottomNavBar';
-import { CreatePostModal, type CreatePostModalMode } from './components/CreatePostModal';
+import {
+  CreatePostModal,
+  type CreatePostModalMode,
+  type OriginalSoundPreset,
+} from './components/CreatePostModal';
 import { CreateRoomModal, type RoomCreateMode } from './components/CreateRoomModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GiftCelebrationOverlay } from './components/GiftCelebrationOverlay';
@@ -389,7 +393,15 @@ function mergeServerThreadsWithLocalPending(
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
-  const [focusPostId, setFocusPostId] = useState<string | null>(null);
+  const [focusPostId, setFocusPostId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const p = new URLSearchParams(window.location.search || '').get('post');
+      return p ? p.trim() : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Mandatory Auth State (starts null — no guest mode)
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -476,6 +488,8 @@ export default function App() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [createInitialMode, setCreateInitialMode] =
     useState<CreatePostModalMode>('post');
+  const [createInitialSound, setCreateInitialSound] =
+    useState<OriginalSoundPreset | null>(null);
   const [roomCreateMode, setRoomCreateMode] = useState<RoomCreateMode | null>(
     null
   );
@@ -4680,6 +4694,9 @@ export default function App() {
     caption: string;
     mediaType: 'image' | 'video';
     mediaUrl: string;
+    posterUrl?: string;
+    audioTitle?: string;
+    originalAudioUrl?: string;
   }): Promise<{ ok: boolean; error?: string }> => {
     if (!requireAuth('Paylaşım etmək üçün daxil olun') || !profile) {
       return { ok: false, error: 'Paylaşım etmək üçün daxil olmalısınız.' };
@@ -4713,6 +4730,15 @@ export default function App() {
       };
     }
 
+    const safePosterUrl = payload.posterUrl
+      ? sanitizeSafeUrl(payload.posterUrl, false) || undefined
+      : undefined;
+    const safeOriginalAudioUrl = payload.originalAudioUrl
+      ? sanitizeSafeUrl(payload.originalAudioUrl, false) || undefined
+      : payload.mediaType === 'video'
+      ? safeUrl
+      : undefined;
+
     const newPost: FeedPost = {
       id: `post_${Date.now()}`,
       authorId: profile.id,
@@ -4722,7 +4748,10 @@ export default function App() {
       caption: moderatedCaption,
       mediaType: payload.mediaType,
       mediaUrl: safeUrl,
-      audioTitle: 'Orijinal Səs · PulTok',
+      posterUrl: safePosterUrl,
+      audioTitle:
+        (payload.audioTitle || '').trim() || `Orijinal Səs - @${profile.username}`,
+      originalAudioUrl: safeOriginalAudioUrl,
       likesCount: 0,
       commentsCount: 0,
       bookmarksCount: 0,
@@ -5689,7 +5718,14 @@ export default function App() {
               initialPostId={focusPostId}
               onOpenCreateStory={() => {
                 if (!requireAuth('Status paylaşmaq üçün daxil olun')) return;
+                setCreateInitialSound(null);
                 setCreateInitialMode('story');
+                setIsCreateOpen(true);
+              }}
+              onUseOriginalSound={(sound) => {
+                if (!requireAuth('Bu səslə video paylaşmaq üçün daxil olun')) return;
+                setCreateInitialMode('post');
+                setCreateInitialSound(sound);
                 setIsCreateOpen(true);
               }}
               onToggleLike={handleToggleLike}
@@ -6102,14 +6138,21 @@ export default function App() {
       {/* Center "+" TikTok/Reels Create Post & Status Modal */}
       <ErrorBoundary
         fallbackTitle="Paylaşım pəncərəsi bağlandı"
-        onReset={() => setIsCreateOpen(false)}
+        onReset={() => {
+          setIsCreateOpen(false);
+          setCreateInitialSound(null);
+        }}
       >
         <CreatePostModal
           isOpen={isCreateOpen && Boolean(profile)}
           initialMode={createInitialMode}
+          initialSound={createInitialSound}
           currentUserId={profile?.id}
           myActiveStoriesCount24h={safeStories.filter((s) => s.userId === profile?.id).length}
-          onClose={() => setIsCreateOpen(false)}
+          onClose={() => {
+            setIsCreateOpen(false);
+            setCreateInitialSound(null);
+          }}
           onPublishPost={handlePublishPostFromModal}
           onPublishStory={handlePublishStoryFromModal}
           onStartLiveStream={handleStartLiveStream}

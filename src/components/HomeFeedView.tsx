@@ -15,10 +15,10 @@ import {
   Megaphone,
   MessageCircle,
   Mic,
-  Music2,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Send,
   Share2,
   Smartphone,
@@ -39,6 +39,7 @@ import { ASSETS } from '../data/seedData';
 import { getApkDownloadUrl, isApkOrStandalone } from '../lib/apkMode';
 import { uploadVoiceMessageToChatMedia } from '../lib/supabaseSync';
 import { ApkDownloadButton } from './ApkDownloadButton';
+import type { OriginalSoundPreset } from './CreatePostModal';
 import { EmojiPicker } from './EmojiPicker';
 
 const COMMENT_GIFS: Array<{ id: string; label: string; tags: string; url: string }> = [
@@ -90,6 +91,7 @@ interface HomeFeedViewProps {
   onOpenAuthPrompt?: () => void;
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onOpenCreatorChat: (authorId: string) => void;
+  onUseOriginalSound?: (sound: OriginalSoundPreset) => void;
 }
 
 function formatCompactCount(num: number): string {
@@ -128,6 +130,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onOpenAuthPrompt,
   onOpenPublicProfile,
   onOpenCreatorChat,
+  onUseOriginalSound,
 }) => {
   const [feedFilter, setFeedFilter] = useState<'for_you' | 'following'>('for_you');
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -623,33 +626,88 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     }
   };
 
-  const handleCopyPostLink = (post: FeedPost) => {
-    const url = `${window.location.origin}/?post=${post.id}`;
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url).catch(() => {});
+  const buildPostShareUrl = (post: FeedPost) =>
+    `${window.location.origin}/?post=${encodeURIComponent(post.id)}`;
+
+  const copyTextSafely = async (value: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {
+      // Fallback below
     }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return copied;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyPostLink = (post: FeedPost) => {
+    const url = buildPostShareUrl(post);
+    void copyTextSafely(url);
     setCopiedLink(true);
     onSharePost(post.id);
-    window.setTimeout(() => setCopiedLink(false), 2000);
+    window.setTimeout(() => setCopiedLink(false), 2400);
   };
 
   const handleSystemShare = async (post: FeedPost) => {
-    const url = `${window.location.origin}/?post=${post.id}`;
+    const url = buildPostShareUrl(post);
+    const shareText = post.caption
+      ? `PulTok-da bu paylaşıma bax (@${post.authorUsername}): ${post.caption}`
+      : `PulTok-da @${post.authorUsername} paylaşımına bax`;
     onSharePost(post.id);
-    if (navigator.share) {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `PulTok · @${post.authorUsername}`,
-          text: post.caption,
+          title: 'PulTok',
+          text: shareText,
           url,
         });
+        setShareMenuPost(null);
+        return;
       } catch {
-        // User canceled native share
+        // User cancelled or native share failed
+        return;
       }
-    } else if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(url).catch(() => {});
     }
-    setShareMenuPost(null);
+    await copyTextSafely(url);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2400);
+  };
+
+  const resolveSoundLabel = (post: FeedPost) => {
+    const raw = (post.audioTitle || '').trim();
+    if (!raw || raw === 'Orijinal Səs' || raw === 'Orijinal Səs · PulTok') {
+      return `Orijinal Səs - @${post.authorUsername}`;
+    }
+    return raw;
+  };
+
+  const handleUsePostSound = (post: FeedPost) => {
+    const soundUrl =
+      post.originalAudioUrl || (post.mediaType === 'video' ? post.mediaUrl : '');
+    if (!soundUrl) return;
+    if (isGuest && onOpenAuthPrompt) {
+      onOpenAuthPrompt();
+      return;
+    }
+    onUseOriginalSound?.({
+      audioUrl: soundUrl,
+      audioTitle: resolveSoundLabel(post),
+      sourceAuthorUsername: post.authorUsername,
+    });
   };
 
   const handleNextStory = () => {
@@ -748,17 +806,17 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex flex-col items-center">
       {/* Top Floating Feed Switcher + APK + Wallet / Login Pill */}
       <div
-        className={`absolute top-0 left-0 right-0 z-20 px-3 sm:px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none ${
+        className={`absolute top-0 left-0 right-0 z-30 px-2.5 sm:px-4 pb-3 flex items-center justify-between gap-1.5 sm:gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent pointer-events-none ${
           showBrowserApkBanner ? 'pt-2.5' : 'pt-[max(12px,env(safe-area-inset-top))]'
         }`}
       >
-        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
           {onOpenNotifications && !isGuest && (
             <button
               type="button"
               onClick={onOpenNotifications}
               aria-label="Bildirişlər"
-              className="md:hidden relative min-w-[36px] min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+              className="md:hidden relative min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
             >
               <Bell className="w-4 h-4 text-amber-300" />
               {unreadNotificationsCount > 0 && (
@@ -768,16 +826,16 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               )}
             </button>
           )}
-          {!hideAds && (
+          {!hideAds && !isApkOrStandalone() && (
             <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} />
           )}
         </div>
 
-        <div className="flex items-center gap-4 sm:gap-5 pointer-events-auto mx-auto md:mx-0">
+        <div className="flex items-center gap-2.5 sm:gap-5 pointer-events-auto mx-auto md:mx-0 min-w-0">
           <button
             type="button"
             onClick={() => setFeedFilter('following')}
-            className={`relative py-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative py-1.5 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
               feedFilter === 'following' ? 'text-white' : 'text-white/60 hover:text-white/85'
             }`}
           >
@@ -790,7 +848,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           <button
             type="button"
             onClick={() => setFeedFilter('for_you')}
-            className={`relative py-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`relative py-1.5 text-[11px] sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
               feedFilter === 'for_you' ? 'text-white' : 'text-white/60 hover:text-white/85'
             }`}
           >
@@ -805,7 +863,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           <button
             type="button"
             onClick={onOpenAuthPrompt}
-            className="pointer-events-auto min-h-[36px] px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg shrink-0"
+            className="pointer-events-auto min-h-[34px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg shrink-0"
           >
             <LogIn className="w-3.5 h-3.5" />
             <span>Daxil Ol</span>
@@ -814,7 +872,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           <button
             type="button"
             onClick={onOpenWallet}
-            className="pointer-events-auto min-h-[36px] px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
+            className="pointer-events-auto min-h-[34px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
           >
             <span className="inline-flex items-center gap-1 text-amber-300">
               <span>🪙</span>
@@ -959,6 +1017,13 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
             const isPaused = Boolean(pausedPostIds[post.id]);
             const isExpanded = Boolean(expandedCaptionIds[post.id]);
             const postComments = Array.isArray(post.comments) ? post.comments : [];
+            const hasAttachedOriginalAudio = Boolean(
+              post.originalAudioUrl && post.originalAudioUrl !== post.mediaUrl
+            );
+            const canUseSound = Boolean(
+              post.originalAudioUrl || post.mediaType === 'video'
+            );
+            const soundLabel = resolveSoundLabel(post);
 
             return (
               <React.Fragment key={post.id}>
@@ -970,15 +1035,18 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                   {/* Theatre container */}
                   <div
                     onClick={() => handleMediaTap(post)}
-                    className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-[#0D1322] cursor-pointer select-none shadow-2xl"
+                    className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-black cursor-pointer select-none shadow-2xl"
                   >
                     {post.mediaType === 'video' ? (
                       <VideoSlide
                         src={post.mediaUrl}
+                        posterUrl={post.posterUrl}
+                        fallbackPosterUrl={post.authorAvatarUrl || ASSETS.coverBaku}
                         isActive={isActiveSlide}
                         isFeedPaused={effectiveFeedPaused}
                         isPaused={isPaused}
                         isMuted={isMuted}
+                        forceMuted={hasAttachedOriginalAudio}
                         onAutoplayMutedFallback={() => setIsMuted(true)}
                       />
                     ) : (
@@ -986,7 +1054,18 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         src={post.mediaUrl}
                         alt={post.caption}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover bg-black"
+                      />
+                    )}
+
+                    {hasAttachedOriginalAudio && post.originalAudioUrl && (
+                      <SyncedAudioTrack
+                        src={post.originalAudioUrl}
+                        isActive={isActiveSlide}
+                        isFeedPaused={effectiveFeedPaused}
+                        isPaused={isPaused}
+                        isMuted={isMuted}
+                        onAutoplayMutedFallback={() => setIsMuted(true)}
                       />
                     )}
 
@@ -1032,8 +1111,8 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                       </div>
                     )}
 
-                    {/* Sound Toggle Button for Video */}
-                    {post.mediaType === 'video' && (
+                    {/* Sound Toggle Button for Video or Photo with Original Sound */}
+                    {(post.mediaType === 'video' || hasAttachedOriginalAudio) && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1041,7 +1120,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                           setIsMuted((prev) => !prev);
                         }}
                         aria-label={isMuted ? 'Səsi aç' : 'Səsi bağla'}
-                        className={`absolute top-16 right-3 z-20 min-w-[40px] h-10 px-2.5 rounded-full backdrop-blur-md border text-white flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`absolute top-[146px] sm:top-[154px] left-3 z-20 min-w-[36px] h-8 sm:h-9 px-2.5 rounded-full backdrop-blur-md border text-white flex items-center justify-center gap-1.5 cursor-pointer ${
                           isMuted
                             ? 'bg-rose-500/80 border-rose-300/60 animate-pulse'
                             : 'bg-black/45 border-white/15'
@@ -1058,17 +1137,17 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                       </button>
                     )}
 
-                    {/* Right Vertical Action Bar */}
+                    {/* Right Vertical Action Bar (positioned cleanly below header/coin balance & stories) */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute right-3 bottom-[calc(88px+env(safe-area-inset-bottom))] md:bottom-8 z-20 flex flex-col items-center gap-4"
+                      className="absolute right-2 sm:right-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:bottom-5 z-20 flex flex-col items-center gap-1.5 sm:gap-2.5"
                     >
                       {/* Creator Avatar + Follow (+) */}
-                      <div className="relative mb-1">
+                      <div className="relative mb-0.5 sm:mb-1">
                         <button
                           type="button"
                           onClick={() => openCreatorProfile(post.authorId, post.authorName)}
-                          className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-rose-500 cursor-pointer block"
+                          className="w-10 h-10 sm:w-12 sm:h-12 rounded-full p-0.5 bg-gradient-to-tr from-amber-400 to-rose-500 cursor-pointer block"
                           aria-label={`${post.authorName} profilinə bax`}
                         >
                           <img
@@ -1082,16 +1161,16 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                           type="button"
                           onClick={() => onToggleFollow(post.authorId, post.authorName)}
                           aria-label={isFollowing ? 'İzlənilir' : 'İzlə'}
-                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full flex items-center justify-center border-2 border-black shadow cursor-pointer transition-colors ${
+                          className={`absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center border-2 border-black shadow cursor-pointer transition-colors ${
                             isFollowing
                               ? 'bg-emerald-500 text-white'
                               : 'bg-rose-500 text-white hover:bg-rose-400'
                           }`}
                         >
                           {isFollowing ? (
-                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            <Check className="w-3 h-3 stroke-[3]" />
                           ) : (
-                            <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                            <Plus className="w-3 h-3 stroke-[3]" />
                           )}
                         </button>
                       </div>
@@ -1100,18 +1179,18 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleLike(post.id)}
-                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                        className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                       >
-                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                        <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
                           <Heart
-                            className={`w-7 h-7 transition-colors ${
+                            className={`w-5 h-5 sm:w-7 sm:h-7 transition-colors ${
                               post.isLiked
                                 ? 'text-rose-500 fill-rose-500'
                                 : 'text-white'
                             }`}
                           />
                         </span>
-                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white tabular-nums drop-shadow leading-none">
                           {formatCompactCount(post.likesCount)}
                         </span>
                       </button>
@@ -1120,12 +1199,12 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveCommentPostId(post.id)}
-                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                        className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                       >
-                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                          <MessageCircle className="w-7 h-7 text-white" />
+                        <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
+                          <MessageCircle className="w-5 h-5 sm:w-7 sm:h-7 text-white" />
                         </span>
-                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white tabular-nums drop-shadow leading-none">
                           {formatCompactCount(postComments.length)}
                         </span>
                       </button>
@@ -1134,18 +1213,18 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleBookmark(post.id)}
-                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                        className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                       >
-                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
+                        <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
                           <Bookmark
-                            className={`w-7 h-7 transition-colors ${
+                            className={`w-5 h-5 sm:w-7 sm:h-7 transition-colors ${
                               post.isBookmarked
                                 ? 'text-amber-400 fill-amber-400'
                                 : 'text-white'
                             }`}
                           />
                         </span>
-                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white tabular-nums drop-shadow leading-none">
                           {formatCompactCount(post.bookmarksCount)}
                         </span>
                       </button>
@@ -1158,12 +1237,12 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                           setCopiedLink(false);
                           setShareMenuPost(post);
                         }}
-                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                        className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                       >
-                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center">
-                          <Share2 className="w-6 h-6 text-white" />
+                        <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
+                          <Share2 className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                         </span>
-                        <span className="text-[11px] font-bold text-white tabular-nums drop-shadow">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white tabular-nums drop-shadow leading-none">
                           {formatCompactCount(post.sharesCount)}
                         </span>
                       </button>
@@ -1174,16 +1253,16 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         disabled={downloadingPostId === post.id}
                         onClick={() => handleDownloadMedia(post)}
                         aria-label="Yüklə"
-                        className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-90 transition-transform disabled:opacity-60"
+                        className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform disabled:opacity-60"
                       >
-                        <span className="w-11 h-11 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 transition-colors">
+                        <span className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center hover:bg-white/15 transition-colors">
                           {downloadingPostId === post.id ? (
-                            <Loader2 className="w-6 h-6 text-amber-300 animate-spin" />
+                            <Loader2 className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300 animate-spin" />
                           ) : (
-                            <Download className="w-6 h-6 text-white" />
+                            <Download className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                           )}
                         </span>
-                        <span className="text-[11px] font-bold text-white drop-shadow">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white drop-shadow leading-none">
                           {downloadingPostId === post.id ? 'Yüklənir' : 'Yüklə'}
                         </span>
                       </button>
@@ -1194,21 +1273,28 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                           type="button"
                           onClick={() => setReportTargetPost(post)}
                           aria-label="Paylaşımdan şikayət et"
-                          className="min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                          className="min-w-[38px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                         >
-                          <span className="w-10 h-10 rounded-full bg-black/35 backdrop-blur-sm flex items-center justify-center hover:bg-rose-500/35 transition-colors">
-                            <Flag className="w-5 h-5 text-white/90" />
+                          <span className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center hover:bg-rose-500/35 transition-colors">
+                            <Flag className="w-4 h-4 sm:w-5 sm:h-5 text-white/90" />
                           </span>
-                          <span className="text-[10px] font-bold text-white/85 drop-shadow">
+                          <span className="text-[9px] sm:text-[10px] font-bold text-white/85 drop-shadow leading-none">
                             Şikayət
                           </span>
                         </button>
                       )}
 
-                      {/* Spinning Music Disc Icon */}
-                      <div className="mt-1 w-11 h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-700 to-zinc-900 border-2 border-white/25 flex items-center justify-center shadow-lg animate-[spin_5s_linear_infinite]">
-                        <Disc3 className="w-6 h-6 text-amber-300" />
-                      </div>
+                      {/* Spinning Music Disc Icon (Click to use this original sound) */}
+                      <button
+                        type="button"
+                        onClick={() => handleUsePostSound(post)}
+                        disabled={!canUseSound}
+                        aria-label="Bu səsi istifadə et"
+                        title={canUseSound ? 'Bu səslə video paylaş' : soundLabel}
+                        className="mt-0.5 w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-gradient-to-tr from-zinc-900 via-zinc-700 to-zinc-900 border-2 border-amber-300/45 flex items-center justify-center shadow-lg animate-[spin_5s_linear_infinite] cursor-pointer disabled:opacity-60 disabled:cursor-default hover:scale-105 transition-transform"
+                      >
+                        <Disc3 className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" />
+                      </button>
                     </div>
 
                     {/* Bottom Left Author, Caption & Audio Info */}
@@ -1241,10 +1327,22 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                         {post.caption}
                       </p>
 
-                      <div className="flex items-center gap-2 text-xs text-white/90 pt-0.5">
-                        <Music2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                        <span className="truncate font-medium">{post.audioTitle}</span>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleUsePostSound(post)}
+                        disabled={!canUseSound}
+                        className="inline-flex max-w-full items-center gap-2 rounded-full bg-black/50 hover:bg-black/70 border border-white/15 px-2.5 py-1 text-xs text-white/95 backdrop-blur-sm transition-colors cursor-pointer disabled:opacity-75 disabled:cursor-default"
+                      >
+                        <Disc3 className="w-3.5 h-3.5 text-amber-300 shrink-0 animate-[spin_4s_linear_infinite]" />
+                        <span className="truncate font-semibold">
+                          🎵 {soundLabel}
+                        </span>
+                        {canUseSound && (
+                          <span className="text-[10px] font-extrabold text-amber-300 shrink-0">
+                            · İstifadə et
+                          </span>
+                        )}
+                      </button>
                     </div>
                   </div>
                 </article>
@@ -1329,35 +1427,69 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               )}
             </div>
 
-            {/* Quick Share Actions */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => handleCopyPostLink(shareMenuPost)}
-                className="min-h-[46px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {copiedLink ? (
-                  <>
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    <span>Kopyalandı!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4 text-amber-300" />
-                    <span>Linki kopyala</span>
-                  </>
-                )}
-              </button>
+            {/* 4 External & System Share Buttons */}
+            {(() => {
+              const shareUrl = buildPostShareUrl(shareMenuPost);
+              const whatsappHref = `https://api.whatsapp.com/send?text=${encodeURIComponent(
+                `PulTok-da bu paylaşıma bax: ${shareUrl}`
+              )}`;
+              const telegramHref = `https://t.me/share/url?url=${encodeURIComponent(
+                shareUrl
+              )}&text=${encodeURIComponent('PulTok-da buna bax')}`;
 
-              <button
-                type="button"
-                onClick={() => void handleSystemShare(shareMenuPost)}
-                className="min-h-[46px] rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>Xarici Paylaş</span>
-              </button>
-            </div>
+              return (
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <a
+                    href={whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onSharePost(shareMenuPost.id)}
+                    className="min-h-[48px] px-3 rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="truncate">WhatsApp-da Paylaş</span>
+                  </a>
+
+                  <a
+                    href={telegramHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onSharePost(shareMenuPost.id)}
+                    className="min-h-[48px] px-3 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-extrabold text-sky-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Send className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span className="truncate">Telegram-da Paylaş</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPostLink(shareMenuPost)}
+                    className="min-h-[48px] px-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-extrabold text-white flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    {copiedLink ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span className="text-emerald-300 truncate">Link kopyalandı!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span className="truncate">Linki Kopyala</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSystemShare(shareMenuPost)}
+                    className="min-h-[48px] px-2.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 hover:brightness-105 text-slate-950 text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all text-center leading-tight"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>Digər Tətbiqlər (Telefon Menyusu)</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {onReportPost && (
               <button
@@ -1782,13 +1914,26 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
             {/* Media rendering */}
             {activeStoryViewer.mediaType === 'video' ||
-            activeStoryViewer.mediaUrl?.match(/\.(mp4|webm|mov)(\?.*)?$/i) ? (
+            activeStoryViewer.mediaUrl?.match(/\.(mp4|webm|mov|mkv|m4v)(\?.*)?$/i) ? (
               <video
                 src={activeStoryViewer.mediaUrl}
                 autoPlay
                 playsInline
+                preload="auto"
+                crossOrigin="anonymous"
                 loop
-                className="w-full h-full max-h-[75dvh] object-contain"
+                {...({
+                  'webkit-playsinline': 'true',
+                } as React.VideoHTMLAttributes<HTMLVideoElement>)}
+                onError={(e) => {
+                  const el = e.currentTarget;
+                  if (el.getAttribute('crossorigin')) {
+                    el.removeAttribute('crossorigin');
+                    el.load();
+                    void el.play().catch(() => {});
+                  }
+                }}
+                className="w-full h-full max-h-[75dvh] object-contain bg-black"
               />
             ) : activeStoryViewer.mediaUrl ? (
               <img
@@ -1866,17 +2011,52 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
 const VideoSlide: React.FC<{
   src: string;
+  posterUrl?: string;
+  fallbackPosterUrl?: string;
   isActive: boolean;
   isFeedPaused: boolean;
   isPaused: boolean;
   isMuted: boolean;
+  forceMuted?: boolean;
   onAutoplayMutedFallback: () => void;
-}> = ({ src, isActive, isFeedPaused, isPaused, isMuted, onAutoplayMutedFallback }) => {
+}> = ({
+  src,
+  posterUrl,
+  fallbackPosterUrl,
+  isActive,
+  isFeedPaused,
+  isPaused,
+  isMuted,
+  forceMuted = false,
+  onAutoplayMutedFallback,
+}) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [useCrossOrigin, setUseCrossOrigin] = useState(true);
+  const [retryCount, setRetryCount] = useState(0);
+  const [codecFallback, setCodecFallback] = useState(false);
+  const [capturedPoster, setCapturedPoster] = useState<string | undefined>(
+    undefined
+  );
+
+  useEffect(() => {
+    setUseCrossOrigin(true);
+    setRetryCount(0);
+    setCodecFallback(false);
+    setCapturedPoster(undefined);
+  }, [src]);
 
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
+    vid.setAttribute('playsinline', 'true');
+    vid.setAttribute('webkit-playsinline', 'true');
+  }, [src, useCrossOrigin, codecFallback]);
+
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || codecFallback) return;
+
+    const effectiveMuted = forceMuted || isMuted;
 
     if (!isActive) {
       vid.pause();
@@ -1895,7 +2075,7 @@ const VideoSlide: React.FC<{
       return;
     }
 
-    vid.muted = isMuted;
+    vid.muted = effectiveMuted;
     vid.play().catch(() => {
       // Browsers may block unmuted autoplay before first interaction
       if (!vid.muted) {
@@ -1904,17 +2084,177 @@ const VideoSlide: React.FC<{
         void vid.play().catch(() => {});
       }
     });
-  }, [isActive, isFeedPaused, isPaused, isMuted, onAutoplayMutedFallback]);
+  }, [
+    isActive,
+    isFeedPaused,
+    isPaused,
+    isMuted,
+    forceMuted,
+    codecFallback,
+    useCrossOrigin,
+    onAutoplayMutedFallback,
+  ]);
+
+  const effectivePoster = posterUrl || capturedPoster || fallbackPosterUrl;
+
+  const handleLoadedData = () => {
+    if (posterUrl || capturedPoster) return;
+    const vid = videoRef.current;
+    if (!vid || !vid.videoWidth || !vid.videoHeight) return;
+    try {
+      const maxW = 480;
+      const scale = vid.videoWidth > maxW ? maxW / vid.videoWidth : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(vid.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(vid.videoHeight * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+      setCapturedPoster(canvas.toDataURL('image/jpeg', 0.72));
+    } catch {
+      // Cross-origin canvas tainting is expected for third-party CDNs without CORS
+    }
+  };
+
+  const handleVideoError = () => {
+    const vid = videoRef.current;
+    if (useCrossOrigin) {
+      setUseCrossOrigin(false);
+      window.setTimeout(() => {
+        try {
+          vid?.load();
+          if (isActive && !isFeedPaused && !isPaused) {
+            void vid?.play().catch(() => {});
+          }
+        } catch {
+          // Ignore reload error
+        }
+      }, 150);
+      return;
+    }
+
+    if (retryCount < 2) {
+      const nextRetry = retryCount + 1;
+      setRetryCount(nextRetry);
+      window.setTimeout(() => {
+        try {
+          vid?.load();
+          if (isActive && !isFeedPaused && !isPaused) {
+            void vid?.play().catch(() => {});
+          }
+        } catch {
+          // Ignore reload error
+        }
+      }, 450 * nextRetry);
+      return;
+    }
+
+    setCodecFallback(true);
+  };
+
+  if (codecFallback) {
+    return (
+      <div className="relative w-full h-full bg-black">
+        <img
+          src={effectivePoster || ASSETS.coverBaku}
+          alt="Video önizləmə"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover bg-black"
+        />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setCodecFallback(false);
+            setRetryCount(0);
+            setUseCrossOrigin(true);
+          }}
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-4 py-2 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
+          <span>Videonu yenidən yüklə</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <video
       ref={videoRef}
       src={src}
+      poster={effectivePoster}
       loop
       playsInline
-      preload={isActive ? 'auto' : 'metadata'}
-      muted={!isActive || isFeedPaused || isPaused || isMuted}
-      className="w-full h-full object-cover"
+      preload="auto"
+      crossOrigin={useCrossOrigin ? 'anonymous' : undefined}
+      muted={forceMuted || !isActive || isFeedPaused || isPaused || isMuted}
+      onLoadedData={handleLoadedData}
+      onError={handleVideoError}
+      {...({
+        'webkit-playsinline': 'true',
+      } as React.VideoHTMLAttributes<HTMLVideoElement>)}
+      className="w-full h-full object-cover bg-black"
+    />
+  );
+};
+
+const SyncedAudioTrack: React.FC<{
+  src: string;
+  isActive: boolean;
+  isFeedPaused: boolean;
+  isPaused: boolean;
+  isMuted: boolean;
+  onAutoplayMutedFallback: () => void;
+}> = ({ src, isActive, isFeedPaused, isPaused, isMuted, onAutoplayMutedFallback }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [useCrossOrigin, setUseCrossOrigin] = useState(true);
+
+  useEffect(() => {
+    setUseCrossOrigin(true);
+  }, [src]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (!isActive) {
+      audio.pause();
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore seek error
+      }
+      audio.muted = true;
+      return;
+    }
+
+    if (isFeedPaused || isPaused || isMuted) {
+      audio.pause();
+      audio.muted = true;
+      return;
+    }
+
+    audio.muted = false;
+    audio.play().catch(() => {
+      audio.muted = true;
+      onAutoplayMutedFallback();
+    });
+  }, [isActive, isFeedPaused, isPaused, isMuted, useCrossOrigin, onAutoplayMutedFallback]);
+
+  return (
+    <audio
+      ref={audioRef}
+      src={src}
+      loop
+      playsInline
+      preload="auto"
+      crossOrigin={useCrossOrigin ? 'anonymous' : undefined}
+      onError={() => {
+        if (useCrossOrigin) {
+          setUseCrossOrigin(false);
+        }
+      }}
+      className="hidden"
     />
   );
 };

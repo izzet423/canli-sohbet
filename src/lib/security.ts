@@ -566,14 +566,14 @@ export async function inspectMediaFileForNsfw(
   const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
   const isImage =
     file.type.startsWith('image/') ||
-    (!file.type && ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext));
+    ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif'].includes(ext);
   const isVideo =
     file.type.startsWith('video/') ||
-    (!file.type && ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv'].includes(ext));
+    ['mp4', 'webm', 'mov', 'm4v', 'avi', 'mkv', '3gp'].includes(ext);
   const isAudio =
     Boolean(options?.allowAudio) &&
     (file.type.startsWith('audio/') ||
-      (!file.type && ['webm', 'mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(ext)));
+      ['webm', 'mp3', 'm4a', 'aac', 'ogg', 'wav'].includes(ext));
   if (!isImage && !isVideo && !isAudio) {
     return {
       safe: false,

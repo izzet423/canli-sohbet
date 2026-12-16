@@ -243,7 +243,11 @@ export function mapPostFromRow(
     caption: String(row.caption || ''),
     mediaType: row.media_type === 'video' ? 'video' : 'image',
     mediaUrl: String(row.media_url || ASSETS.coverBaku),
+    posterUrl: row.poster_url ? sanitizeSafeUrl(String(row.poster_url)) || undefined : undefined,
     audioTitle: String(row.audio_title || 'Orijinal Səs'),
+    originalAudioUrl: row.original_audio_url
+      ? sanitizeSafeUrl(String(row.original_audio_url)) || undefined
+      : undefined,
     likesCount: Number(row.likes_count ?? 0),
     commentsCount: Number(row.comments_count ?? comments.length),
     bookmarksCount: Number(row.bookmarks_count ?? 0),
@@ -266,7 +270,11 @@ export function mapPostToRow(post: FeedPost) {
     caption: sanitizeText(post.caption, 800),
     media_type: post.mediaType,
     media_url: sanitizeSafeUrl(post.mediaUrl) || ASSETS.coverBaku,
+    poster_url: post.posterUrl ? sanitizeSafeUrl(post.posterUrl) || null : null,
     audio_title: sanitizeText(post.audioTitle, 120) || 'Orijinal Səs',
+    original_audio_url: post.originalAudioUrl
+      ? sanitizeSafeUrl(post.originalAudioUrl) || null
+      : null,
     likes_count: post.likesCount,
     liked_by: post.likedByIds || [],
     comments_count: post.comments.length,
@@ -835,10 +843,30 @@ export async function syncUpsertPost(
       error: 'Supabase bağlantısı konfiqurasiya edilməyib (VITE_SUPABASE_URL / ANON_KEY).',
     };
   }
+  const row = mapPostToRow(post);
   const { error } = await supabase
     .from('posts')
-    .upsert(mapPostToRow(post), { onConflict: 'id' });
+    .upsert(row, { onConflict: 'id' });
   if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (
+      msg.includes('column') ||
+      msg.includes('schema cache') ||
+      error.code === '42703' ||
+      error.code === 'PGRST204'
+    ) {
+      const {
+        original_audio_url: _omitAudio,
+        poster_url: _omitPoster,
+        ...legacyRow
+      } = row;
+      const { error: fallbackError } = await supabase
+        .from('posts')
+        .upsert(legacyRow, { onConflict: 'id' });
+      if (!fallbackError) return { ok: true };
+      reportSupabaseError(fallbackError, 'posts.upsert');
+      return { ok: false, error: formatSupabaseErrorText(fallbackError) };
+    }
     reportSupabaseError(error, 'posts.upsert');
     return { ok: false, error: formatSupabaseErrorText(error) };
   }

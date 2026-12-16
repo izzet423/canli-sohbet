@@ -36,7 +36,9 @@ create table if not exists public.posts (
   caption text not null,
   media_type text not null default 'image',
   media_url text not null,
+  poster_url text,
   audio_title text default 'Orijinal Səs',
+  original_audio_url text,
   likes_count integer default 0,
   liked_by jsonb default '[]'::jsonb,
   comments_count integer default 0,
@@ -46,6 +48,9 @@ create table if not exists public.posts (
   created_at_label text default 'İndi',
   created_at timestamptz default now()
 );
+
+alter table public.posts add column if not exists poster_url text;
+alter table public.posts add column if not exists original_audio_url text;
 
 create table if not exists public.follows (
   id text primary key, -- follower_id:following_id

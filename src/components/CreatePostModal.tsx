@@ -2,11 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Disc3,
   ImagePlus,
   Loader2,
   Mic,
+  Music2,
+  Pause,
+  Play,
   Radio,
   Video,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
@@ -18,6 +23,119 @@ import {
 import { uploadMediaToR2 } from '../lib/supabaseSync';
 
 export type CreatePostModalMode = 'post' | 'story' | 'live';
+
+export interface OriginalSoundPreset {
+  audioUrl: string;
+  audioTitle: string;
+  sourceAuthorUsername?: string;
+}
+
+function captureVideoPosterFile(file: File): Promise<File | null> {
+  return new Promise((resolve) => {
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      let settled = false;
+      const finish = (poster: File | null) => {
+        if (settled) return;
+        settled = true;
+        video.removeAttribute('src');
+        video.load();
+        URL.revokeObjectURL(objectUrl);
+        resolve(poster);
+      };
+      const timer = window.setTimeout(() => finish(null), 4500);
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = objectUrl;
+      video.onloadeddata = () => {
+        try {
+          if (video.currentTime === 0 && video.duration > 0.2) {
+            video.currentTime = 0.1;
+            return;
+          }
+          const maxW = 540;
+          const vw = video.videoWidth || 540;
+          const vh = video.videoHeight || 960;
+          const scale = vw > maxW ? maxW / vw : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(vw * scale));
+          canvas.height = Math.max(1, Math.round(vh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            window.clearTimeout(timer);
+            finish(null);
+            return;
+          }
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (blob) => {
+              window.clearTimeout(timer);
+              if (!blob) {
+                finish(null);
+                return;
+              }
+              finish(
+                new File([blob], `poster_${Date.now()}.jpg`, {
+                  type: 'image/jpeg',
+                })
+              );
+            },
+            'image/jpeg',
+            0.78
+          );
+        } catch {
+          window.clearTimeout(timer);
+          finish(null);
+        }
+      };
+      video.onseeked = () => {
+        try {
+          const maxW = 540;
+          const vw = video.videoWidth || 540;
+          const vh = video.videoHeight || 960;
+          const scale = vw > maxW ? maxW / vw : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(vw * scale));
+          canvas.height = Math.max(1, Math.round(vh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            window.clearTimeout(timer);
+            finish(null);
+            return;
+          }
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(
+            (blob) => {
+              window.clearTimeout(timer);
+              if (!blob) {
+                finish(null);
+                return;
+              }
+              finish(
+                new File([blob], `poster_${Date.now()}.jpg`, {
+                  type: 'image/jpeg',
+                })
+              );
+            },
+            'image/jpeg',
+            0.78
+          );
+        } catch {
+          window.clearTimeout(timer);
+          finish(null);
+        }
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        finish(null);
+      };
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 function readVideoDurationSeconds(file: File): Promise<number> {
   return new Promise((resolve) => {
@@ -49,6 +167,7 @@ function readVideoDurationSeconds(file: File): Promise<number> {
 interface CreatePostModalProps {
   isOpen: boolean;
   initialMode?: CreatePostModalMode;
+  initialSound?: OriginalSoundPreset | null;
   currentUserId?: string;
   myActiveStoriesCount24h?: number;
   onClose: () => void;
@@ -56,6 +175,9 @@ interface CreatePostModalProps {
     caption: string;
     mediaType: 'image' | 'video';
     mediaUrl: string;
+    posterUrl?: string;
+    audioTitle?: string;
+    originalAudioUrl?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   onPublishStory: (payload: {
     noteText: string;
@@ -73,6 +195,7 @@ interface CreatePostModalProps {
 export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   isOpen,
   initialMode = 'post',
+  initialSound = null,
   currentUserId,
   myActiveStoriesCount24h = 0,
   onClose,
@@ -83,6 +206,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   onValidateText,
 }) => {
   const [mode, setMode] = useState<CreatePostModalMode>(initialMode);
+  const [selectedSound, setSelectedSound] =
+    useState<OriginalSoundPreset | null>(initialSound);
+  const [isSoundPreviewPlaying, setIsSoundPreviewPlaying] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<'image' | 'video'>('image');
@@ -93,10 +219,13 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [technicalError, setTechnicalError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const soundAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setMode(initialMode);
+      setMode(initialSound ? 'post' : initialMode);
+      setSelectedSound(initialSound || null);
+      setIsSoundPreviewPlaying(false);
       setTechnicalError(null);
       setIsUploading(false);
 
@@ -115,6 +244,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       });
     } else {
       setSelectedFile(null);
+      setSelectedSound(null);
+      setIsSoundPreviewPlaying(false);
       setVideoDurationSec(null);
       setCaption('');
       setTechnicalError(null);
@@ -124,7 +255,26 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
         return null;
       });
     }
-  }, [isOpen, initialMode]);
+  }, [isOpen, initialMode, initialSound]);
+
+  useEffect(() => {
+    const audio = soundAudioRef.current;
+    if (!audio) return;
+    if (!isOpen || !selectedSound || mode !== 'post') {
+      audio.pause();
+      setIsSoundPreviewPlaying(false);
+      return;
+    }
+    if (selectedFile || isSoundPreviewPlaying) {
+      audio.currentTime = 0;
+      audio
+        .play()
+        .then(() => setIsSoundPreviewPlaying(true))
+        .catch(() => setIsSoundPreviewPlaying(false));
+    } else {
+      audio.pause();
+    }
+  }, [isOpen, mode, selectedSound, selectedFile, isSoundPreviewPlaying]);
 
   useEffect(() => {
     return () => {
@@ -162,7 +312,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
     const isVideo =
       file.type.startsWith('video/') ||
-      /\.(mp4|webm|mov|m4v|avi|mkv)$/i.test(file.name);
+      /\.(mp4|webm|mov|m4v|avi|mkv|3gp)$/i.test(file.name);
 
     if (isVideo) {
       if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
@@ -234,10 +384,24 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
 
     setIsUploading(true);
     try {
-      const publicUrl = await uploadMediaToR2(
-        selectedFile,
-        mode === 'story' ? 'stories' : 'posts'
-      );
+      const [publicUrl, posterFile] = await Promise.all([
+        uploadMediaToR2(
+          selectedFile,
+          mode === 'story' ? 'stories' : 'posts'
+        ),
+        mode === 'post' && mediaType === 'video'
+          ? captureVideoPosterFile(selectedFile)
+          : Promise.resolve(null),
+      ]);
+
+      let uploadedPosterUrl: string | undefined;
+      if (posterFile) {
+        try {
+          uploadedPosterUrl = await uploadMediaToR2(posterFile, 'posts', 'jpg');
+        } catch {
+          uploadedPosterUrl = undefined;
+        }
+      }
 
       const res =
         mode === 'story'
@@ -250,6 +414,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               caption: caption.trim(),
               mediaType,
               mediaUrl: publicUrl,
+              posterUrl: uploadedPosterUrl,
+              audioTitle: selectedSound?.audioTitle,
+              originalAudioUrl: selectedSound?.audioUrl,
             });
 
       if (!res.ok) {
@@ -297,7 +464,23 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       ? 'Status (24s)'
       : mode === 'live'
       ? 'Canlı Yayım'
+      : selectedSound
+      ? 'Bu Səslə Video Paylaş'
       : 'Post';
+
+  const toggleSoundPreview = () => {
+    const audio = soundAudioRef.current;
+    if (!audio) return;
+    if (isSoundPreviewPlaying) {
+      audio.pause();
+      setIsSoundPreviewPlaying(false);
+    } else {
+      audio
+        .play()
+        .then(() => setIsSoundPreviewPlaying(true))
+        .catch(() => setIsSoundPreviewPlaying(false));
+    }
+  };
 
   return (
     <div
@@ -306,6 +489,19 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
       aria-modal="true"
       aria-label={headerTitle}
     >
+      {selectedSound && (
+        <audio
+          ref={soundAudioRef}
+          src={selectedSound.audioUrl}
+          data-create-modal-preview="true"
+          loop
+          playsInline
+          preload="auto"
+          crossOrigin="anonymous"
+          className="hidden"
+        />
+      )}
+
       <div className="w-full max-w-md mx-auto h-full flex flex-col">
         {/* Top Bar */}
         <header className="pt-[max(12px,env(safe-area-inset-top))] px-4 pb-3 flex items-center justify-between shrink-0">
@@ -323,7 +519,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
             <div className="w-11 h-11" />
           )}
 
-          <h2 className="text-sm font-bold tracking-wide text-white/95">
+          <h2 className="text-sm font-bold tracking-wide text-white/95 truncate px-2">
             {headerTitle}
           </h2>
 
@@ -338,10 +534,47 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           </button>
         </header>
 
+        {selectedSound && mode === 'post' && (
+          <div className="mx-4 mb-2 rounded-2xl border border-amber-400/35 bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-violet-500/15 px-3.5 py-2.5 flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleSoundPreview}
+              aria-label={isSoundPreviewPlaying ? 'Səsi saxla' : 'Səsi dinlə'}
+              className="w-9 h-9 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 cursor-pointer shadow"
+            >
+              {isSoundPreviewPlaying ? (
+                <Pause className="w-4 h-4 fill-current" />
+              ) : (
+                <Play className="w-4 h-4 fill-current ml-0.5" />
+              )}
+            </button>
+            <div className="flex-1 min-w-0">
+              <p className="text-[11px] font-extrabold text-amber-300 flex items-center gap-1">
+                <Disc3 className="w-3.5 h-3.5 animate-[spin_4s_linear_infinite]" />
+                <span>Seçilmiş Orijinal Səs</span>
+              </p>
+              <p className="text-xs font-bold text-white truncate">
+                🎵 {selectedSound.audioTitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (isUploading) return;
+                setSelectedSound(null);
+              }}
+              aria-label="Səsi ləğv et"
+              className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/*,image/*"
+          accept="video/*,video/mp4,video/quicktime,video/webm,video/x-matroska,.mp4,.mov,.webm,.mkv,.m4v,image/*"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -418,11 +651,24 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                   className="w-full min-h-[220px] rounded-3xl border border-white/15 bg-zinc-900/90 hover:bg-zinc-900 hover:border-white/30 px-6 py-8 flex flex-col items-center justify-center gap-4 text-center cursor-pointer transition active:scale-[0.99]"
                 >
                   <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-rose-500 via-pink-500 to-amber-400 flex items-center justify-center shadow-lg shadow-rose-500/25">
-                    <ImagePlus className="w-8 h-8 text-white" />
+                    {selectedSound ? (
+                      <Music2 className="w-8 h-8 text-white" />
+                    ) : (
+                      <ImagePlus className="w-8 h-8 text-white" />
+                    )}
                   </div>
-                  <span className="text-base font-bold text-white">
-                    Qalereyadan Şəkil və ya Video Seç
-                  </span>
+                  <div className="space-y-1">
+                    <span className="block text-base font-bold text-white">
+                      {selectedSound
+                        ? 'Bu Səslə Qalereyadan Video / Şəkil Seç'
+                        : 'Qalereyadan Şəkil və ya Video Seç'}
+                    </span>
+                    <span className="block text-xs text-zinc-400">
+                      {selectedSound
+                        ? 'Seçdiyiniz videonun öz səsi susdurulub bu orijinal səs əlavə ediləcək'
+                        : 'MP4, MOV, WebM, MKV və bütün telefon formatları dəstəklənir'}
+                    </span>
+                  </div>
                 </button>
               )}
             </div>
@@ -484,25 +730,39 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
           /* Stage 2: Preview & Publish */
           <form onSubmit={handlePublish} className="flex-1 min-h-0 flex flex-col">
             <div className="flex-1 min-h-0 px-4 py-2 flex items-center justify-center">
-              <div className="w-full h-full rounded-2xl bg-zinc-950 border border-white/10 overflow-hidden flex items-center justify-center">
+              <div className="relative w-full h-full rounded-2xl bg-black border border-white/10 overflow-hidden flex items-center justify-center">
                 {previewUrl &&
                   (mediaType === 'video' ? (
                     <video
                       src={previewUrl}
                       data-create-modal-preview="true"
-                      controls
+                      controls={!selectedSound}
                       autoPlay
                       loop
+                      muted={Boolean(selectedSound)}
                       playsInline
-                      className="w-full h-full object-contain"
+                      preload="auto"
+                      crossOrigin="anonymous"
+                      {...({
+                        'webkit-playsinline': 'true',
+                      } as React.VideoHTMLAttributes<HTMLVideoElement>)}
+                      className="w-full h-full object-cover bg-black"
                     />
                   ) : (
                     <img
                       src={previewUrl}
                       alt="Önizləmə"
-                      className="w-full h-full object-contain"
+                      className="w-full h-full object-cover bg-black"
                     />
                   ))}
+                {selectedSound && mediaType === 'video' && (
+                  <div className="absolute top-3 left-3 right-3 rounded-xl bg-black/70 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] font-bold text-amber-200 pointer-events-none">
+                    <VolumeX className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span className="truncate">
+                      Videonun öz səsi susduruldu · Orijinal səs əlavə edildi
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
