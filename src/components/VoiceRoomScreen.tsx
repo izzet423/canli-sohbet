@@ -1870,15 +1870,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onOpenWallet}
-                className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+                className={`min-h-[32px] sm:min-h-[38px] px-2 sm:px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] sm:text-xs font-extrabold items-center gap-1 cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
+                  pkState?.active && canControlVoicePk
+                    ? 'hidden sm:inline-flex'
+                    : 'inline-flex'
+                }`}
               >
                 <Coins className="w-3.5 h-3.5 text-amber-400" />
                 <span>{currentUser.coins}</span>
               </button>
+
+              {pkState?.active && canControlVoicePk && (
+                <button
+                  type="button"
+                  onClick={handleEndPkEarly}
+                  aria-label="PK-nı Bitir"
+                  title="PK-nı Bitir"
+                  className="min-h-[32px] sm:min-h-[38px] px-2 sm:px-3 rounded-full bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 border border-red-300/80 text-white text-[10px] sm:text-[11px] font-black inline-flex items-center gap-1 shadow-lg shadow-red-600/45 cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+                >
+                  <X className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span>PK-nı Bitir</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1907,15 +1924,15 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 }}
                 aria-label="Yayımı Bitir"
                 title="Yayımı Bitir"
-                className="min-h-[34px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] sm:min-h-[38px] px-2 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Yayımı Bitir</span>
-                <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <X className="w-3 h-3 sm:w-4 sm:h-4 shrink-0" />
               </button>
             </div>
           </div>
 
-          {/* Row 2: Room Controls (Tema, Musiqi, PK Başlat / PK-nı Sonlandır, Səsi aç) - wraps cleanly on small screens */}
+          {/* Row 2: Room Controls (Tema, Musiqi, PK Başlat, Səsi aç) - wraps cleanly on small screens */}
           <div className="flex items-center justify-end sm:justify-start gap-1.5 flex-wrap">
             {isRoomHost && (
               <button
@@ -1945,7 +1962,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               </button>
             )}
 
-            {!pkState?.active ? (
+            {!pkState?.active && (
               <button
                 type="button"
                 onClick={handleStartPk}
@@ -1954,17 +1971,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 <Swords className="w-3.5 h-3.5" />
                 <span>PK Başlat</span>
               </button>
-            ) : (
-              canControlVoicePk && (
-                <button
-                  type="button"
-                  onClick={handleEndPkEarly}
-                  className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>PK-nı Sonlandır</span>
-                </button>
-              )
             )}
 
             {audioBlocked && (
@@ -2212,34 +2218,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </div>
 
             {pkState?.active && (
-              <div className="space-y-2">
-                {canControlVoicePk && (
-                  <div className="flex items-center justify-between gap-2 px-1">
-                    <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow truncate">
-                      <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
-                      <span className="truncate">Səsli Otaq PK Yarışı Aktivdir</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => finalizePkBattle(undefined, true)}
-                      className="px-3 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-[11px] font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1 active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>PK-nı Sonlandır</span>
-                    </button>
-                  </div>
-                )}
-                <PkArenaHud
-                  leftName={seat1?.occupantName || room.ownerName || '1-ci Yer'}
-                  rightName={seat2?.occupantName || '2-ci Yer'}
-                  leftScore={pkState.seat1Score}
-                  rightScore={pkState.seat2Score}
-                  remainingSec={pkRemainingSec}
-                  comboBanner={pkComboBanner}
-                  canEndPk={canControlVoicePk}
-                  onEndPk={() => finalizePkBattle(undefined, true)}
-                />
-              </div>
+              <PkArenaHud
+                leftName={seat1?.occupantName || room.ownerName || '1-ci Yer'}
+                rightName={seat2?.occupantName || '2-ci Yer'}
+                leftScore={pkState.seat1Score}
+                rightScore={pkState.seat2Score}
+                remainingSec={pkRemainingSec}
+                comboBanner={pkComboBanner}
+                canEndPk={canControlVoicePk}
+                onEndPk={() => finalizePkBattle(undefined, true)}
+              />
             )}
           </div>
 

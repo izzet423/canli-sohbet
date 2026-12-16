@@ -1,6 +1,9 @@
+import { Capacitor } from '@capacitor/core';
+
 export function isApkOrStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   try {
+    if (Capacitor.isNativePlatform()) return true;
     const w = window as unknown as Record<string, unknown>;
     if (w.__PULTOK_IN_APP__ === true) return true;
 
@@ -65,13 +68,27 @@ export function isApkOrStandalone(): boolean {
 }
 
 export const DEFAULT_SIGNED_APK_URL =
+  'https://pub-de25f6b40237485a845ef0d7fc3c7cd8.r2.dev/PULTOK.apk';
+
+const LEGACY_PLACEHOLDER_APK_URL =
   'https://github.com/izzet423/pultok-apk/releases/download/v1.0/PulTok-signed.apk';
 
 export function getApkDownloadUrl(configuredUrl?: string | null): string {
   const fromConfig = String(configuredUrl || '').trim();
-  if (fromConfig) return fromConfig;
+  if (
+    fromConfig &&
+    fromConfig.toLowerCase() !== LEGACY_PLACEHOLDER_APK_URL.toLowerCase()
+  ) {
+    return fromConfig;
+  }
   const fromEnv = String(
     (import.meta.env.VITE_APK_DOWNLOAD_URL as string | undefined) || ''
   ).trim();
-  return fromEnv || DEFAULT_SIGNED_APK_URL;
+  if (
+    fromEnv &&
+    fromEnv.toLowerCase() !== LEGACY_PLACEHOLDER_APK_URL.toLowerCase()
+  ) {
+    return fromEnv;
+  }
+  return DEFAULT_SIGNED_APK_URL;
 }

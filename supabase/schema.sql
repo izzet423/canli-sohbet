@@ -21,8 +21,11 @@ create table if not exists public.profiles (
   is_online boolean default true,
   role text default 'user',
   is_banned boolean default false,
+  fcm_token text,
   updated_at timestamptz default now()
 );
+
+alter table public.profiles add column if not exists fcm_token text;
 
 create table if not exists public.posts (
   id text primary key,

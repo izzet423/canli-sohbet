@@ -213,6 +213,32 @@ interface PkPanelTapHeart {
   yPct: number;
 }
 
+const PeerVideoStream: React.FC<{
+  stream: MediaStream;
+  className?: string;
+  muted?: boolean;
+}> = ({ stream, className = 'w-full h-full object-cover', muted = false }) => {
+  const elRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = elRef.current;
+    if (!el || !stream) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    void el.play().catch(() => {});
+  }, [stream]);
+
+  return (
+    <video
+      ref={elRef}
+      autoPlay
+      playsInline
+      muted={muted}
+      className={className}
+    />
+  );
+};
+
 export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   stream,
   currentUser,
@@ -838,6 +864,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
         try {
           if (p.kind === 'ready' && canToggleBroadcastCam) {
+            if (peerConnectionRef.current?.connectionState === 'connected') {
+              return;
+            }
             if (peerConnectionRef.current) {
               peerConnectionRef.current.close();
               peerConnectionRef.current = null;
@@ -927,7 +956,18 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && active && !canToggleBroadcastCam) {
+          void channel.send({
+            type: 'broadcast',
+            event: 'webrtc_signal',
+            payload: {
+              senderId: currentUser.id,
+              kind: 'ready',
+            },
+          });
+        }
+      });
 
     liveChannelRef.current = channel;
 
@@ -1077,6 +1117,12 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       });
     };
 
+    const readyRetryTimer = window.setInterval(() => {
+      if (!cancelled && !peerConnectionRef.current?.remoteDescription) {
+        notifyGuestReady();
+      }
+    }, 2500);
+
     if (navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices
         .getUserMedia({ video: true, audio: true })
@@ -1091,6 +1137,11 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             void challengerVideoRef.current.play().catch(() => {});
           }
           setChallengerCameraReady(true);
+          if (peerConnectionRef.current && peerConnectionRef.current.getSenders().length === 0) {
+            peerConnectionRef.current.close();
+            peerConnectionRef.current = null;
+            pendingIceCandidatesRef.current = [];
+          }
           notifyGuestReady();
         })
         .catch(() => {
@@ -1105,6 +1156,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
     return () => {
       cancelled = true;
+      window.clearInterval(readyRetryTimer);
       if (challengerStreamRef.current) {
         challengerStreamRef.current.getTracks().forEach((t) => t.stop());
         challengerStreamRef.current = null;
@@ -1728,8 +1780,20 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       );
     }
 
-    // For viewers watching the stream
-    if (useZegoLive) {
+    // For viewers / invited guests watching the stream
+    if (!canToggleBroadcastCam && remotePeerStream) {
+      return (
+        <div className="relative w-full h-full overflow-hidden bg-black">
+          <PeerVideoStream
+            stream={remotePeerStream}
+            className={`w-full h-full object-cover transition-all duration-300 ${activeColorFilterMeta.filterClass}`}
+          />
+          {renderMaskOverlay()}
+        </div>
+      );
+    }
+
+    if (useZegoLive && !(pkState?.active && isChallengerJoined)) {
       return (
         <div className="relative w-full h-full overflow-hidden bg-black">
           <ZegoPrebuiltStage
@@ -1746,21 +1810,6 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             onFallback={() => setZegoFailed(true)}
           />
           <div className={`pointer-events-none absolute inset-0 ${activeColorFilterMeta.filterClass}`} />
-          {renderMaskOverlay()}
-        </div>
-      );
-    }
-
-    if (!canToggleBroadcastCam && !useZegoLive && remotePeerStream) {
-      return (
-        <div className="relative w-full h-full overflow-hidden bg-black">
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            playsInline
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-            className={`w-full h-full object-cover transition-all duration-300 ${activeColorFilterMeta.filterClass}`}
-          />
           {renderMaskOverlay()}
         </div>
       );
@@ -1802,10 +1851,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     }
     if (canToggleBroadcastCam && remotePeerStream) {
       return (
-        <video
-          ref={remoteVideoRef}
-          autoPlay
-          playsInline
+        <PeerVideoStream
+          stream={remotePeerStream}
           className="w-full h-full object-cover"
         />
       );
@@ -1866,9 +1913,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
       {/* Top Overlay: Responsive 2-Row Mobile-First Header so "Yayımı Bitir" is never clipped */}
       <header className="relative z-20 pt-[max(10px,env(safe-area-inset-top))] px-2.5 sm:px-3.5 pb-1.5 space-y-1.5 shrink-0 pointer-events-none">
-        {/* Row 1: Host Profile Pill + Coins + Red End Broadcast */}
+        {/* Row 1: Host Profile Pill + Coins + Red PK-nı Bitir + Red Yayımı Bitir (compact side-by-side on mobile) */}
         <div className="flex items-center justify-between gap-1.5 min-w-0">
-          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 bg-black/55 backdrop-blur-md border border-white/15 rounded-full p-1 pr-2.5 min-w-0 flex-1 max-w-[60%]">
+          <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 bg-black/55 backdrop-blur-md border border-white/15 rounded-full p-1 pr-2 min-w-0 flex-1">
             <img
               src={stream.hostAvatarUrl}
               alt={stream.hostName}
@@ -1912,69 +1959,73 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             )}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onOpenWallet}
-              className="min-h-[34px] px-2 sm:px-2.5 rounded-full bg-black/60 backdrop-blur-md border border-amber-400/45 text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums shrink-0"
+              className={`min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 rounded-full bg-black/60 backdrop-blur-md border border-amber-400/45 text-amber-300 text-[11px] font-extrabold items-center gap-1 cursor-pointer tabular-nums shrink-0 ${
+                pkState?.active && canControlPk
+                  ? 'hidden sm:inline-flex'
+                  : 'inline-flex'
+              }`}
             >
               <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>{currentUser.coins}</span>
             </button>
+
+            {pkState?.active && canControlPk && (
+              <button
+                type="button"
+                onClick={handleEndLivePkEarly}
+                aria-label="PK-nı Bitir"
+                title="PK-nı Bitir"
+                className="min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 border border-red-300/80 text-white text-[10px] sm:text-[11px] font-black inline-flex items-center gap-1 shadow-lg shadow-red-600/45 cursor-pointer whitespace-nowrap shrink-0 active:scale-95 transition-transform"
+              >
+                <X className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span>PK-nı Bitir</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={handleEndBroadcastAndExit}
               aria-label="Yayımı Bitir"
               title="Yayımı Bitir"
-              className="min-h-[34px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/75 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[32px] sm:min-h-[34px] px-2 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/75 text-white text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
             >
               <span>Yayımı Bitir</span>
-              <X className="w-3.5 h-3.5 shrink-0" />
+              <X className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
             </button>
           </div>
         </div>
 
-        {/* Row 2: PK Start/End + Guest Invite + Share Link */}
+        {/* Row 2: PK Start + Guest Invite + Share Link */}
         <div className="pointer-events-auto flex items-center flex-wrap gap-1.5">
-          {!pkState?.active ? (
-            canToggleBroadcastCam && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInviteMode('pk');
-                    setIsPkOpponentModalOpen(true);
-                  }}
-                  className="min-h-[32px] px-2.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-md cursor-pointer whitespace-nowrap"
-                >
-                  <Swords className="w-3.5 h-3.5 shrink-0" />
-                  <span>{pendingPkOpponent ? 'PK Gözləyir...' : 'PK Başlat'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInviteMode('guest');
-                    setIsPkOpponentModalOpen(true);
-                  }}
-                  className="min-h-[32px] px-2.5 rounded-full bg-gradient-to-r from-sky-500 to-cyan-500 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-md cursor-pointer whitespace-nowrap"
-                >
-                  <Video className="w-3.5 h-3.5 shrink-0" />
-                  <span>Qonaq Dəvət Et</span>
-                </button>
-              </>
-            )
-          ) : (
-            canControlPk && (
+          {!pkState?.active && canToggleBroadcastCam && (
+            <>
               <button
                 type="button"
-                onClick={handleEndLivePkEarly}
-                className="min-h-[32px] px-3 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-amber-500 border border-amber-200/70 text-white text-[11px] font-black inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap"
+                onClick={() => {
+                  setInviteMode('pk');
+                  setIsPkOpponentModalOpen(true);
+                }}
+                className="min-h-[32px] px-2.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-md cursor-pointer whitespace-nowrap"
               >
-                <X className="w-3.5 h-3.5 shrink-0" />
-                <span>PK-nı Sonlandır</span>
+                <Swords className="w-3.5 h-3.5 shrink-0" />
+                <span>{pendingPkOpponent ? 'PK Gözləyir...' : 'PK Başlat'}</span>
               </button>
-            )
+              <button
+                type="button"
+                onClick={() => {
+                  setInviteMode('guest');
+                  setIsPkOpponentModalOpen(true);
+                }}
+                className="min-h-[32px] px-2.5 rounded-full bg-gradient-to-r from-sky-500 to-cyan-500 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1 shadow-md cursor-pointer whitespace-nowrap"
+              >
+                <Video className="w-3.5 h-3.5 shrink-0" />
+                <span>Qonaq Dəvət Et</span>
+              </button>
+            </>
           )}
 
           <button
@@ -2031,22 +2082,6 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
       {/* ACTIVE VIDEO PK STAGE: Top Energy HUD + 2 Equal Side-by-Side Tap-to-Score HD Video Windows + Electric VS Lightning + Bottom Seats */}
       {pkState?.active ? (
         <div className="relative z-20 px-2.5 sm:px-4 space-y-2 shrink-0">
-          {canControlPk && (
-            <div className="flex items-center justify-between max-w-4xl mx-auto px-1 gap-2">
-              <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow truncate">
-                <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
-                <span className="truncate">Canlı PK Döyüşü Aktivdir</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => finalizeLivePk(undefined, true)}
-                className="px-3 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-[11px] font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1 active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>PK-nı Sonlandır</span>
-              </button>
-            </div>
-          )}
           <PkArenaHud
             leftName={pkState.leftName || stream.hostName}
             rightName={pkState.rightName || 'Rəqib VIP'}

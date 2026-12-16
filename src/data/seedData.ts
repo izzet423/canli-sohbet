@@ -734,7 +734,7 @@ export const INITIAL_INTEGRATIONS_CONFIG = {
   adSenseClientId: '',
   adSenseEnabled: false,
   apkDownloadUrl:
-    'https://github.com/izzet423/pultok-apk/releases/download/v1.0/PulTok-signed.apk',
+    'https://pub-de25f6b40237485a845ef0d7fc3c7cd8.r2.dev/PULTOK.apk',
   apkVersion: '1.0.0',
   nativeSponsorTitle: 'PulTok VIP Tərəfdaş',
   nativeSponsorUrl: '',

@@ -23,7 +23,7 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
     if (resolvedApkUrl) {
       const link = document.createElement('a');
       link.href = resolvedApkUrl;
-      link.setAttribute('download', 'PulTok-signed.apk');
+      link.setAttribute('download', 'PULTOK.apk');
       link.rel = 'noopener noreferrer';
       document.body.appendChild(link);
       link.click();
@@ -49,7 +49,7 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
       {resolvedApkUrl ? (
         <a
           href={resolvedApkUrl}
-          download="PulTok-signed.apk"
+          download="PULTOK.apk"
           rel="noopener noreferrer"
           className={buttonClasses}
         >
@@ -107,12 +107,12 @@ export const ApkDownloadButton: React.FC<ApkDownloadButtonProps> = ({
                 </p>
                 <a
                   href={resolvedApkUrl}
-                  download="PulTok-signed.apk"
+                  download="PULTOK.apk"
                   rel="noopener noreferrer"
                   className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  <span>PulTok-signed.apk Yüklə</span>
+                  <span>PULTOK.apk Yüklə</span>
                 </a>
               </div>
             ) : canInstall && !isInstalled ? (

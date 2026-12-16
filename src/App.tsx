@@ -49,6 +49,7 @@ import {
   OWNER_EMAIL,
 } from './data/seedData';
 import { playGiftSound } from './lib/giftAudio';
+import { initCapacitorPushNotifications } from './lib/capacitorPush';
 import { initOneSignalAndLogin, logoutOneSignal } from './lib/oneSignal';
 import {
   playSoftNotificationChime,
@@ -1039,9 +1040,62 @@ export default function App() {
       }
     }
 
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
-      return;
-    }
+    const cleanupCapacitorPush = initCapacitorPushNotifications(currentUserId, {
+      onForegroundPush: ({ title, body }) => {
+        notify(body ? `${title}: ${body}` : title, 'info');
+      },
+      onNotificationAction: (data) => {
+        try {
+          const actionType = String(data.type || data.actionType || '');
+          if (actionType === 'incoming_call') {
+            const callId = String(data.callId || '');
+            const roomId = String(data.roomId || '');
+            const callerId = String(data.callerId || '');
+            const callerName = String(data.callerName || 'Zəng edən');
+            const callerAvatar = String(data.callerAvatarUrl || ASSETS.vipAvatar);
+            const callType = data.callType === 'audio' ? 'audio' : 'video';
+            if (callId && roomId && callerId) {
+              setIncomingCall({
+                id: callId,
+                callerId,
+                callerName,
+                callerAvatar,
+                receiverId: currentUserId,
+                callType,
+                roomId,
+              });
+            }
+          } else if (actionType === 'direct_message') {
+            const friendId = String(data.friendId || '');
+            if (friendId) {
+              setActiveTab('inbox');
+              setActiveChatFriendId(friendId);
+              void syncMarkDmMessagesRead(friendId, currentUserId);
+            }
+          } else if (actionType === 'live_room') {
+            const streamId = String(data.streamId || '');
+            if (streamId) {
+              setActiveLiveStreamId(streamId);
+            }
+          } else {
+            const postId = String(data.postId || '');
+            if (postId.startsWith('live:')) {
+              setActiveLiveStreamId(postId.slice(5));
+            } else if (postId) {
+              setFocusPostId(postId);
+              setActiveTab('home');
+            } else {
+              setActiveTab('notifications');
+            }
+          }
+        } catch {
+          // Ignore malformed Capacitor notification action payload
+        }
+      },
+    });
+
+    const swAvailable =
+      typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 
     const handleSwMessage = (event: MessageEvent) => {
       try {
@@ -1121,20 +1175,25 @@ export default function App() {
       }
     };
 
-    try {
-      navigator.serviceWorker.addEventListener('message', handleSwMessage);
-    } catch {
-      return;
+    if (swAvailable) {
+      try {
+        navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      } catch {
+        // Ignore SW listener errors
+      }
     }
 
     return () => {
-      try {
-        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
-      } catch {
-        // Ignore cleanup errors
+      cleanupCapacitorPush();
+      if (swAvailable) {
+        try {
+          navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+        } catch {
+          // Ignore cleanup errors
+        }
       }
     };
-  }, [currentUserId]);
+  }, [currentUserId, notify]);
 
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured) return;
@@ -1915,15 +1974,31 @@ export default function App() {
             ) {
               return;
             }
+            const callerName = p.callerName || 'Zəng edən';
+            const callerAvatar = p.callerAvatar || ASSETS.vipAvatar;
+            const callType = p.callType === 'audio' ? 'audio' : 'video';
+            const roomId = p.roomId || '';
             setIncomingCall({
               id: p.id,
               callerId: p.callerId,
-              callerName: p.callerName || 'Zəng edən',
-              callerAvatar: p.callerAvatar || ASSETS.vipAvatar,
+              callerName,
+              callerAvatar,
               receiverId: p.receiverId,
-              callType: p.callType === 'audio' ? 'audio' : 'video',
-              roomId: p.roomId || '',
+              callType,
+              roomId,
             });
+            if (document.hidden) {
+              void showBackgroundSystemNotification({
+                type: 'incoming_call',
+                callId: p.id,
+                callType,
+                roomId,
+                callerId: p.callerId,
+                callerName,
+                callerAvatarUrl: callerAvatar,
+                icon: callerAvatar || '/pwa-192x192.png',
+              });
+            }
           })
           .on('broadcast', { event: 'call-status' }, (msg) => {
             if (!active || !msg?.payload) return;
@@ -5570,6 +5645,8 @@ export default function App() {
           unreadNotificationsCount={unreadNotificationsCount}
           siteName={siteSettings?.siteName || 'PulTok'}
           canAccessAdmin={isAdmin}
+          apkDownloadUrl={integrationsConfig?.apkDownloadUrl}
+          hideApkButton={isApkMode}
           onSelectTab={(tab) => {
             if (
               (tab === 'inbox' || tab === 'notifications' || tab === 'profile') &&

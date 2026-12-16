@@ -101,11 +101,11 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
             <button
               type="button"
               onClick={onEndPk}
-              title="PK Yarışını dərhal sonlandır və qalibi elan et"
+              title="PK Yarışını dərhal bitir və qalibi elan et"
               className="mt-1 px-2.5 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold border border-rose-300/70 shadow-[0_0_12px_rgba(244,63,94,0.6)] inline-flex items-center gap-1 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
             >
               <X className="w-3 h-3" />
-              <span>PK-nı Sonlandır</span>
+              <span>PK-nı Bitir</span>
             </button>
           )}
         </div>

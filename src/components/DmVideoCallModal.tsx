@@ -166,6 +166,56 @@ export const DmVideoCallModal: React.FC<DmVideoCallModalProps> = ({
     };
   }, [isOpen, friend, callMode]);
 
+  // Soft WhatsApp-style outgoing dialing tone while waiting for recipient to answer
+  useEffect(() => {
+    if (!isOpen || !friend || callStatus !== 'ringing') return;
+    let disposed = false;
+    let ctx: AudioContext | null = null;
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (Ctx) ctx = new Ctx();
+    } catch {
+      ctx = null;
+    }
+
+    const playDialRingback = () => {
+      if (disposed || !ctx) return;
+      try {
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
+        for (const freq of [425, 440]) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.055, now + 0.05);
+          gain.gain.setValueAtTime(0.055, now + 0.75);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.92);
+        }
+      } catch {
+        // Ignore dial tone errors
+      }
+    };
+
+    playDialRingback();
+    const interval = window.setInterval(playDialRingback, 2800);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      if (ctx) void ctx.close().catch(() => {});
+    };
+  }, [isOpen, friend, callStatus]);
+
   // 20s Free Camera Countdown Timer (turns off camera automatically when expired, showing paywall)
   useEffect(() => {
     if (!isOpen || !friend || !camOn || isVideoPaid) return;

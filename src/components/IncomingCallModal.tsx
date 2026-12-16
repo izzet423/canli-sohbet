@@ -29,35 +29,101 @@ export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
       }
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(0);
+        } catch {
+          // Ignore vibrate stop error
+        }
+      }
       return;
     }
 
-    // Play ringing ringtone sound effect / oscillator beep
+    let disposed = false;
+    let audioCtx: AudioContext | null = null;
     try {
-      const audioCtx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      const playTone = () => {
-        if (!incomingCall) return;
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(440, audioCtx.currentTime);
-        osc.frequency.setValueAtTime(480, audioCtx.currentTime + 0.2);
-        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.8);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.8);
-      };
-      playTone();
-      const interval = window.setInterval(playTone, 2000);
-      return () => {
-        window.clearInterval(interval);
-        void audioCtx.close();
-      };
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (Ctx) {
+        audioCtx = new Ctx();
+      }
     } catch {
-      // AudioContext fallback
+      audioCtx = null;
     }
+
+    const playWhatsappRingCycle = () => {
+      if (disposed) return;
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate([380, 180, 380]);
+        } catch {
+          // Ignore vibrate error
+        }
+      }
+      if (!audioCtx) return;
+      try {
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
+        const now = audioCtx.currentTime;
+        // WhatsApp-like melodic marimba ringtone burst (repeated twice cleanly)
+        const pattern = [
+          { f: 523.25, t: 0.0, d: 0.14 },
+          { f: 659.25, t: 0.13, d: 0.14 },
+          { f: 783.99, t: 0.26, d: 0.16 },
+          { f: 1046.5, t: 0.42, d: 0.24 },
+          { f: 523.25, t: 0.78, d: 0.14 },
+          { f: 659.25, t: 0.91, d: 0.14 },
+          { f: 783.99, t: 1.04, d: 0.16 },
+          { f: 1046.5, t: 1.2, d: 0.28 },
+        ];
+        for (const n of pattern) {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(n.f, now + n.t);
+          gain.gain.setValueAtTime(0.001, now + n.t);
+          gain.gain.linearRampToValueAtTime(0.22, now + n.t + 0.018);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + n.t);
+          osc.stop(now + n.t + n.d + 0.02);
+        }
+      } catch {
+        // AudioContext fallback
+      }
+    };
+
+    const unlockAndRing = () => {
+      if (audioCtx && audioCtx.state === 'suspended') {
+        void audioCtx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlockAndRing, { passive: true });
+    window.addEventListener('touchstart', unlockAndRing, { passive: true });
+
+    playWhatsappRingCycle();
+    const interval = window.setInterval(playWhatsappRingCycle, 2400);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      window.removeEventListener('pointerdown', unlockAndRing);
+      window.removeEventListener('touchstart', unlockAndRing);
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(0);
+        } catch {
+          // Ignore vibrate cleanup
+        }
+      }
+      if (audioCtx) {
+        void audioCtx.close().catch(() => {});
+      }
+    };
   }, [incomingCall]);
 
   if (!incomingCall || !friend) return null;

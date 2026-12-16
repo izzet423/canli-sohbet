@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bell, Home, MessageCircle, Plus, Radio, ShieldCheck, User } from 'lucide-react';
 import type { MainTab } from '../types/pultok';
+import { ApkDownloadButton } from './ApkDownloadButton';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface BottomNavBarProps {
@@ -9,6 +10,8 @@ interface BottomNavBarProps {
   unreadNotificationsCount?: number;
   siteName?: string;
   canAccessAdmin?: boolean;
+  apkDownloadUrl?: string;
+  hideApkButton?: boolean;
   onSelectTab: (tab: MainTab) => void;
   onOpenCreateMenu: () => void;
   onOpenAdminPanel?: () => void;
@@ -20,6 +23,8 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   unreadNotificationsCount = 0,
   siteName = 'PulTok',
   canAccessAdmin = false,
+  apkDownloadUrl,
+  hideApkButton = false,
   onSelectTab,
   onOpenCreateMenu,
   onOpenAdminPanel,
@@ -149,6 +154,13 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         </div>
 
         <div className="space-y-2.5">
+          {!hideApkButton && (
+            <ApkDownloadButton
+              compact={true}
+              apkDownloadUrl={apkDownloadUrl}
+              className="w-full"
+            />
+          )}
           <PWAInstallButton compact={true} />
           <p className="text-[11px] text-slate-500 px-2 truncate">
             {resolvedSiteName} · Mobil Sosial Platforma

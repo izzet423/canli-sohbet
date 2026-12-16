@@ -21,6 +21,7 @@ import {
   Plus,
   Send,
   Share2,
+  Smartphone,
   Smile,
   Sparkles,
   Square,
@@ -35,6 +36,7 @@ import type {
   UserProfile,
 } from '../types/pultok';
 import { ASSETS } from '../data/seedData';
+import { getApkDownloadUrl, isApkOrStandalone } from '../lib/apkMode';
 import { uploadVoiceMessageToChatMedia } from '../lib/supabaseSync';
 import { ApkDownloadButton } from './ApkDownloadButton';
 import { EmojiPicker } from './EmojiPicker';
@@ -140,6 +142,14 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
   const [expandedCaptionIds, setExpandedCaptionIds] = useState<Record<string, boolean>>({});
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [apkBannerDismissed, setApkBannerDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem('pultok_apk_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [activeStoryViewer, setActiveStoryViewer] = useState<StoryItem | null>(null);
   const [storyLiked, setStoryLiked] = useState(false);
   const [storyProgress, setStoryProgress] = useState(0);
@@ -689,10 +699,59 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     return () => clearInterval(interval);
   }, [activeStoryViewer?.id, isStoryPaused]);
 
+  const resolvedApkDownloadUrl = getApkDownloadUrl(apkDownloadUrl);
+  const showBrowserApkBanner =
+    !hideAds && !isApkOrStandalone() && !apkBannerDismissed;
+
   return (
-    <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col items-center">
+    <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col">
+      {/* Browser-Only Top Android APK Download Banner (Automatically hidden inside Capacitor/WebView APK) */}
+      {showBrowserApkBanner && (
+        <div className="relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)] bg-gradient-to-r from-[#1A102E] via-[#26123B] to-[#121728] border-b border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2 shadow-md">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center shrink-0 shadow">
+              <Smartphone className="w-4 h-4" />
+            </span>
+            <p className="text-[11px] sm:text-xs font-extrabold text-white truncate">
+              PulTok Tətbiqini Yüklə (Android)
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href={resolvedApkDownloadUrl}
+              download="PULTOK.apk"
+              rel="noopener noreferrer"
+              className="min-h-[30px] px-3 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-[11px] font-black inline-flex items-center gap-1 shadow cursor-pointer whitespace-nowrap hover:brightness-105 active:scale-95 transition-all"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Yüklə (APK)</span>
+            </a>
+            <button
+              type="button"
+              aria-label="APK bannerini bağla"
+              onClick={() => {
+                setApkBannerDismissed(true);
+                try {
+                  window.sessionStorage.setItem('pultok_apk_banner_dismissed', '1');
+                } catch {
+                  // Ignore storage errors
+                }
+              }}
+              className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex flex-col items-center">
       {/* Top Floating Feed Switcher + APK + Wallet / Login Pill */}
-      <div className="absolute top-0 left-0 right-0 z-20 pt-[max(12px,env(safe-area-inset-top))] px-3 sm:px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none">
+      <div
+        className={`absolute top-0 left-0 right-0 z-20 px-3 sm:px-4 pb-3 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none ${
+          showBrowserApkBanner ? 'pt-2.5' : 'pt-[max(12px,env(safe-area-inset-top))]'
+        }`}
+      >
         <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
           {onOpenNotifications && !isGuest && (
             <button
@@ -771,7 +830,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       </div>
 
       {/* Top Floating 24h Circular Status (Story) Strip */}
-      <div className="absolute top-[calc(50px+env(safe-area-inset-top))] left-0 right-0 z-20 px-3 py-1.5 flex items-center gap-3 overflow-x-auto no-scrollbar pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent">
+      <div
+        className={`absolute left-0 right-0 z-20 px-3 py-1.5 flex items-center gap-3 overflow-x-auto no-scrollbar pointer-events-auto bg-gradient-to-b from-black/85 via-black/45 to-transparent ${
+          showBrowserApkBanner ? 'top-[46px]' : 'top-[calc(50px+env(safe-area-inset-top))]'
+        }`}
+      >
         {/* Add My Status Button */}
         <button
           type="button"
@@ -835,7 +898,11 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
 
       {/* Slim Admin Announcement Strip (Hidden inside APK/standalone mode) */}
       {!hideAds && announcementBanner?.trim() && !bannerDismissed && (
-        <div className="absolute top-[calc(138px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg">
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 z-20 w-[min(92vw,420px)] rounded-xl bg-black/65 backdrop-blur-md border border-amber-400/35 px-3 py-1.5 flex items-center gap-2 text-[11px] text-amber-100 shadow-lg ${
+            showBrowserApkBanner ? 'top-[134px]' : 'top-[calc(138px+env(safe-area-inset-top))]'
+          }`}
+        >
           <Megaphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span className="truncate flex-1">{announcementBanner}</span>
           <button
@@ -1791,6 +1858,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };
