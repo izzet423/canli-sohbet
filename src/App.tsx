@@ -5123,6 +5123,54 @@ export default function App() {
       type: 'call',
     });
 
+    // 1. Record call history in messages table & top Notification badge
+    const nowTime = new Date().toLocaleTimeString('az-AZ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const nowMs = Date.now();
+    const callText = callType === 'audio' ? '📞 Səsli zəng' : '📹 Görüntülü zəng';
+    const callMsg: DirectChatMessage = {
+      id: `call_msg_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+      senderId: profile.id,
+      text: callText,
+      mediaType: 'text',
+      createdAt: nowTime,
+      createdAtMs: nowMs,
+      isRead: false,
+    };
+
+    setThreads((prev) => {
+      const exists = prev.some((t) => t.friendId === friendId);
+      if (!exists) {
+        return [...prev, { friendId, unreadCount: 0, messages: [callMsg] }];
+      }
+      return prev.map((t) =>
+        t.friendId === friendId
+          ? {
+              ...t,
+              unreadCount: 0,
+              messages: [...t.messages.filter(isMessageWithin7Days), callMsg],
+            }
+          : t
+      );
+    });
+
+    void syncInsertDmMessage(callMsg, friendId, {
+      name: profile.fullName,
+      avatarUrl: profile.avatarUrl,
+    });
+
+    void syncInsertNotification({
+      userId: friendId,
+      actorId: profile.id,
+      actorName: profile.fullName,
+      actorAvatarUrl: profile.avatarUrl || ASSETS.vipAvatar,
+      type: 'system',
+      title: 'Zəng',
+      body: `${profile.fullName || 'İstifadəçi'} sizə zəng etdi (${nowTime})`,
+    });
+
     setActiveCall({
       id: callId,
       friend: friendObj,
@@ -5187,6 +5235,27 @@ export default function App() {
         },
       });
     }
+
+    const nowTime = new Date().toLocaleTimeString('az-AZ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const missedText = `📵 Cavabsız zəng (${nowTime})`;
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.friendId === call.callerId
+          ? {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.text.includes('Səsli zəng') || m.text.includes('Görüntülü zəng')
+                  ? { ...m, text: missedText }
+                  : m
+              ),
+            }
+          : t
+      )
+    );
+
     setIncomingCall(null);
   };
 
@@ -5208,6 +5277,26 @@ export default function App() {
         },
       });
     }
+
+    const nowTime = new Date().toLocaleTimeString('az-AZ', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const missedText = `📵 Cavabsız zəng (${nowTime})`;
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.friendId === peerId
+          ? {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.text.includes('Səsli zəng') || m.text.includes('Görüntülü zəng')
+                  ? { ...m, text: missedText }
+                  : m
+              ),
+            }
+          : t
+      )
+    );
   };
 
   const handleSendDirectMessage = (

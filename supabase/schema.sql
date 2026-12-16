@@ -397,12 +397,14 @@ create table if not exists public.push_subscriptions (
   p256dh text,
   auth text,
   keys jsonb,
+  subscription jsonb,
   created_at timestamptz default timezone('utc'::text, now()) not null,
   updated_at timestamptz default timezone('utc'::text, now()) not null
 );
 
 create index if not exists idx_push_subscriptions_user_id on public.push_subscriptions(user_id);
 alter table public.push_subscriptions add column if not exists keys jsonb;
+alter table public.push_subscriptions add column if not exists subscription jsonb;
 
 alter table public.push_subscriptions enable row level security;
 drop policy if exists "Allow all push_subscriptions" on public.push_subscriptions;

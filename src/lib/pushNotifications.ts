@@ -232,6 +232,7 @@ export async function subscribeUserToWebPush(userId: string): Promise<boolean> {
           p256dh,
           auth,
         },
+        subscription: subJson,
         updated_at: new Date().toISOString(),
       };
       const { error } = await supabase.from('push_subscriptions').upsert(
@@ -239,7 +240,7 @@ export async function subscribeUserToWebPush(userId: string): Promise<boolean> {
         { onConflict: 'endpoint' }
       );
       if (error) {
-        // If keys jsonb column is not yet present, retry with basic columns
+        // If columns are missing, retry with basic columns
         const { error: fallbackErr } = await supabase.from('push_subscriptions').upsert(
           {
             user_id: userId,
