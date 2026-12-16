@@ -1,39 +1,55 @@
-IF p_coin_type IN ('gold', 'coins') THEN
-        SELECT COALESCE(coins, 0) INTO v_bal FROM public.profiles WHERE id = p_sender_id;
-        IF v_bal < p_gift_price THEN
-            RETURN jsonb_build_object('success', false, 'error', 'Kifayət qədər qızıl balansınız yoxdur.');
-        END IF;
-        UPDATE public.profiles SET coins = coins - p_gift_price WHERE id = p_sender_id;
-    ELSE
-        SELECT COALESCE(withdrawable_coins, 0) INTO v_bal FROM public.profiles WHERE id = p_sender_id;
-        IF v_bal < p_gift_price THEN
-            RETURN jsonb_build_object('success', false, 'error', 'Kifayət qədər gümüş balansınız yoxdur.');
-        END IF;
-        UPDATE public.profiles SET withdrawable_coins = withdrawable_coins - p_gift_price WHERE id = p_sender_id;
-    END IF;
+name: Build PulTok Android APK
 
-    v_share := ROUND(p_gift_price * 0.60, 2);
-    UPDATE public.profiles SET withdrawable_coins = COALESCE(withdrawable_coins, 0) + v_share WHERE id = p_receiver_id;
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
 
-    RETURN jsonb_build_object('success', true, 'received', v_share);
-END;
-$$;
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
--- 8. BÜTÜN CƏDVƏLLƏR ÜÇÜN TƏHLÜKƏSİZLİK İCAZƏLƏRİ (RLS)
-DO $$
-DECLARE
-    t TEXT;
-BEGIN
-    FOR t IN SELECT unnest(ARRAY[
-        'notifications', 'live_streams', 'rooms', 'calls', 'posts', 
-        'post_likes', 'post_saves', 'post_comments', 'follows'
-    ])
-    LOOP
-        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
-        EXECUTE format('DROP POLICY IF EXISTS "allow_all_%I" ON public.%I;', t, t);
-        EXECUTE format('CREATE POLICY "allow_all_%I" ON public.%I FOR ALL USING (true) WITH CHECK (true);', t, t);
-    END LOOP;
-END $$;
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
--- 9. SUPABASE KEŞİNİ DƏRHAL YENİLƏ
-NOTIFY pgrst, 'reload schema';
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Install Capacitor Android
+        run: |
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android || true
+          npx cap sync android
+
+      - name: Set Custom App Icon
+        run: |
+          if [ -f "logo.png" ]; then
+            find android/app/src/main/res -name "ic_launcher*.png" -exec cp logo.png {} \;
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulTok-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
