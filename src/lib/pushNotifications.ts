@@ -194,25 +194,64 @@ export async function subscribeUserToWebPush(userId: string): Promise<boolean> {
 
     const subJson = subscription.toJSON();
     const endpoint = subscription.endpoint;
-    const p256dh = subJson.keys?.p256dh || '';
-    const auth = subJson.keys?.auth || '';
+    let p256dh = subJson.keys?.p256dh || '';
+    let auth = subJson.keys?.auth || '';
+
+    if (!p256dh && subscription.getKey) {
+      try {
+        const rawKey = subscription.getKey('p256dh');
+        if (rawKey) {
+          p256dh = btoa(String.fromCharCode(...new Uint8Array(rawKey)));
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (!auth && subscription.getKey) {
+      try {
+        const rawAuth = subscription.getKey('auth');
+        if (rawAuth) {
+          auth = btoa(String.fromCharCode(...new Uint8Array(rawAuth)));
+        }
+      } catch {
+        // ignore
+      }
+    }
 
     if (!endpoint) return false;
 
     const { isSupabaseConfigured, supabase } = await import('./supabase');
     if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.from('push_subscriptions').upsert(
-        {
-          user_id: userId,
-          endpoint,
+      const payloadWithKeys: Record<string, unknown> = {
+        user_id: userId,
+        endpoint,
+        p256dh,
+        auth,
+        keys: {
           p256dh,
           auth,
-          updated_at: new Date().toISOString(),
         },
+        updated_at: new Date().toISOString(),
+      };
+      const { error } = await supabase.from('push_subscriptions').upsert(
+        payloadWithKeys,
         { onConflict: 'endpoint' }
       );
       if (error) {
-        console.warn('Could not save push subscription to Supabase:', error.message);
+        // If keys jsonb column is not yet present, retry with basic columns
+        const { error: fallbackErr } = await supabase.from('push_subscriptions').upsert(
+          {
+            user_id: userId,
+            endpoint,
+            p256dh,
+            auth,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'endpoint' }
+        );
+        if (fallbackErr) {
+          console.warn('Could not save push subscription to Supabase:', fallbackErr.message);
+        }
       }
     }
     return true;

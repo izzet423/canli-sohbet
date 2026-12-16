@@ -26,29 +26,28 @@ self.addEventListener('push', (event) => {
   }
 
   const isCall = data.type === 'call' || data.type === 'incoming_call';
-  const title = data.title || (isCall ? 'Gələn Zəng 📞' : 'PulTok Bildiriş');
+  const title = data.title || (isCall ? 'Gələn Zəng 📞' : 'PulTok');
   const body =
     data.body ||
     (isCall
       ? 'Sizə canlı video/səsli zəng gəlir...'
       : 'PulTok-da yeni bildirişiniz var.');
-  const icon = data.icon || '/icon.svg';
-  const badge = data.badge || '/icon.svg';
+  const icon = data.icon || '/pwa-512x512.png';
+  const badge = data.badge || '/pwa-512x512.png';
+  const targetUrl = data.url || (isCall ? '/messages' : '/');
 
   const options = {
     body,
     icon,
     badge,
     data: {
-      url: data.url || (isCall ? '/messages' : '/'),
+      url: targetUrl,
       type: data.type || (isCall ? 'call' : 'message'),
       ...data,
     },
     // High priority for calls with WhatsApp-like repeated vibration and persistent interaction
-    requireInteraction: isCall ? true : Boolean(data.requireInteraction),
-    vibrate: isCall
-      ? [500, 200, 500, 200, 500, 200, 500]
-      : [200, 100, 200],
+    requireInteraction: true,
+    vibrate: [500, 200, 500, 200, 500],
     tag: isCall ? 'pultok-incoming-call' : data.tag || 'pultok-notification',
     renotify: true,
     actions: isCall
