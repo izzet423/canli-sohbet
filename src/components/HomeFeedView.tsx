@@ -804,9 +804,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       )}
 
       <div className="relative flex-1 min-h-0 w-full bg-black overflow-hidden flex flex-col items-center">
-      {/* Top Floating Feed Switcher + APK + Wallet / Login Pill */}
+      {/* Top Floating Feed Switcher + Wallet / Login Pill + APK Download */}
       <div
-        className={`absolute top-0 left-0 right-0 z-30 px-2.5 sm:px-4 pb-3 flex items-center justify-between gap-1.5 sm:gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent pointer-events-none ${
+        className={`absolute top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-3 flex items-center justify-between gap-1 sm:gap-2 bg-gradient-to-b from-black/85 via-black/40 to-transparent pointer-events-none ${
           showBrowserApkBanner ? 'pt-2.5' : 'pt-[max(12px,env(safe-area-inset-top))]'
         }`}
       >
@@ -826,12 +826,9 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               )}
             </button>
           )}
-          {!hideAds && !isApkOrStandalone() && (
-            <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} />
-          )}
         </div>
 
-        <div className="flex items-center gap-2.5 sm:gap-5 pointer-events-auto mx-auto md:mx-0 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-5 pointer-events-auto mx-auto md:mx-0 min-w-0">
           <button
             type="button"
             onClick={() => setFeedFilter('following')}
@@ -859,32 +856,36 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
           </button>
         </div>
 
-        {isGuest && onOpenAuthPrompt ? (
-          <button
-            type="button"
-            onClick={onOpenAuthPrompt}
-            className="pointer-events-auto min-h-[34px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg shrink-0"
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>Daxil Ol</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenWallet}
-            className="pointer-events-auto min-h-[34px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
-          >
-            <span className="inline-flex items-center gap-1 text-amber-300">
-              <span>🪙</span>
-              <span>{coins}</span>
-            </span>
-            <span className="w-px h-3 bg-white/20" />
-            <span className="inline-flex items-center gap-1 text-cyan-200">
-              <span>🥈</span>
-              <span>{silverCoins}</span>
-            </span>
-          </button>
-        )}
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
+          <ApkDownloadButton compact={true} apkDownloadUrl={apkDownloadUrl} />
+
+          {isGuest && onOpenAuthPrompt ? (
+            <button
+              type="button"
+              onClick={onOpenAuthPrompt}
+              className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-lg shrink-0 whitespace-nowrap"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Daxil Ol</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenWallet}
+              className="min-h-[32px] sm:min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-amber-400/40 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer hover:bg-black/75 transition-colors tabular-nums shrink-0"
+            >
+              <span className="inline-flex items-center gap-1 text-amber-300">
+                <span>🪙</span>
+                <span>{coins}</span>
+              </span>
+              <span className="w-px h-3 bg-white/20" />
+              <span className="inline-flex items-center gap-1 text-cyan-200">
+                <span>🥈</span>
+                <span>{silverCoins}</span>
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Top Floating 24h Circular Status (Story) Strip */}

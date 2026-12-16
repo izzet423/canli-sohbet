@@ -115,10 +115,6 @@
                 w.matchMedia('(display-mode: fullscreen)').matches ||
                 w.matchMedia('(display-mode: minimal-ui)').matches)) ||
             nav.standalone === true;
-          var isWebViewUa =
-            /;\s*wv\)/i.test(ua) ||
-            (/Android/i.test(ua) && /Version\/[\d.]+/i.test(ua) && /Chrome\/[\d.]+/i.test(ua)) ||
-            (/iPhone|iPad|iPod/i.test(ua) && /AppleWebKit/i.test(ua) && !/Safari/i.test(ua));
           var hasNativeBridge = Boolean(
             w.ReactNativeWebView ||
               w.Capacitor ||
@@ -130,7 +126,7 @@
               w.median
           );
 
-          if (isAppParam || isTwaReferrer || isStoredApp || isStandalone || isWebViewUa || hasNativeBridge) {
+          if (isAppParam || isTwaReferrer || isStoredApp || isStandalone || hasNativeBridge) {
             w.__PULTOK_IN_APP__ = true;
             try {
               w.sessionStorage.setItem('pultok_apk_webview_v1', '1');
@@ -154,24 +150,56 @@
       } catch (e) {}
     </script>
     <script>
+      (function () {
+        try {
+          window.__PULTOK_DEFERRED_INSTALL_PROMPT__ = null;
+          window.addEventListener('beforeinstallprompt', function (e) {
+            try {
+              e.preventDefault();
+              window.__PULTOK_DEFERRED_INSTALL_PROMPT__ = e;
+            } catch (err) {}
+          });
+          window.addEventListener('appinstalled', function () {
+            window.__PULTOK_DEFERRED_INSTALL_PROMPT__ = null;
+            window.__PULTOK_PWA_INSTALLED__ = true;
+          });
+        } catch (e) {}
+      })();
+    </script>
+    <script>
       try {
         if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
           window.addEventListener('load', function () {
             try {
-              navigator.serviceWorker.getRegistrations().then(function(registrations) {
-                for(var i = 0; i < registrations.length; i++) {
-                  try {
-                    registrations[i].unregister();
-                  } catch (e) {}
-                }
-                navigator.serviceWorker
-                  .register('/sw.js', { scope: '/' })
-                  .catch(function () {});
-              }).catch(function() {
-                navigator.serviceWorker
-                  .register('/sw.js', { scope: '/' })
-                  .catch(function () {});
-              });
+              navigator.serviceWorker
+                .getRegistrations()
+                .then(function (registrations) {
+                  var hasSw = false;
+                  for (var i = 0; i < registrations.length; i++) {
+                    var scriptUrl =
+                      (registrations[i].active && registrations[i].active.scriptURL) ||
+                      (registrations[i].installing && registrations[i].installing.scriptURL) ||
+                      (registrations[i].waiting && registrations[i].waiting.scriptURL) ||
+                      '';
+                    if (scriptUrl.indexOf('/sw.js') !== -1) {
+                      hasSw = true;
+                    } else {
+                      try {
+                        registrations[i].unregister();
+                      } catch (e) {}
+                    }
+                  }
+                  if (!hasSw) {
+                    navigator.serviceWorker
+                      .register('/sw.js', { scope: '/' })
+                      .catch(function () {});
+                  }
+                })
+                .catch(function () {
+                  navigator.serviceWorker
+                    .register('/sw.js', { scope: '/' })
+                    .catch(function () {});
+                });
             } catch (e) {}
           });
         }

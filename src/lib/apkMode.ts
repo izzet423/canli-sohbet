@@ -37,17 +37,6 @@ export function isApkOrStandalone(): boolean {
       nav?.standalone === true;
     if (isStandalone) return true;
 
-    const ua = nav?.userAgent || '';
-    const isWebViewUa =
-      /;\s*wv\)/i.test(ua) ||
-      (/Android/i.test(ua) &&
-        /Version\/[\d.]+/i.test(ua) &&
-        /Chrome\/[\d.]+/i.test(ua)) ||
-      (/iPhone|iPad|iPod/i.test(ua) &&
-        /AppleWebKit/i.test(ua) &&
-        !/Safari/i.test(ua));
-    if (isWebViewUa) return true;
-
     if (
       w.ReactNativeWebView ||
       w.Capacitor ||

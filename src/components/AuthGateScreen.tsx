@@ -231,9 +231,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
           ) : (
             <span />
           )}
-          {!hideApkButton && (
-            <ApkDownloadButton apkDownloadUrl={apkDownloadUrl} />
-          )}
+          <ApkDownloadButton apkDownloadUrl={apkDownloadUrl} />
         </div>
 
         {/* Logo & Brand */}

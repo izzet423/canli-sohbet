@@ -132,14 +132,21 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={onOpenCreateMenu}
-            className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
-            <span>Yeni Paylaşım / Canlı</span>
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={onOpenCreateMenu}
+              className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-rose-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
+            >
+              <Plus className="w-5 h-5 stroke-[2.5]" />
+              <span>Yeni Paylaşım / Canlı</span>
+            </button>
+
+            <ApkDownloadButton
+              apkDownloadUrl={apkDownloadUrl}
+              className="w-full"
+            />
+          </div>
 
           {canAccessAdmin && onOpenAdminPanel && (
             <button
@@ -154,13 +161,6 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {!hideApkButton && (
-            <ApkDownloadButton
-              compact={true}
-              apkDownloadUrl={apkDownloadUrl}
-              className="w-full"
-            />
-          )}
           <PWAInstallButton compact={true} />
           <p className="text-[11px] text-slate-500 px-2 truncate">
             {resolvedSiteName} · Mobil Sosial Platforma
