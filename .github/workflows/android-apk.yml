@@ -1,53 +1,39 @@
-name: Build PulTok Android APK
+IF p_coin_type IN ('gold', 'coins') THEN
+        SELECT COALESCE(coins, 0) INTO v_bal FROM public.profiles WHERE id = p_sender_id;
+        IF v_bal < p_gift_price THEN
+            RETURN jsonb_build_object('success', false, 'error', 'Kifayət qədər qızıl balansınız yoxdur.');
+        END IF;
+        UPDATE public.profiles SET coins = coins - p_gift_price WHERE id = p_sender_id;
+    ELSE
+        SELECT COALESCE(withdrawable_coins, 0) INTO v_bal FROM public.profiles WHERE id = p_sender_id;
+        IF v_bal < p_gift_price THEN
+            RETURN jsonb_build_object('success', false, 'error', 'Kifayət qədər gümüş balansınız yoxdur.');
+        END IF;
+        UPDATE public.profiles SET withdrawable_coins = withdrawable_coins - p_gift_price WHERE id = p_sender_id;
+    END IF;
 
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/android-apk.yml'
-      - 'capacitor.config.json'
+    v_share := ROUND(p_gift_price * 0.60, 2);
+    UPDATE public.profiles SET withdrawable_coins = COALESCE(withdrawable_coins, 0) + v_share WHERE id = p_receiver_id;
 
-jobs:
-  build-apk:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    RETURN jsonb_build_object('success', true, 'received', v_share);
+END;
+$$;
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+-- 8. BÜTÜN CƏDVƏLLƏR ÜÇÜN TƏHLÜKƏSİZLİK İCAZƏLƏRİ (RLS)
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOR t IN SELECT unnest(ARRAY[
+        'notifications', 'live_streams', 'rooms', 'calls', 'posts', 
+        'post_likes', 'post_saves', 'post_comments', 'follows'
+    ])
+    LOOP
+        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY;', t);
+        EXECUTE format('DROP POLICY IF EXISTS "allow_all_%I" ON public.%I;', t, t);
+        EXECUTE format('CREATE POLICY "allow_all_%I" ON public.%I FOR ALL USING (true) WITH CHECK (true);', t, t);
+    END LOOP;
+END $$;
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Install dependencies and Capacitor
-        run: |
-          npm install --legacy-peer-deps
-          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          mkdir -p dist && echo "<h1>PulTok</h1>" > dist/index.html
-          npx cap add android
-
-      - name: Set App Icon and Permissions
-        run: |
-          cp public/pwa-512x512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || true
-          cp public/pwa-512x512.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png || true
-          cp public/pwa-192x192.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png || true
-          cp public/pwa-192x192.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png || true
-          sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n    <application/' android/app/src/main/AndroidManifest.xml
-
-      - name: Build Signed Debug APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload PulTok APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: PulTok-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+-- 9. SUPABASE KEŞİNİ DƏRHAL YENİLƏ
+NOTIFY pgrst, 'reload schema';
