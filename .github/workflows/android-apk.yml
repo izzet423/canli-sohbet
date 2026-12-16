@@ -27,14 +27,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies and build web
+      - name: Configure npm and build web
         run: |
-          npm install
+          npm config set legacy-peer-deps true
+          npm cache clean --force
+          npm install --force
           npm run build
 
       - name: Install Capacitor Android
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android --force
           npx cap add android || true
           npx cap sync android
 
