@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Share2,
   Smartphone,
@@ -88,6 +89,7 @@ interface HomeFeedViewProps {
   onToggleFollow: (authorId: string, authorName: string) => void;
   onOpenWallet: () => void;
   onOpenNotifications?: () => void;
+  onOpenSearch?: () => void;
   onOpenAuthPrompt?: () => void;
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onOpenCreatorChat: (authorId: string) => void;
@@ -127,6 +129,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onToggleFollow,
   onOpenWallet,
   onOpenNotifications,
+  onOpenSearch,
   onOpenAuthPrompt,
   onOpenPublicProfile,
   onOpenCreatorChat,
@@ -816,14 +819,24 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
               type="button"
               onClick={onOpenNotifications}
               aria-label="Bildirişlər"
-              className="md:hidden relative min-w-[34px] min-h-[34px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+              className="md:hidden relative min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
             >
-              <Bell className="w-4 h-4 text-amber-300" />
+              <Bell className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
               {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
                   {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
                 </span>
               )}
+            </button>
+          )}
+          {onOpenSearch && (
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Axtarış"
+              className="md:hidden relative min-w-[30px] min-h-[30px] sm:min-w-[36px] sm:min-h-[36px] rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
             </button>
           )}
         </div>

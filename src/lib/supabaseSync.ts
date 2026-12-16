@@ -3535,3 +3535,109 @@ export function subscribePulTokRealtime(handlers: {
   }
 }
 
+export interface LiveSearchResults {
+  users: UserProfile[];
+  posts: FeedPost[];
+  voiceRooms: VoiceRoom[];
+  liveStreams: LiveStreamRoom[];
+}
+
+function sanitizePostgrestLikeTerm(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/[%_(),*\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 60)
+    .trim();
+}
+
+export async function fetchPopularProfilesFromSupabase(
+  limitCount = 16
+): Promise<UserProfile[]> {
+  if (!supabase) return [];
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .order('followers_count', { ascending: false })
+      .limit(limitCount);
+    if (error || !Array.isArray(data)) return [];
+    return (data as Record<string, unknown>[])
+      .map(mapProfileFromRow)
+      .filter((u) => Boolean(u.id) && !u.isBanned);
+  } catch (err) {
+    console.warn('[PulTok] fetchPopularProfilesFromSupabase error:', err);
+    return [];
+  }
+}
+
+export async function searchPlatformLive(
+  rawQuery: string,
+  currentUserId = ''
+): Promise<LiveSearchResults | null> {
+  if (!supabase) return null;
+  const term = sanitizePostgrestLikeTerm(rawQuery);
+  if (!term) {
+    return { users: [], posts: [], voiceRooms: [], liveStreams: [] };
+  }
+
+  try {
+    const pattern = `%${term}%`;
+    const [profilesRes, postsRes, roomsRes] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('*')
+        .or(`username.ilike.${pattern},full_name.ilike.${pattern}`)
+        .order('followers_count', { ascending: false })
+        .limit(24),
+      supabase
+        .from('posts')
+        .select('*')
+        .or(
+          `caption.ilike.${pattern},audio_title.ilike.${pattern},author_username.ilike.${pattern},author_name.ilike.${pattern}`
+        )
+        .order('created_at', { ascending: false })
+        .limit(30),
+      supabase
+        .from('live_rooms')
+        .select('*')
+        .or(
+          `title.ilike.${pattern},category.ilike.${pattern},owner_name.ilike.${pattern}`
+        )
+        .order('participant_count', { ascending: false })
+        .limit(24),
+    ]);
+
+    const users = Array.isArray(profilesRes.data)
+      ? (profilesRes.data as Record<string, unknown>[])
+          .map(mapProfileFromRow)
+          .filter((u) => Boolean(u.id) && !u.isBanned)
+      : [];
+
+    const posts = Array.isArray(postsRes.data)
+      ? (postsRes.data as Record<string, unknown>[]).map((row) =>
+          mapPostFromRow(row, currentUserId)
+        )
+      : [];
+
+    const activeRooms = (
+      Array.isArray(roomsRes.data)
+        ? (roomsRes.data as Record<string, unknown>[])
+        : []
+    ).filter((r) => r.is_live !== false && r.status !== 'ended');
+
+    const voiceRooms = activeRooms
+      .filter((r) => r.room_type !== 'live')
+      .map(mapVoiceRoomFromRow);
+
+    const liveStreams = activeRooms
+      .filter((r) => r.room_type === 'live')
+      .map((r) => mapLiveStreamFromRow(r, currentUserId));
+
+    return { users, posts, voiceRooms, liveStreams };
+  } catch (err) {
+    console.warn('[PulTok] searchPlatformLive error:', err);
+    return null;
+  }
+}
+

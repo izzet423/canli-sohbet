@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Home, MessageCircle, Plus, Radio, ShieldCheck, User } from 'lucide-react';
+import { Bell, Home, MessageCircle, Plus, Radio, Search, ShieldCheck, User } from 'lucide-react';
 import type { MainTab } from '../types/pultok';
 import { ApkDownloadButton } from './ApkDownloadButton';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -63,6 +63,19 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
             >
               <Home className="w-5 h-5 shrink-0" />
               <span className="whitespace-nowrap">Ana Səhifə</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('search')}
+              className={`w-full min-h-[46px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition-colors cursor-pointer ${
+                activeTab === 'search'
+                  ? 'bg-white/12 text-amber-300'
+                  : 'text-slate-300 hover:bg-white/5 hover:text-white'
+              }`}
+            >
+              <Search className="w-5 h-5 shrink-0" />
+              <span className="whitespace-nowrap">Axtarış</span>
             </button>
 
             <button
@@ -177,7 +190,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
             : 'bg-[#0B0F19]/95 backdrop-blur-lg border-white/10'
         }`}
       >
-        <div className="grid grid-cols-5 items-center h-16 px-1">
+        <div className="grid grid-cols-6 items-center h-16 px-0.5">
           {/* 1. Ana Səhifə */}
           <button
             type="button"
@@ -186,13 +199,27 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               activeTab === 'home' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Home className={`w-[22px] h-[22px] ${activeTab === 'home' ? 'text-amber-300' : ''}`} />
-            <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
+            <Home className={`w-5 h-5 ${activeTab === 'home' ? 'text-amber-300' : ''}`} />
+            <span className="text-[9px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
               Ana Səhifə
             </span>
           </button>
 
-          {/* 2. Otaqlar */}
+          {/* 2. Axtarış */}
+          <button
+            type="button"
+            onClick={() => onSelectTab('search')}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+              activeTab === 'search' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Search className={`w-5 h-5 ${activeTab === 'search' ? 'text-amber-300' : ''}`} />
+            <span className="text-[9px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
+              Axtarış
+            </span>
+          </button>
+
+          {/* 3. Otaqlar */}
           <button
             type="button"
             onClick={() => onSelectTab('rooms')}
@@ -200,21 +227,21 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               activeTab === 'rooms' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Radio className={`w-[22px] h-[22px] ${activeTab === 'rooms' ? 'text-amber-300' : ''}`} />
-            <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
+            <Radio className={`w-5 h-5 ${activeTab === 'rooms' ? 'text-amber-300' : ''}`} />
+            <span className="text-[9px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
               Otaqlar
             </span>
           </button>
 
-          {/* 3. Ortadakı "+Canlı" düyməsi */}
+          {/* 4. Ortadakı "+Canlı" düyməsi */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={onOpenCreateMenu}
               aria-label="Yeni paylaşım və ya canlı yayım yarat"
-              className="min-w-[54px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
+              className="min-w-[46px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
             >
-              <span className="relative w-11 h-7 flex items-center justify-center">
+              <span className="relative w-10 h-6 flex items-center justify-center">
                 <span
                   aria-hidden="true"
                   className="absolute inset-y-0 left-0 right-1.5 rounded-xl bg-amber-400"
@@ -223,17 +250,17 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
                   aria-hidden="true"
                   className="absolute inset-y-0 left-1.5 right-0 rounded-xl bg-rose-500"
                 />
-                <span className="relative w-9 h-7 rounded-xl bg-white text-slate-950 flex items-center justify-center shadow-md">
+                <span className="relative w-8 h-6 rounded-xl bg-white text-slate-950 flex items-center justify-center shadow-md">
                   <Plus className="w-4 h-4 stroke-[3]" />
                 </span>
               </span>
-              <span className="text-[10px] font-extrabold tracking-tight text-amber-300 whitespace-nowrap">
+              <span className="text-[9px] sm:text-[10px] font-extrabold tracking-tight text-amber-300 whitespace-nowrap">
                 +Canlı
               </span>
             </button>
           </div>
 
-          {/* 4. Mesajlar */}
+          {/* 5. Mesajlar */}
           <button
             type="button"
             onClick={() => onSelectTab('inbox')}
@@ -243,20 +270,20 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
           >
             <div className="relative">
               <MessageCircle
-                className={`w-[22px] h-[22px] ${activeTab === 'inbox' ? 'text-amber-300' : ''}`}
+                className={`w-5 h-5 ${activeTab === 'inbox' ? 'text-amber-300' : ''}`}
               />
               {unreadMessagesCount > 0 && (
-                <span className="absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow">
+                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow">
                   {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
                 </span>
               )}
             </div>
-            <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
+            <span className="text-[9px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
               Mesajlar
             </span>
           </button>
 
-          {/* 5. Profil */}
+          {/* 6. Profil */}
           <button
             type="button"
             onClick={() => onSelectTab('profile')}
@@ -264,8 +291,8 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               activeTab === 'profile' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <User className={`w-[22px] h-[22px] ${activeTab === 'profile' ? 'text-amber-300' : ''}`} />
-            <span className="text-[10px] font-semibold tracking-tight whitespace-nowrap">
+            <User className={`w-5 h-5 ${activeTab === 'profile' ? 'text-amber-300' : ''}`} />
+            <span className="text-[9px] sm:text-[10px] font-semibold tracking-tight whitespace-nowrap">
               Profil
             </span>
           </button>

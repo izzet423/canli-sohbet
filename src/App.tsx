@@ -21,6 +21,7 @@ import { ProfileView } from './components/ProfileView';
 import { PublicProfileModal } from './components/PublicProfileModal';
 import { ResetPasswordModal } from './components/ResetPasswordModal';
 import { RoomsHubView } from './components/RoomsHubView';
+import { SearchView } from './components/SearchView';
 import { SimpleAuthModal } from './components/SimpleAuthModal';
 import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 import { VoiceRoomScreen, type SpinWheelPrize } from './components/VoiceRoomScreen';
@@ -5743,6 +5744,7 @@ export default function App() {
                 if (!requireAuth('Bildirişlər üçün daxil olun')) return;
                 setActiveTab('notifications');
               }}
+              onOpenSearch={() => setActiveTab('search')}
               onOpenAuthPrompt={() => setIsAuthGateModalOpen(true)}
               onOpenPublicProfile={(userId, fallbackName) =>
                 setPublicProfileTarget({ userId, fallbackName })
@@ -5755,6 +5757,32 @@ export default function App() {
                   handleSelectChatFriend(matchFriend.id);
                 }
               }}
+            />
+          </ErrorBoundary>
+        )}
+
+        {activeTab === 'search' && (
+          <ErrorBoundary fallbackTitle="Axtarış bölməsi bərpa edildi">
+            <SearchView
+              currentUserId={profile?.id}
+              platformUsers={safePlatformUsers}
+              posts={visibleFeedPosts}
+              voiceRooms={safeVoiceRooms}
+              liveStreams={safeLiveStreams}
+              followingIds={safeFollowingIds}
+              onlineUserIds={onlineUserIdsSet}
+              blockedByMeIds={blockedByMeIds}
+              blockedMeIds={blockedMeIds}
+              onSelectPost={(postId) => {
+                setFocusPostId(postId);
+                setActiveTab('home');
+              }}
+              onOpenPublicProfile={(userId, fallbackName) =>
+                setPublicProfileTarget({ userId, fallbackName })
+              }
+              onToggleFollow={handleToggleFollow}
+              onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
+              onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
             />
           </ErrorBoundary>
         )}

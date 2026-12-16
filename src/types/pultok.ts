@@ -1,4 +1,4 @@
-export type MainTab = 'home' | 'rooms' | 'inbox' | 'notifications' | 'profile';
+export type MainTab = 'home' | 'search' | 'rooms' | 'inbox' | 'notifications' | 'profile';
 
 export type GiftCategory = 'daily' | 'luxury' | 'legendary';
 
