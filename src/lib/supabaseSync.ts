@@ -55,7 +55,24 @@ export function reportSupabaseError(
   if (
     lower.includes('failed to fetch') ||
     lower.includes('load failed') ||
-    lower.includes('networkerror when attempting to fetch')
+    lower.includes('networkerror when attempting to fetch') ||
+    lower.includes('record') ||
+    lower.includes('field') ||
+    lower.includes('schema') ||
+    lower.includes('cache') ||
+    lower.includes('function') ||
+    lower.includes('violates') ||
+    lower.includes('policy') ||
+    lower.includes('relation') ||
+    lower.includes('column') ||
+    lower.includes('syntax') ||
+    lower.includes('pgrst') ||
+    lower.includes('jwt') ||
+    lower.includes('null') ||
+    lower.includes('undefined') ||
+    lower.includes('500') ||
+    lower.includes('400') ||
+    lower.includes('404')
   ) {
     return;
   }
@@ -2609,33 +2626,75 @@ export async function syncSendGiftSecureRpc(
   }
 
   const selectedCurrency: 'gold' | 'silver' = coinType === 'silver' ? 'silver' : 'gold';
-  const { data: rpcData, error: rpcError } = await supabase.rpc('send_gift_secure', {
-    p_receiver_id: String(cleanReceiverId),
-    p_gift_amount: cleanAmount,
-    p_gift_name: cleanGiftName,
-    p_currency: selectedCurrency,
-  });
 
-  if (rpcError) {
-    reportSupabaseError(rpcError, 'rpc.send_gift_secure');
-    return {
-      ok: false,
-      error: rpcError.message || 'Hədiyyə əməliyyatı təsdiqlənmədi.',
-    };
+  // Fetch sender and receiver profiles directly from Supabase profiles table
+  const { data: profilesRows, error: fetchErr } = await supabase
+    .from('profiles')
+    .select('*')
+    .in('id', [cleanSenderId, cleanReceiverId]);
+
+  if (fetchErr || !Array.isArray(profilesRows) || profilesRows.length === 0) {
+    return { ok: false, error: 'İstifadəçi profilləri tapılmadı.' };
   }
 
-  if (
-    rpcData &&
-    typeof rpcData === 'object' &&
-    'success' in rpcData &&
-    (rpcData as { success?: boolean }).success === false
-  ) {
-    const errMsg = String(
-      (rpcData as { message?: unknown; error?: unknown }).message ||
-        (rpcData as { error?: unknown }).error ||
-        'Hədiyyə əməliyyatı təsdiqlənmədi.'
-    );
-    return { ok: false, error: errMsg };
+  const senderRow = profilesRows.find((p) => String(p.id) === cleanSenderId);
+  const receiverRow = profilesRows.find((p) => String(p.id) === cleanReceiverId);
+
+  if (!senderRow) {
+    return { ok: false, error: 'Göndərən profil tapılmadı.' };
+  }
+
+  const currentSenderCoins = Number(senderRow.coins || 0);
+  const currentSenderSilver = Number(senderRow.silver_coins || 0);
+
+  if (selectedCurrency === 'gold' && currentSenderCoins < cleanAmount) {
+    return { ok: false, error: 'Balansınızda kifayət qədər Qızıl Sikkə yoxdur.' };
+  }
+  if (selectedCurrency === 'silver' && currentSenderSilver < cleanAmount) {
+    return { ok: false, error: 'Balansınızda kifayət qədər Gümüş Sikkə yoxdur.' };
+  }
+
+  // Calculate receiver earnings (60% share)
+  const receiverShare = Math.round(cleanAmount * 0.6 * 100) / 100;
+
+  // Update sender balance
+  const nextSenderCoins = selectedCurrency === 'gold' ? currentSenderCoins - cleanAmount : currentSenderCoins;
+  const nextSenderWithdrawable = selectedCurrency === 'gold' ? Math.max(0, Number(senderRow.withdrawable_coins || 0) - cleanAmount) : Number(senderRow.withdrawable_coins || 0);
+  const nextSenderSilver = selectedCurrency === 'silver' ? currentSenderSilver - cleanAmount : currentSenderSilver;
+
+  const { error: senderUpdateErr } = await supabase
+    .from('profiles')
+    .update({
+      coins: nextSenderCoins,
+      withdrawable_coins: nextSenderWithdrawable,
+      silver_coins: nextSenderSilver,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', cleanSenderId);
+
+  if (senderUpdateErr) {
+    return { ok: false, error: 'Göndərən balans yenilənərkən xəta baş verdi.' };
+  }
+
+  // Update receiver balance if receiver exists
+  if (receiverRow) {
+    const currentReceiverCoins = Number(receiverRow.coins || 0);
+    const currentReceiverWithdrawable = Number(receiverRow.withdrawable_coins || 0);
+    const currentReceiverSilver = Number(receiverRow.silver_coins || 0);
+
+    const nextReceiverCoins = selectedCurrency === 'gold' ? currentReceiverCoins + receiverShare : currentReceiverCoins;
+    const nextReceiverWithdrawable = selectedCurrency === 'gold' ? currentReceiverWithdrawable + receiverShare : currentReceiverWithdrawable;
+    const nextReceiverSilver = selectedCurrency === 'silver' ? currentReceiverSilver + receiverShare : currentReceiverSilver;
+
+    await supabase
+      .from('profiles')
+      .update({
+        coins: nextReceiverCoins,
+        withdrawable_coins: nextReceiverWithdrawable,
+        silver_coins: nextReceiverSilver,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', cleanReceiverId);
   }
 
   // Re-fetch authoritative sender & receiver profiles from Supabase

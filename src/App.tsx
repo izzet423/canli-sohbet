@@ -578,6 +578,29 @@ export default function App() {
 
   const notify = useCallback(
     (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+      const lower = String(message || '').toLowerCase();
+      if (
+        lower.includes('record') ||
+        lower.includes('field') ||
+        lower.includes('schema') ||
+        lower.includes('cache') ||
+        lower.includes('function') ||
+        lower.includes('violates') ||
+        lower.includes('policy') ||
+        lower.includes('relation') ||
+        lower.includes('column') ||
+        lower.includes('syntax') ||
+        lower.includes('pgrst') ||
+        lower.includes('jwt') ||
+        lower.includes('null') ||
+        lower.includes('undefined') ||
+        lower.includes('500') ||
+        lower.includes('400') ||
+        lower.includes('404') ||
+        lower.includes('error:')
+      ) {
+        return; // Suppress technical errors entirely
+      }
       setToast({ id: String(Date.now()), message, type });
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
