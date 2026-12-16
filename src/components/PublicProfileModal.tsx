@@ -20,6 +20,7 @@ import type {
   FeedPost,
   GiftDefinition,
   GiftLogEntry,
+  LiveStreamRoom,
   StoryItem,
   UserProfile,
 } from '../types/pultok';
@@ -44,6 +45,7 @@ interface PublicProfileModalProps {
   currentUserId?: string;
   myFollowingIds?: string[];
   stories?: StoryItem[];
+  liveStreams?: LiveStreamRoom[];
   giftLogs?: GiftLogEntry[];
   giftCatalog?: GiftDefinition[];
   isSelf: boolean;
@@ -67,6 +69,7 @@ interface PublicProfileModalProps {
   ) => boolean | Promise<boolean>;
   onSelectPost: (postId: string) => void;
   onSelectUserProfile?: (userId: string, fallbackName?: string) => void;
+  onJoinLiveStream?: (streamId: string) => void;
   onOpenWallet?: () => void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -81,6 +84,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   currentUserId = '',
   myFollowingIds = [],
   stories = [],
+  liveStreams = [],
   giftLogs = [],
   giftCatalog = GIFT_CATALOG,
   isSelf,
@@ -94,6 +98,7 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
   onSendGift,
   onSelectPost,
   onSelectUserProfile,
+  onJoinLiveStream,
   onOpenWallet,
   onNotify,
 }) => {
@@ -198,6 +203,23 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
     [stories, targetUserId]
   );
 
+  const activeUserLiveStream = useMemo(() => {
+    if (!targetUserId) return null;
+    const list = Array.isArray(liveStreams) ? liveStreams : [];
+    const targetFullName = (user?.fullName || '').trim();
+    return (
+      list.find(
+        (s) =>
+          s.hostId === targetUserId ||
+          Boolean(
+            s.pkState?.active &&
+              (s.pkState.rightUserId === targetUserId ||
+                (targetFullName && s.pkState.rightName === targetFullName))
+          )
+      ) || null
+    );
+  }, [liveStreams, targetUserId, user?.fullName]);
+
   if (!user) return null;
 
   const effectiveFollowingCount = Math.max(
@@ -269,9 +291,18 @@ export const PublicProfileModal: React.FC<PublicProfileModalProps> = ({
             isSelf={false}
             onlineUserIds={onlineUserIds}
             activeStory={activeStory}
+            activeLiveStream={activeUserLiveStream}
             copiedUsername={copiedUsername}
             onCopyUsername={handleCopyUsername}
             onOpenStoryPreview={(story) => setPreviewStory(story)}
+            onJoinLiveStream={
+              onJoinLiveStream
+                ? (streamId) => {
+                    onClose();
+                    onJoinLiveStream(streamId);
+                  }
+                : undefined
+            }
           />
 
           {/* 2. Glassmorphism Statistics Row */}

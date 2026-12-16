@@ -534,6 +534,9 @@ export default function App() {
     hostId: string;
     hostName: string;
     hostAvatar: string;
+    hostTitle?: string;
+    hostCover?: string;
+    inviteKind?: 'pk' | 'guest';
     targetUserId: string;
   } | null>(null);
   const [autoJoinPkStreamId, setAutoJoinPkStreamId] = useState<string | null>(
@@ -1972,6 +1975,9 @@ export default function App() {
               hostId?: string;
               hostName?: string;
               hostAvatar?: string;
+              hostTitle?: string;
+              hostCover?: string;
+              inviteKind?: 'pk' | 'guest';
               targetUserId?: string;
             };
             if (
@@ -1995,6 +2001,9 @@ export default function App() {
               hostId: p.hostId,
               hostName: p.hostName || 'Yayımçı',
               hostAvatar: p.hostAvatar || ASSETS.vipAvatar,
+              hostTitle: p.hostTitle,
+              hostCover: p.hostCover,
+              inviteKind: p.inviteKind === 'guest' ? 'guest' : 'pk',
               targetUserId: p.targetUserId,
             });
           })
@@ -2029,16 +2038,38 @@ export default function App() {
                     rightUserId: p.opponentId,
                   };
                   void syncUpdateLiveRoomPkState(s.id, nextPk);
+                  void syncInsertRoomMessage({
+                    id: `lpk_start_${startMs}`,
+                    room_id: s.id,
+                    sender_id: currentUserId,
+                    sender_name: s.hostName,
+                    msg_type: 'system',
+                    text: `__PK_START__:${startMs}:video:${encodeURIComponent(
+                      p.opponentName || 'Rəqib VIP'
+                    )}:${encodeURIComponent(p.opponentId || '')}`,
+                  });
+                  void syncInsertRoomMessage({
+                    id: `lpk_ch_${startMs}`,
+                    room_id: s.id,
+                    sender_id: p.opponentId || currentUserId,
+                    sender_name: p.opponentName || 'Rəqib VIP',
+                    msg_type: 'system',
+                    text: `__PK_CHALLENGER__:${encodeURIComponent(
+                      p.opponentName || 'Rəqib VIP'
+                    )}:${encodeURIComponent(p.opponentAvatar || '')}:${encodeURIComponent(
+                      p.opponentId || ''
+                    )}`,
+                  });
                   return { ...s, pkState: nextPk };
                 })
               );
               notify(
-                `⚔️ ${p.opponentName || 'Rəqib'} PK dəvətini qəbul etdi!`,
+                `⚔️ ${p.opponentName || 'Rəqib'} dəvəti qəbul etdi! Ortaq ekran açıldı.`,
                 'success'
               );
             } else {
               notify(
-                `${p.opponentName || 'İstifadəçi'} PK dəvətini rədd etdi`,
+                `${p.opponentName || 'İstifadəçi'} dəvəti rədd etdi`,
                 'info'
               );
             }
@@ -3485,6 +3516,18 @@ export default function App() {
       })
     );
     void syncToggleBookmarkRow(profile.id, postId, nextBookmarked);
+    if (nextBookmarked && targetPost && targetPost.authorId !== profile.id) {
+      void syncInsertNotification({
+        userId: targetPost.authorId,
+        actorId: profile.id,
+        actorName: profile.fullName,
+        actorAvatarUrl: profile.avatarUrl,
+        type: 'bookmark',
+        title: `${profile.fullName} paylaşımını yadda saxladı`,
+        body: targetPost.caption.slice(0, 80) || 'Əlfəcinlərə əlavə etdi',
+        postId: targetPost.id,
+      });
+    }
     notify(
       nextBookmarked ? 'Əlfəcinlərə əlavə edildi' : 'Əlfəcindən çıxarıldı',
       'success'
@@ -3593,6 +3636,7 @@ export default function App() {
   };
 
   const handleSharePost = (postId: string) => {
+    const targetPost = posts.find((p) => p.id === postId);
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== postId) return p;
@@ -3601,6 +3645,18 @@ export default function App() {
         return updated;
       })
     );
+    if (profile && targetPost && targetPost.authorId !== profile.id) {
+      void syncInsertNotification({
+        userId: targetPost.authorId,
+        actorId: profile.id,
+        actorName: profile.fullName,
+        actorAvatarUrl: profile.avatarUrl,
+        type: 'share',
+        title: `${profile.fullName} paylaşımını paylaşdı`,
+        body: targetPost.caption.slice(0, 80) || 'Paylaşım linkini paylaşdı',
+        postId: targetPost.id,
+      });
+    }
     const shareUrl = `${window.location.origin}/?post=${postId}`;
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(shareUrl).catch(() => {});
@@ -3655,6 +3711,18 @@ export default function App() {
         return updated;
       })
     );
+    if (post.authorId !== profile.id) {
+      void syncInsertNotification({
+        userId: post.authorId,
+        actorId: profile.id,
+        actorName: profile.fullName,
+        actorAvatarUrl: profile.avatarUrl,
+        type: 'share',
+        title: `${profile.fullName} paylaşımını paylaşdı`,
+        body: `${friend?.name || 'Bir dostu'} ilə paylaşdı`,
+        postId: post.id,
+      });
+    }
     notify(
       `${friend?.name || 'Dostunuza'} paylaşım göndərildi!`,
       'success'
@@ -4826,9 +4894,10 @@ export default function App() {
           actorId: profile.id,
           actorName: profile.fullName,
           actorAvatarUrl: profile.avatarUrl,
-          type: 'system',
+          type: 'live',
           title: `🔴 ${profile.fullName} canlı yayım başlatdı!`,
-          body: newStream.title,
+          body: `${newStream.title} · İzləmək üçün toxunun`,
+          postId: `live:${streamId}`,
         });
       });
     });
@@ -5659,6 +5728,14 @@ export default function App() {
                 setFocusPostId(postId);
                 setActiveTab('home');
               }}
+              onOpenLiveStream={(streamId) => {
+                const exists = safeLiveStreams.some((s) => s.id === streamId);
+                if (!exists) {
+                  notify('Bu canlı yayım artıq başa çatıb.', 'info');
+                  return;
+                }
+                setActiveLiveStreamId(streamId);
+              }}
               onOpenUserChat={(userId) => {
                 setActiveTab('inbox');
                 handleSelectChatFriend(userId);
@@ -5680,6 +5757,7 @@ export default function App() {
               onlineUserIds={onlineUserIdsSet}
               followingIds={safeFollowingIds}
               stories={safeStories}
+              liveStreams={safeLiveStreams}
               giftLogs={safeGiftLogs}
               siteSettings={siteSettings}
               youtubeTasks={safeYoutubeTasks}
@@ -5700,6 +5778,7 @@ export default function App() {
               onOpenPublicProfile={(userId, fallbackName) =>
                 setPublicProfileTarget({ userId, fallbackName })
               }
+              onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
               onNotify={notify}
               onSelectPost={(postId) => {
                 setFocusPostId(postId);
@@ -5819,7 +5898,7 @@ export default function App() {
               setActiveTab('home');
               notify('Canlı yayım bitirildi.', 'info');
             }}
-            onSendPkInvite={async (opponent) => {
+            onSendPkInvite={async (opponent, mode) => {
               if (!pkSignalingChannelRef.current || !profile) return false;
               const inviteId = `pki_${Date.now()}_${Math.random()
                 .toString(36)
@@ -5833,6 +5912,9 @@ export default function App() {
                   hostId: profile.id,
                   hostName: profile.fullName,
                   hostAvatar: profile.avatarUrl || ASSETS.vipAvatar,
+                  hostTitle: activeLiveStream.title,
+                  hostCover: activeLiveStream.coverUrl,
+                  inviteKind: mode === 'guest' ? 'guest' : 'pk',
                   targetUserId: opponent.id,
                 },
               });
@@ -5894,8 +5976,10 @@ export default function App() {
           currentUserId={profile?.id || ''}
           myFollowingIds={safeFollowingIds}
           stories={safeStories}
+          liveStreams={safeLiveStreams}
           giftLogs={safeGiftLogs}
           giftCatalog={safeGiftCatalog}
+          onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
           isSelf={Boolean(
             profile &&
               resolvedPublicProfileUser &&
@@ -6231,9 +6315,13 @@ export default function App() {
                 referrerPolicy="no-referrer"
                 className="w-full h-full rounded-full object-cover border-2 border-[#0A0F1D]"
               />
-              <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[10px] font-black inline-flex items-center gap-1 shadow">
+              <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[10px] font-black inline-flex items-center gap-1 shadow whitespace-nowrap">
                 <Swords className="w-3 h-3" />
-                <span>PK DƏVƏTİ</span>
+                <span>
+                  {incomingPkInvite.inviteKind === 'guest'
+                    ? 'QONAQ DƏVƏTİ'
+                    : 'PK DƏVƏTİ'}
+                </span>
               </span>
             </div>
 
@@ -6242,7 +6330,9 @@ export default function App() {
                 {incomingPkInvite.hostName}
               </h3>
               <p className="text-xs text-slate-300">
-                Sizi 5 dəqiqəlik Canlı PK döyüşünə dəvət edir!
+                {incomingPkInvite.inviteKind === 'guest'
+                  ? 'Sizi ortaq canlı yayım ekranına (qonaq kimi) dəvət edir!'
+                  : 'Sizi 5 dəqiqəlik Canlı PK döyüşünə dəvət edir!'}
               </p>
             </div>
 
@@ -6278,7 +6368,46 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   const inv = incomingPkInvite;
+                  const startMs = Date.now();
+                  const nextPk: PkBattleState = {
+                    active: true,
+                    mode: 'video',
+                    startedAtMs: startMs,
+                    durationSec: 300,
+                    seat1Score: 0,
+                    seat2Score: 0,
+                    leftName: inv.hostName,
+                    rightName: profile.fullName,
+                    leftAvatar: inv.hostAvatar || ASSETS.vipAvatar,
+                    rightAvatar: profile.avatarUrl || ASSETS.vipAvatar,
+                    rightUserId: profile.id,
+                  };
                   setIncomingPkInvite(null);
+
+                  setLiveStreams((prev) => {
+                    const exists = prev.some((s) => s.id === inv.hostStreamId);
+                    if (exists) {
+                      return prev.map((s) =>
+                        s.id === inv.hostStreamId ? { ...s, pkState: nextPk } : s
+                      );
+                    }
+                    const synthesized: LiveStreamRoom = {
+                      id: inv.hostStreamId,
+                      title: inv.hostTitle || `${inv.hostName} · Canlı Yayım`,
+                      hostId: inv.hostId,
+                      hostName: inv.hostName,
+                      hostUsername: '',
+                      hostAvatarUrl: inv.hostAvatar || ASSETS.vipAvatar,
+                      coverUrl: inv.hostCover || inv.hostAvatar || ASSETS.coverBaku,
+                      viewerCount: 2,
+                      totalDiamonds: 0,
+                      isHostSelf: false,
+                      messages: [],
+                      pkState: nextPk,
+                    };
+                    return [synthesized, ...prev];
+                  });
+
                   if (pkSignalingChannelRef.current) {
                     void pkSignalingChannelRef.current.send({
                       type: 'broadcast',

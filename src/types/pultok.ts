@@ -192,7 +192,7 @@ export interface InboxNotification {
   actorId?: string;
   actorName?: string;
   actorAvatarUrl?: string;
-  type: 'like' | 'comment' | 'follow' | 'gift' | 'system';
+  type: 'like' | 'comment' | 'follow' | 'gift' | 'bookmark' | 'share' | 'live' | 'system';
   title: string;
   body: string;
   postId?: string;

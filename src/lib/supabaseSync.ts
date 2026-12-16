@@ -336,6 +336,7 @@ export function parsePkStateFromRow(row: Record<string, unknown>): PkBattleState
         rightName: obj.rightName ? String(obj.rightName) : undefined,
         leftAvatar: obj.leftAvatar ? String(obj.leftAvatar) : undefined,
         rightAvatar: obj.rightAvatar ? String(obj.rightAvatar) : undefined,
+        rightUserId: obj.rightUserId ? String(obj.rightUserId) : undefined,
         winnerSide:
           obj.winnerSide === 'red' || obj.winnerSide === 'blue' || obj.winnerSide === 'draw'
             ? obj.winnerSide
@@ -2329,7 +2330,10 @@ export function mapNotificationFromRow(
     rawType === 'like' ||
     rawType === 'comment' ||
     rawType === 'follow' ||
-    rawType === 'gift'
+    rawType === 'gift' ||
+    rawType === 'bookmark' ||
+    rawType === 'share' ||
+    rawType === 'live'
       ? rawType
       : 'system';
 

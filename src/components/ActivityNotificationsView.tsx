@@ -2,10 +2,13 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
+  Bookmark,
   CheckCheck,
   Gift,
   Heart,
   MessageCircle,
+  Radio,
+  Share2,
   UserPlus,
 } from 'lucide-react';
 import type { InboxNotification } from '../types/pultok';
@@ -14,17 +17,19 @@ interface ActivityNotificationsViewProps {
   notifications: InboxNotification[];
   onMarkAllRead: () => void;
   onOpenPost?: (postId: string) => void;
+  onOpenLiveStream?: (streamId: string) => void;
   onOpenUserChat?: (userId: string) => void;
   onOpenPublicProfile?: (userId: string) => void;
   onOpenInbox?: () => void;
 }
 
-type FilterKey = 'all' | 'like' | 'comment' | 'follow' | 'gift';
+type FilterKey = 'all' | 'live' | 'like' | 'comment' | 'bookmark' | 'share' | 'follow' | 'gift';
 
 export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps> = ({
   notifications,
   onMarkAllRead,
   onOpenPost,
+  onOpenLiveStream,
   onOpenUserChat,
   onOpenPublicProfile,
   onOpenInbox,
@@ -39,12 +44,21 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
 
   const visibleNotifications = useMemo(() => {
     if (filter === 'all') return safeNotifications;
+    if (filter === 'live') {
+      return safeNotifications.filter(
+        (n) => n.type === 'live' || Boolean(n.postId?.startsWith('live:'))
+      );
+    }
     return safeNotifications.filter((n) => n.type === filter);
   }, [safeNotifications, filter]);
 
   const handleItemClick = (notif: InboxNotification) => {
     if (notif.unread) {
       onMarkAllRead();
+    }
+    if (notif.postId?.startsWith('live:') && onOpenLiveStream) {
+      onOpenLiveStream(notif.postId.slice(5));
+      return;
     }
     if (notif.postId && onOpenPost) {
       onOpenPost(notif.postId);
@@ -101,10 +115,13 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
             {(
               [
                 { key: 'all', label: 'Hamısı' },
-                { key: 'like', label: 'Bəyənmələr' },
-                { key: 'comment', label: 'Şərhlər' },
-                { key: 'follow', label: 'İzləyicilər' },
-                { key: 'gift', label: 'Hədiyyələr' },
+                { key: 'live', label: 'Canlı' },
+                { key: 'like', label: 'Bəyənmə' },
+                { key: 'comment', label: 'Şərh' },
+                { key: 'bookmark', label: 'Yaddaş' },
+                { key: 'share', label: 'Paylaşım' },
+                { key: 'follow', label: 'İzləyici' },
+                { key: 'gift', label: 'Hədiyyə' },
               ] as const
             ).map((item) => (
               <button
@@ -158,10 +175,16 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
                     />
                     <span
                       className={`absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full border-2 border-[#121728] flex items-center justify-center ${
-                        notif.type === 'like'
+                        notif.type === 'live' || notif.postId?.startsWith('live:')
+                          ? 'bg-rose-600 text-white animate-pulse'
+                          : notif.type === 'like'
                           ? 'bg-rose-500 text-white'
                           : notif.type === 'comment'
                           ? 'bg-emerald-500 text-white'
+                          : notif.type === 'bookmark'
+                          ? 'bg-amber-500 text-slate-950'
+                          : notif.type === 'share'
+                          ? 'bg-cyan-500 text-slate-950'
                           : notif.type === 'follow'
                           ? 'bg-sky-500 text-white'
                           : notif.type === 'gift'
@@ -169,10 +192,16 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
                           : 'bg-violet-500 text-white'
                       }`}
                     >
-                      {notif.type === 'like' ? (
+                      {notif.type === 'live' || notif.postId?.startsWith('live:') ? (
+                        <Radio className="w-2.5 h-2.5" />
+                      ) : notif.type === 'like' ? (
                         <Heart className="w-2.5 h-2.5 fill-current" />
                       ) : notif.type === 'comment' ? (
                         <MessageCircle className="w-2.5 h-2.5" />
+                      ) : notif.type === 'bookmark' ? (
+                        <Bookmark className="w-2.5 h-2.5 fill-current" />
+                      ) : notif.type === 'share' ? (
+                        <Share2 className="w-2.5 h-2.5" />
                       ) : notif.type === 'follow' ? (
                         <UserPlus className="w-2.5 h-2.5" />
                       ) : notif.type === 'gift' ? (
@@ -185,10 +214,16 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
                 ) : (
                   <div
                     className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
-                      notif.type === 'like'
+                      notif.type === 'live' || notif.postId?.startsWith('live:')
+                        ? 'bg-rose-600/25 text-rose-400 animate-pulse'
+                        : notif.type === 'like'
                         ? 'bg-rose-500/20 text-rose-400'
                         : notif.type === 'comment'
                         ? 'bg-emerald-500/20 text-emerald-400'
+                        : notif.type === 'bookmark'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : notif.type === 'share'
+                        ? 'bg-cyan-500/20 text-cyan-300'
                         : notif.type === 'follow'
                         ? 'bg-sky-500/20 text-sky-400'
                         : notif.type === 'gift'
@@ -196,10 +231,16 @@ export const ActivityNotificationsView: React.FC<ActivityNotificationsViewProps>
                         : 'bg-violet-500/20 text-violet-300'
                     }`}
                   >
-                    {notif.type === 'like' ? (
+                    {notif.type === 'live' || notif.postId?.startsWith('live:') ? (
+                      <Radio className="w-5 h-5" />
+                    ) : notif.type === 'like' ? (
                       <Heart className="w-5 h-5" />
                     ) : notif.type === 'comment' ? (
                       <MessageCircle className="w-5 h-5" />
+                    ) : notif.type === 'bookmark' ? (
+                      <Bookmark className="w-5 h-5" />
+                    ) : notif.type === 'share' ? (
+                      <Share2 className="w-5 h-5" />
                     ) : notif.type === 'follow' ? (
                       <UserPlus className="w-5 h-5" />
                     ) : notif.type === 'gift' ? (

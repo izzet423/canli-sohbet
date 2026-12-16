@@ -13,7 +13,9 @@ import {
   Image as ImageIcon,
   Link2,
   Play,
+  Radio,
   Sparkles,
+  Swords,
   UserCheck,
   UserPlus,
   Users,
@@ -27,6 +29,7 @@ import { sanitizeSafeUrl } from '../lib/security';
 import type {
   FeedPost,
   GiftLogEntry,
+  LiveStreamRoom,
   ProfileSocialLinks,
   StoryItem,
   UserProfile,
@@ -162,10 +165,12 @@ interface VipProfileBannerAndIdentityProps {
   isSelf: boolean;
   onlineUserIds?: Set<string>;
   activeStory?: StoryItem | null;
+  activeLiveStream?: LiveStreamRoom | null;
   copiedUsername: boolean;
   onCopyUsername: () => void;
   onOpenAvatarOrCoverMenu?: () => void;
   onOpenStoryPreview?: (story: StoryItem) => void;
+  onJoinLiveStream?: (streamId: string) => void;
   onOpenEditBioLinks?: () => void;
 }
 
@@ -176,10 +181,12 @@ export const VipProfileBannerAndIdentity: React.FC<
   isSelf,
   onlineUserIds,
   activeStory,
+  activeLiveStream,
   copiedUsername,
   onCopyUsername,
   onOpenAvatarOrCoverMenu,
   onOpenStoryPreview,
+  onJoinLiveStream,
   onOpenEditBioLinks,
 }) => {
   const isUserOnline = onlineUserIds
@@ -244,8 +251,12 @@ export const VipProfileBannerAndIdentity: React.FC<
     accentClass: string;
   }>;
 
+  const isLivePk = Boolean(activeLiveStream?.pkState?.active);
+
   const handleAvatarClick = () => {
-    if (isSelf) {
+    if (!isSelf && activeLiveStream && onJoinLiveStream) {
+      onJoinLiveStream(activeLiveStream.id);
+    } else if (isSelf) {
       onOpenAvatarOrCoverMenu?.();
     } else if (activeStory && onOpenStoryPreview) {
       onOpenStoryPreview(activeStory);
@@ -315,18 +326,24 @@ export const VipProfileBannerAndIdentity: React.FC<
               : user.fullName
           }
           className={`relative group focus:outline-none ${
-            isSelf || activeStory ? 'cursor-pointer' : 'cursor-default'
+            isSelf || activeStory || activeLiveStream ? 'cursor-pointer' : 'cursor-default'
           }`}
         >
           {/* Outer Luminous Halo */}
           <span
             aria-hidden="true"
-            className="absolute -inset-2 rounded-full bg-gradient-to-tr from-amber-400/50 via-fuchsia-500/45 to-purple-500/50 blur-md opacity-80 group-hover:opacity-100 transition-opacity"
+            className={`absolute -inset-2 rounded-full blur-md transition-opacity ${
+              activeLiveStream
+                ? 'bg-gradient-to-tr from-rose-500/80 via-amber-400/75 to-fuchsia-500/80 opacity-100 animate-pulse'
+                : 'bg-gradient-to-tr from-amber-400/50 via-fuchsia-500/45 to-purple-500/50 opacity-80 group-hover:opacity-100'
+            }`}
           />
 
           <div
             className={`relative w-24 h-24 sm:w-28 sm:h-28 rounded-full p-[3px] shadow-2xl ${
-              activeStory
+              activeLiveStream
+                ? 'bg-gradient-to-tr from-rose-500 via-amber-400 to-rose-600'
+                : activeStory
                 ? 'bg-gradient-to-tr from-amber-300 via-rose-500 to-fuchsia-500'
                 : 'bg-gradient-to-tr from-amber-300 via-yellow-400 to-purple-500'
             }`}
@@ -345,7 +362,12 @@ export const VipProfileBannerAndIdentity: React.FC<
             )}
           </div>
 
-          {isSelf ? (
+          {activeLiveStream ? (
+            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 text-white text-[9px] font-black border border-white/40 whitespace-nowrap shadow-[0_0_14px_rgba(244,63,94,0.8)] inline-flex items-center gap-1 animate-pulse">
+              {isLivePk ? <Swords className="w-2.5 h-2.5" /> : <Radio className="w-2.5 h-2.5" />}
+              <span>{isLivePk ? 'CANLI PK' : 'CANLI'}</span>
+            </span>
+          ) : isSelf ? (
             <span className="absolute bottom-0.5 right-0.5 w-8 h-8 rounded-full bg-gradient-to-tr from-amber-400 to-yellow-300 text-slate-950 border-2 border-[#0B0F19] flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
               <Camera className="w-4 h-4" />
             </span>
@@ -420,6 +442,24 @@ export const VipProfileBannerAndIdentity: React.FC<
             </button>
           )}
         </div>
+
+        {/* Clickable Live / PK Join Pill when User is Actively Broadcasting or in PK */}
+        {activeLiveStream && onJoinLiveStream && (
+          <button
+            type="button"
+            onClick={() => onJoinLiveStream(activeLiveStream.id)}
+            className="mt-2.5 min-h-[38px] px-4 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 hover:brightness-110 border border-rose-200/60 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-[0_0_22px_rgba(244,63,94,0.55)] cursor-pointer transition-all active:scale-95"
+          >
+            {isLivePk ? (
+              <Swords className="w-4 h-4 animate-pulse shrink-0" />
+            ) : (
+              <Radio className="w-4 h-4 animate-pulse shrink-0" />
+            )}
+            <span>
+              {isLivePk ? '⚔️ Canlı PK Yayıma Qoşul' : '🔴 Canlı Yayıma Qoşul'}
+            </span>
+          </button>
+        )}
 
         {/* Colorful Styled Bio */}
         <p className="mt-2 max-w-md text-xs sm:text-sm font-medium leading-relaxed bg-gradient-to-r from-amber-100 via-rose-100 to-purple-200 bg-clip-text text-transparent">

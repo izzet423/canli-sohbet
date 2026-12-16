@@ -166,18 +166,111 @@ create table if not exists public.coin_orders (
   created_at timestamptz default now()
 );
 
+-- Optional live_rooms columns for PK, themes, music, and status
+alter table public.live_rooms add column if not exists pk_state jsonb;
+alter table public.live_rooms add column if not exists room_theme text default 'gold_palace';
+alter table public.live_rooms add column if not exists music_url text;
+alter table public.live_rooms add column if not exists music_title text;
+alter table public.live_rooms add column if not exists status text default 'live';
+
+create table if not exists public.bookmarks (
+  id text primary key, -- user_id:post_id
+  user_id text not null,
+  post_id text not null,
+  created_at timestamptz default now()
+);
+
+create table if not exists public.messages (
+  id text primary key,
+  sender_id text not null,
+  receiver_id text not null,
+  content text not null,
+  media_type text default 'text',
+  media_url text,
+  is_read boolean default false,
+  created_at timestamptz default now()
+);
+
+create table if not exists public.user_blocks (
+  id uuid default gen_random_uuid() primary key,
+  blocker_id text not null,
+  blocked_id text not null,
+  created_at timestamptz default now(),
+  unique (blocker_id, blocked_id)
+);
+
+create table if not exists public.user_reports (
+  id text primary key,
+  reporter_id text not null,
+  reporter_name text default '',
+  reported_user_id text not null,
+  reported_user_name text default '',
+  reported_user_username text default '',
+  reason text not null default 'Spam',
+  details text default '',
+  status text default 'Açıq',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.app_settings (
+  id text primary key,
+  card_number text default '',
+  card_holder_name text default '',
+  m10_number text default '',
+  whatsapp_number text default '',
+  telegram_username text default '',
+  telegram_channel text default 'pultok_official',
+  telegram_bot_token text default '',
+  telegram_admin_chat_id text default '',
+  binance_pay_id text default '',
+  adsense_client_id text default '',
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.payment_receipts (
+  id uuid default gen_random_uuid() primary key,
+  user_id text not null,
+  amount_azn numeric not null,
+  coins_to_add integer not null,
+  receipt_url text not null,
+  status text default 'pending',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.withdrawal_requests (
+  id text primary key,
+  user_id text not null,
+  user_name text default '',
+  user_username text default '',
+  amount_coins integer not null,
+  amount_silver integer default 0,
+  amount_azn numeric not null,
+  method text not null default 'm10',
+  destination text not null,
+  status text default 'Gözləmədə',
+  created_at_label text default 'İndi',
+  created_at timestamptz default now()
+);
+
 -- Enable RLS
 alter table public.profiles enable row level security;
 alter table public.posts enable row level security;
 alter table public.follows enable row level security;
+alter table public.bookmarks enable row level security;
 alter table public.stories enable row level security;
 alter table public.live_rooms enable row level security;
 alter table public.room_seats enable row level security;
 alter table public.calls enable row level security;
 alter table public.direct_messages enable row level security;
+alter table public.messages enable row level security;
 alter table public.room_messages enable row level security;
 alter table public.notifications enable row level security;
 alter table public.coin_orders enable row level security;
+alter table public.user_blocks enable row level security;
+alter table public.user_reports enable row level security;
+alter table public.app_settings enable row level security;
+alter table public.payment_receipts enable row level security;
+alter table public.withdrawal_requests enable row level security;
 
 -- Policies (idempotent drop-if-exists before create)
 drop policy if exists "Public read profiles" on public.profiles;
@@ -194,6 +287,11 @@ drop policy if exists "Public read follows" on public.follows;
 drop policy if exists "Auth write follows" on public.follows;
 create policy "Public read follows" on public.follows for select using (true);
 create policy "Auth write follows" on public.follows for all using (true);
+
+drop policy if exists "Public read bookmarks" on public.bookmarks;
+drop policy if exists "Auth write bookmarks" on public.bookmarks;
+create policy "Public read bookmarks" on public.bookmarks for select using (true);
+create policy "Auth write bookmarks" on public.bookmarks for all using (true);
 
 drop policy if exists "Public read stories" on public.stories;
 drop policy if exists "Auth write stories" on public.stories;
@@ -220,6 +318,11 @@ drop policy if exists "Auth write direct_messages" on public.direct_messages;
 create policy "Public read direct_messages" on public.direct_messages for select using (true);
 create policy "Auth write direct_messages" on public.direct_messages for all using (true);
 
+drop policy if exists "Public read messages" on public.messages;
+drop policy if exists "Auth write messages" on public.messages;
+create policy "Public read messages" on public.messages for select using (true);
+create policy "Auth write messages" on public.messages for all using (true);
+
 drop policy if exists "Public read room_messages" on public.room_messages;
 drop policy if exists "Auth write room_messages" on public.room_messages;
 create policy "Public read room_messages" on public.room_messages for select using (true);
@@ -234,6 +337,31 @@ drop policy if exists "Public read coin_orders" on public.coin_orders;
 drop policy if exists "Auth write coin_orders" on public.coin_orders;
 create policy "Public read coin_orders" on public.coin_orders for select using (true);
 create policy "Auth write coin_orders" on public.coin_orders for all using (true);
+
+drop policy if exists "Public read user_blocks" on public.user_blocks;
+drop policy if exists "Auth write user_blocks" on public.user_blocks;
+create policy "Public read user_blocks" on public.user_blocks for select using (true);
+create policy "Auth write user_blocks" on public.user_blocks for all using (true);
+
+drop policy if exists "Public read user_reports" on public.user_reports;
+drop policy if exists "Auth write user_reports" on public.user_reports;
+create policy "Public read user_reports" on public.user_reports for select using (true);
+create policy "Auth write user_reports" on public.user_reports for all using (true);
+
+drop policy if exists "Public read app_settings" on public.app_settings;
+drop policy if exists "Auth write app_settings" on public.app_settings;
+create policy "Public read app_settings" on public.app_settings for select using (true);
+create policy "Auth write app_settings" on public.app_settings for all using (true);
+
+drop policy if exists "Public read payment_receipts" on public.payment_receipts;
+drop policy if exists "Auth write payment_receipts" on public.payment_receipts;
+create policy "Public read payment_receipts" on public.payment_receipts for select using (true);
+create policy "Auth write payment_receipts" on public.payment_receipts for all using (true);
+
+drop policy if exists "Public read withdrawal_requests" on public.withdrawal_requests;
+drop policy if exists "Auth write withdrawal_requests" on public.withdrawal_requests;
+create policy "Public read withdrawal_requests" on public.withdrawal_requests for select using (true);
+create policy "Auth write withdrawal_requests" on public.withdrawal_requests for all using (true);
 
 -- Storage Bucket for Posts, Stories & Chat Media
 insert into storage.buckets (id, name, public)
@@ -259,11 +387,18 @@ create publication supabase_realtime for table
   public.profiles,
   public.posts,
   public.follows,
+  public.bookmarks,
   public.stories,
   public.live_rooms,
   public.room_seats,
   public.calls,
   public.direct_messages,
+  public.messages,
   public.room_messages,
   public.notifications,
-  public.coin_orders;
+  public.coin_orders,
+  public.user_blocks,
+  public.user_reports,
+  public.app_settings,
+  public.payment_receipts,
+  public.withdrawal_requests;

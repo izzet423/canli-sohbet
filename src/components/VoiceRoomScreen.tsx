@@ -1351,8 +1351,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
     }
   };
 
+  const canControlVoicePk = Boolean(
+    isRoomHost ||
+      seat1?.occupantId === currentUser.id ||
+      seat2?.occupantId === currentUser.id
+  );
+
   const handleEndPkEarly = () => {
-    if (!isRoomHost || !pkState?.active) return;
+    if (!canControlVoicePk || !pkState?.active) return;
     finalizePkBattle(undefined, true);
   };
 
@@ -1826,70 +1832,116 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       </div>
 
       {/* Top Glass Header */}
-      <header className="relative z-30 pt-[max(10px,env(safe-area-inset-top))] px-3 sm:px-5 pb-2 border-b border-white/10 bg-black/25 backdrop-blur-xl shrink-0">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={onExit}
-              aria-label="Otaqdan çıx"
-              className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
+      <header className="relative z-30 pt-[max(10px,env(safe-area-inset-top))] px-2.5 sm:px-5 pb-2 border-b border-white/10 bg-black/25 backdrop-blur-xl shrink-0">
+        <div className="max-w-6xl mx-auto space-y-1.5">
+          {/* Row 1: Room Title + Coins + Critical "Yayımı Bitir" (always pinned right, never clipped on mobile) */}
+          <div className="flex items-center justify-between gap-2 w-full">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={onExit}
+                aria-label="Otaqdan çıx"
+                className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
 
-            <div className="min-w-0">
-              <h2 className="font-display text-sm sm:text-base font-extrabold text-white truncate flex items-center gap-1.5">
-                <span className="shrink-0">{room.countryFlag}</span>
-                <span className="truncate">{room.title}</span>
-              </h2>
-              <p className="text-[11px] text-amber-200/90 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums leading-tight mt-0.5">
-                <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Users className="w-3 h-3 shrink-0" />
-                  <span>{room.participantCount} nəfər</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="whitespace-nowrap">{theme.label}</span>
-                {zegoStatus === 'connected' && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-emerald-300 font-semibold whitespace-nowrap">
-                      Canlı
-                    </span>
-                  </>
-                )}
-              </p>
+              <div className="min-w-0 flex-1">
+                <h2 className="font-display text-xs sm:text-base font-extrabold text-white truncate flex items-center gap-1.5">
+                  <span className="shrink-0">{room.countryFlag}</span>
+                  <span className="truncate">{room.title}</span>
+                </h2>
+                <p className="text-[10px] sm:text-[11px] text-amber-200/90 flex items-center gap-x-1.5 tabular-nums leading-tight mt-0.5 truncate">
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <Users className="w-3 h-3 shrink-0" />
+                    <span>{room.participantCount}</span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{theme.label}</span>
+                  {zegoStatus === 'connected' && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-300 font-semibold whitespace-nowrap">
+                        Canlı
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenWallet}
+                className="min-h-[34px] sm:min-h-[38px] px-2 sm:px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] sm:text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+              >
+                <Coins className="w-3.5 h-3.5 text-amber-400" />
+                <span>{currentUser.coins}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (localCameraStream) {
+                    try {
+                      localCameraStream.getTracks().forEach((t) => t.stop());
+                    } catch {
+                      // Ignore track stop errors
+                    }
+                  }
+                  if (musicAudioRef.current) {
+                    try {
+                      musicAudioRef.current.pause();
+                      musicAudioRef.current.src = '';
+                    } catch {
+                      // Ignore audio stop errors
+                    }
+                  }
+                  setIsCameraOn(false);
+                  if (isRoomHost && onEndRoom) {
+                    onEndRoom(room.id);
+                  } else {
+                    onExit();
+                  }
+                }}
+                aria-label="Yayımı Bitir"
+                title="Yayımı Bitir"
+                className="min-h-[34px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Yayımı Bitir</span>
+                <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Host-only Theme Picker Trigger */}
+          {/* Row 2: Room Controls (Tema, Musiqi, PK Başlat / PK-nı Sonlandır, Səsi aç) - wraps cleanly on small screens */}
+          <div className="flex items-center justify-end sm:justify-start gap-1.5 flex-wrap">
             {isRoomHost && (
               <button
                 type="button"
                 onClick={() => setIsThemeMenuOpen((p) => !p)}
                 aria-label="Tema seç"
-                className={`min-h-[38px] px-2.5 sm:px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                className={`min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap shrink-0 ${
                   isThemeMenuOpen
                     ? 'bg-amber-400 text-slate-950 border-amber-200'
                     : 'bg-white/10 hover:bg-white/15 border-white/15 text-amber-200'
                 }`}
               >
                 <Palette className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Tema</span>
+                <span>Tema</span>
               </button>
             )}
 
-            {/* Host-only 24/7 Music Channel Picker Trigger */}
             {isRoomHost && (
               <button
                 type="button"
                 onClick={() => setIsMusicModalOpen(true)}
                 aria-label="Musiqi kanalı"
-                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 <Music2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Musiqi</span>
+                <span>Musiqi</span>
               </button>
             )}
 
@@ -1897,17 +1949,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               <button
                 type="button"
                 onClick={handleStartPk}
-                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Swords className="w-3.5 h-3.5" />
                 <span>PK Başlat</span>
               </button>
             ) : (
-              isRoomHost && (
+              canControlVoicePk && (
                 <button
                   type="button"
                   onClick={handleEndPkEarly}
-                  className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap shrink-0"
+                  className="min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-full bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-500/35 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>PK-nı Sonlandır</span>
@@ -1919,54 +1971,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               <button
                 type="button"
                 onClick={unlockRemoteAudio}
-                className="min-h-[38px] px-2.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Volume2 className="w-3.5 h-3.5" />
                 <span>Səsi aç</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={onOpenWallet}
-              className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-amber-400/15 border border-amber-400/45 text-amber-200 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
-            >
-              <Coins className="w-3.5 h-3.5 text-amber-400" />
-              <span>{currentUser.coins}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (localCameraStream) {
-                  try {
-                    localCameraStream.getTracks().forEach((t) => t.stop());
-                  } catch {
-                    // Ignore track stop errors
-                  }
-                }
-                if (musicAudioRef.current) {
-                  try {
-                    musicAudioRef.current.pause();
-                    musicAudioRef.current.src = '';
-                  } catch {
-                    // Ignore audio stop errors
-                  }
-                }
-                setIsCameraOn(false);
-                if (isRoomHost && onEndRoom) {
-                  onEndRoom(room.id);
-                } else {
-                  onExit();
-                }
-              }}
-              aria-label="Yayımı Bitir"
-              title="Yayımı Bitir"
-              className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-rose-600 hover:bg-rose-500 border border-rose-300/70 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-lg shadow-rose-600/40 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <span>Yayımı Bitir</span>
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
@@ -2203,19 +2213,19 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
             {pkState?.active && (
               <div className="space-y-2">
-                {isRoomHost && (
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow">
-                      <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                      <span>Səsli Otaq PK Yarışı Aktivdir</span>
+                {canControlVoicePk && (
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="text-[11px] font-extrabold text-rose-300 flex items-center gap-1.5 drop-shadow truncate">
+                      <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
+                      <span className="truncate">Səsli Otaq PK Yarışı Aktivdir</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => finalizePkBattle(undefined, true)}
-                      className="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-xs font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                      className="px-3 py-1.5 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-500 hover:from-red-700 hover:to-rose-700 text-white text-[11px] font-black shadow-[0_0_18px_rgba(239,68,68,0.7)] border border-red-300/60 flex items-center gap-1 active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <X className="w-4 h-4" />
-                      <span>PK-nı Bitir</span>
+                      <X className="w-3.5 h-3.5" />
+                      <span>PK-nı Sonlandır</span>
                     </button>
                   </div>
                 )}
@@ -2226,7 +2236,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                   rightScore={pkState.seat2Score}
                   remainingSec={pkRemainingSec}
                   comboBanner={pkComboBanner}
-                  canEndPk={isRoomHost}
+                  canEndPk={canControlVoicePk}
                   onEndPk={() => finalizePkBattle(undefined, true)}
                 />
               </div>
@@ -2904,23 +2914,23 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           )}
 
           {/* Bottom Transparent Glass Interactive Bar */}
-          <footer className="px-3.5 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] lg:pb-3.5 border-t border-white/12 bg-black/35 backdrop-blur-2xl shrink-0">
-            <div className="flex items-center gap-2">
+          <footer className="px-2.5 sm:px-3.5 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] lg:pb-3.5 border-t border-white/12 bg-black/35 backdrop-blur-2xl shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
               {isSeated ? (
                 <button
                   type="button"
                   onClick={() => onToggleSeatMute(room.id)}
                   aria-label={isMicActive ? 'Mikrofonu bağla' : 'Mikrofonu aç'}
-                  className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                  className={`min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
                     isMicActive
                       ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30'
                       : 'bg-rose-500/90 text-white'
                   }`}
                 >
                   {isMicActive ? (
-                    <Mic className="w-5 h-5" />
+                    <Mic className="w-4 h-4 sm:w-5 sm:h-5" />
                   ) : (
-                    <MicOff className="w-5 h-5" />
+                    <MicOff className="w-4 h-4 sm:w-5 sm:h-5" />
                   )}
                 </button>
               ) : (
@@ -2932,9 +2942,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                       onSitInSeat(room.id, firstEmpty.seatNumber);
                     }
                   }}
-                  className="min-h-[44px] px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  className="min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 rounded-full bg-white/12 hover:bg-white/20 border border-white/15 text-[11px] sm:text-xs font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <Mic className="w-4 h-4" />
+                  <Mic className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   <span>Otur</span>
                 </button>
               )}
@@ -2942,21 +2952,21 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               {/* Open Chat Glass Input + Smaylik Button */}
               <form
                 onSubmit={handleChatSubmit}
-                className="flex-1 flex items-center gap-1.5"
+                className="flex-1 min-w-0 flex items-center gap-1 sm:gap-1.5"
               >
-                <div className="flex-1 flex items-center rounded-full bg-white/10 border border-white/15 focus-within:border-amber-300/75 px-3 min-h-[44px]">
+                <div className="flex-1 min-w-0 flex items-center rounded-full bg-white/10 border border-white/15 focus-within:border-amber-300/75 px-2.5 sm:px-3 min-h-[40px] sm:min-h-[44px]">
                   <input
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     placeholder="Şəffaf çatda yaz..."
-                    className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-300/65 focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-300/65 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setIsEmojiOpen((p) => !p)}
                     aria-label="Smaylik seç"
-                    className={`min-w-[34px] min-h-[34px] rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                    className={`min-w-[30px] min-h-[30px] sm:min-w-[34px] sm:min-h-[34px] rounded-full flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
                       isEmojiOpen
                         ? 'text-amber-300 bg-white/15'
                         : 'text-slate-300 hover:text-amber-200'
@@ -2970,7 +2980,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                   <button
                     type="submit"
                     aria-label="Mesaj göndər"
-                    className="min-w-[44px] min-h-[44px] rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
+                    className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 disabled:opacity-45 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 shadow-lg"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -2982,9 +2992,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 type="button"
                 onClick={() => setIsGiftOpen(true)}
                 aria-label="Hədiyyə göndər"
-                className="min-w-[44px] min-h-[44px] rounded-full bg-gradient-to-tr from-rose-500 via-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 cursor-pointer shrink-0 active:scale-95 transition-transform"
+                className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full bg-gradient-to-tr from-rose-500 via-amber-400 to-yellow-300 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 cursor-pointer shrink-0 active:scale-95 transition-transform"
               >
-                <Gift className="w-5 h-5" />
+                <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
             </div>
           </footer>

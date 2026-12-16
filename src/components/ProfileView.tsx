@@ -41,6 +41,7 @@ import {
 import type {
   FeedPost,
   GiftLogEntry,
+  LiveStreamRoom,
   ProfileSocialLinks,
   SiteSettings,
   StoryItem,
@@ -65,6 +66,7 @@ interface ProfileViewProps {
   onlineUserIds?: Set<string>;
   followingIds?: string[];
   stories?: StoryItem[];
+  liveStreams?: LiveStreamRoom[];
   giftLogs?: GiftLogEntry[];
   siteSettings?: SiteSettings;
   youtubeTasks?: YouTubeTaskItem[];
@@ -88,6 +90,7 @@ interface ProfileViewProps {
   }) => boolean;
   onToggleFollow?: (userId: string, fullName: string) => void;
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
+  onJoinLiveStream?: (streamId: string) => void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   onSelectPost: (postId: string) => void;
   onOpenAdminPanel?: () => void;
@@ -110,6 +113,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onlineUserIds,
   followingIds = [],
   stories = [],
+  liveStreams = [],
   giftLogs = [],
   siteSettings,
   youtubeTasks = [],
@@ -125,6 +129,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onCreateStory,
   onToggleFollow,
   onOpenPublicProfile,
+  onJoinLiveStream,
   onNotify,
   onSelectPost,
   onOpenAdminPanel,
@@ -274,6 +279,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ) || null,
     [stories, profile.id]
   );
+
+  const activeUserLiveStream = useMemo(() => {
+    const list = Array.isArray(liveStreams) ? liveStreams : [];
+    const targetName = (profile.fullName || '').trim();
+    return (
+      list.find(
+        (s) =>
+          s.hostId === profile.id ||
+          Boolean(
+            s.pkState?.active &&
+              (s.pkState.rightUserId === profile.id ||
+                (targetName && s.pkState.rightName === targetName))
+          )
+      ) || null
+    );
+  }, [liveStreams, profile.id, profile.fullName]);
 
   const mergedFollowingIds = useMemo(
     () =>
@@ -508,9 +529,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           isSelf
           onlineUserIds={onlineUserIds}
           activeStory={activeStory}
+          activeLiveStream={activeUserLiveStream}
           copiedUsername={copiedUsername}
           onCopyUsername={handleCopyUsername}
           onOpenAvatarOrCoverMenu={() => setIsMediaSheetOpen(true)}
+          onJoinLiveStream={onJoinLiveStream}
           onOpenEditBioLinks={() => setIsEditExtrasOpen(true)}
         />
 
