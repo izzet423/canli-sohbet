@@ -142,6 +142,7 @@ export async function showBackgroundSystemNotification(
 }
 
 export const VAPID_PUBLIC_KEY =
+  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_VAPID_PUBLIC_KEY) ||
   'BEO4ePYHujrUwEo7E2tUquSu_J71Xikc4_miwSh0sQfWrtnEN5f0amkr_4QoPjdlXklX9HCANSiycW7qK4N0597k';
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array {

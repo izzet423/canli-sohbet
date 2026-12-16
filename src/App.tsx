@@ -5097,11 +5097,28 @@ export default function App() {
       });
     }
 
+    const callerName = profile.fullName || 'İstifadəçi';
+    if (supabase && isSupabaseConfigured) {
+      void supabase.functions
+        .invoke('send-push', {
+          body: {
+            user_id: friendId,
+            title: 'Gələn Zəng 📞',
+            body: callerName + ' sizə zəng edir...',
+            url: '/messages',
+            type: 'call',
+          },
+        })
+        .catch((err) => {
+          console.warn('send-push call invoke error:', err);
+        });
+    }
+
     // Trigger high-priority Web Push Notification with call ringing
     void sendWebPushNotification({
       userId: friendId,
       title: 'Gələn Zəng 📞',
-      body: `${profile.fullName || 'İstifadəçi'} sizə zəng edir...`,
+      body: callerName + ' sizə zəng edir...',
       url: '/messages',
       type: 'call',
     });
@@ -5271,13 +5288,32 @@ export default function App() {
       }
     });
 
+    const callerName = profile.fullName || 'İstifadəçi';
+    if (supabase && isSupabaseConfigured) {
+      void supabase.functions
+        .invoke('send-push', {
+          body: {
+            user_id: friendId,
+            title: callerName || 'Yeni Mesaj 💬',
+            body: finalText
+              ? `${callerName}: ${finalText.length > 50 ? finalText.slice(0, 47) + '...' : finalText}`
+              : `${callerName} sizə yeni mesaj göndərdi`,
+            url: '/messages',
+            type: 'message',
+          },
+        })
+        .catch((err) => {
+          console.warn('send-push message invoke error:', err);
+        });
+    }
+
     // Send Web Push Notification to recipient
     void sendWebPushNotification({
       userId: friendId,
-      title: profile.fullName || 'Yeni Mesaj 💬',
+      title: callerName || 'Yeni Mesaj 💬',
       body: finalText
-        ? `${profile.fullName}: ${finalText.length > 50 ? finalText.slice(0, 47) + '...' : finalText}`
-        : `${profile.fullName} sizə yeni mesaj göndərdi`,
+        ? `${callerName}: ${finalText.length > 50 ? finalText.slice(0, 47) + '...' : finalText}`
+        : `${callerName} sizə yeni mesaj göndərdi`,
       url: '/messages',
       type: 'message',
     });
