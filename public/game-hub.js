@@ -1,82 +1,93 @@
 (function () {
-  const PIP_MAP = {
+  var PIP_MAP = {
     0: [],
-    1:,
-    2:,
-    3:,
-    4:,
-    5:,
-    6: [0, 2, 3, 5, 6, 8]
+    1: new Array(4),
+    2: new Array(0, 8),
+    3: new Array(0, 4, 8),
+    4: new Array(0, 2, 6, 8),
+    5: new Array(0, 2, 4, 6, 8),
+    6: new Array(0, 2, 3, 5, 6, 8)
   };
 
-  const RING_PATH = [, [1, 0], [2, 0], [3, 0], [4, 0], [5, 0],
-, [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
-, [5, 6], [4, 6], [3, 6], [2, 6], [1, 6],
-, [0, 5], [0, 4], [0, 3], [0, 2], [3, 3]
-  ];
+  function pt(x, y) {
+    return { x: x, y: y };
+  }
 
-  const UNO_COLORS = [
+  var RING_PATH = new Array(
+    pt(0, 0), pt(1, 0), pt(2, 0), pt(3, 0), pt(4, 0), pt(5, 0),
+    pt(6, 0), pt(6, 1), pt(6, 2), pt(6, 3), pt(6, 4), pt(6, 5),
+    pt(6, 6), pt(5, 6), pt(4, 6), pt(3, 6), pt(2, 6), pt(1, 6),
+    pt(0, 6), pt(0, 5), pt(0, 4), pt(0, 3), pt(0, 2), pt(3, 3)
+  );
+
+  var UNO_COLORS = new Array(
     { key: 'red', cls: 'pt-uno-red' },
     { key: 'blue', cls: 'pt-uno-blue' },
     { key: 'green', cls: 'pt-uno-green' },
     { key: 'yellow', cls: 'pt-uno-yellow' }
-  ];
-  const UNO_VALS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+2'];
+  );
+  var UNO_VALS = new Array('1', '2', '3', '4', '5', '6', '7', '8', '9', '+2');
 
-  let activeGame = 'ludo';
-  let activeChannel = null;
+  var activeGame = 'ludo';
+  var activeChannel = null;
 
-  let ludoMe = 0;
-  let ludoBot = 12;
-  let ludoStepsMe = 0;
-  let ludoStepsBot = 0;
-  let ludoDie = 6;
-  let ludoMsg = 'Zər at — 4 evli taxtada taca birinci çat';
+  var ludoMe = 0;
+  var ludoBot = 12;
+  var ludoStepsMe = 0;
+  var ludoStepsBot = 0;
+  var ludoDie = 6;
+  var ludoMsg = 'Zər at — 4 evli taxtada taca birinci çat';
 
-  let unoCenter = null;
-  let unoHand = [];
-  let unoMsg = 'Eyni rəng və ya rəqəm kartına toxun';
+  var unoCenter = null;
+  var unoHand = new Array();
+  var unoMsg = 'Eyni rəng və ya rəqəm kartına toxun';
 
-  let domChain = [];
-  let domHand = [];
-  let domMsg = 'Uclara uyğun domino daşına toxun';
+  var domChain = new Array();
+  var domHand = new Array();
+  var domMsg = 'Uclara uyğun domino daşına toxun';
 
   function rand(arr) {
     return arr[Math.floor(Math.random() * arr.length)];
   }
 
   function makePipsHtml(n, dotCls) {
-    const active = PIP_MAP[n] || [];
-    let out = '';
-    for (let i = 0; i < 9; i++) {
+    var active = PIP_MAP[n] || new Array();
+    var out = '';
+    for (var i = 0; i < 9; i++) {
       out += active.indexOf(i) !== -1 ? '<span class="' + dotCls + '"></span>' : '<span></span>';
     }
     return out;
   }
 
   function makeUnoCard() {
-    const c = rand(UNO_COLORS);
+    var c = rand(UNO_COLORS);
     return { color: c.key, cls: c.cls, val: rand(UNO_VALS) };
   }
 
   function resetUno() {
     unoCenter = makeUnoCard();
-    unoHand = [makeUnoCard(), makeUnoCard(), makeUnoCard(), makeUnoCard(), makeUnoCard()];
+    unoHand = new Array(
+      makeUnoCard(),
+      makeUnoCard(),
+      makeUnoCard(),
+      makeUnoCard(),
+      makeUnoCard()
+    );
     unoMsg = 'Eyni rəng və ya rəqəm kartına toxun';
   }
 
   function makeDomTile() {
-    return [Math.floor(Math.random() * 7), Math.floor(Math.random() * 7)];
+    return { a: Math.floor(Math.random() * 7), b: Math.floor(Math.random() * 7) };
   }
 
   function resetDomino() {
-    domChain = [[3, 5]];
-    domHand = [
-      [5, Math.floor(Math.random() * 7)],
-      [Math.floor(Math.random() * 7), 3],
+    domChain = new Array({ a: 3, b: 5 });
+    domHand = new Array(
+      { a: 5, b: Math.floor(Math.random() * 7) },
+      { a: Math.floor(Math.random() * 7), b: 3 },
       makeDomTile(),
       makeDomTile()
-    ];
+    );
     domMsg = 'Uclara (3 və ya 5) uyğun daşa toxun';
   }
 
@@ -98,16 +109,16 @@
   }
 
   function buildLudoBoardHtml() {
-    const meCoord = ludoStepsMe >= 23 ? RING_PATH[23] : RING_PATH[ludoMe % 23];
-    const botCoord = ludoStepsBot >= 23 ? RING_PATH[23] : RING_PATH[ludoBot % 23];
-    let html =
+    var meCoord = ludoStepsMe >= 23 ? RING_PATH[23] : RING_PATH[ludoMe % 23];
+    var botCoord = ludoStepsBot >= 23 ? RING_PATH[23] : RING_PATH[ludoBot % 23];
+    var html =
       '<div style="width:100%;max-width:252px;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;padding:6px;border-radius:14px;background:rgba(12,6,26,0.92);border:1px solid rgba(245,196,81,0.45);">';
 
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 7; x++) {
-        let bg = 'rgba(255,255,255,0.13)';
-        let border = '1px solid rgba(255,255,255,0.12)';
-        let content = '';
+    for (var y = 0; y < 7; y++) {
+      for (var x = 0; x < 7; x++) {
+        var bg = 'rgba(255,255,255,0.13)';
+        var border = '1px solid rgba(255,255,255,0.12)';
+        var content = '';
 
         if (x === 3 && y === 3) {
           bg = 'linear-gradient(135deg,#ffe28a,#9333ea)';
@@ -123,11 +134,11 @@
           bg = 'rgba(202,138,4,0.68)';
         }
 
-        let pawns = '';
-        if (meCoord[0] === x && meCoord[1] === y) {
+        var pawns = '';
+        if (meCoord.x === x && meCoord.y === y) {
           pawns += '<span class="pt-pawn pt-pawn-me"></span>';
         }
-        if (botCoord[0] === x && botCoord[1] === y) {
+        if (botCoord.x === x && botCoord.y === y) {
           pawns += '<span class="pt-pawn pt-pawn-bot"></span>';
         }
 
@@ -147,19 +158,19 @@
   }
 
   function close() {
-    const old = document.getElementById('pt-game-hub');
+    var old = document.getElementById('pt-game-hub');
     if (old && old.parentNode) old.parentNode.removeChild(old);
   }
 
   function open(options) {
-    const opts = options || {};
+    var opts = options || {};
     activeGame = opts.game || 'ludo';
     activeChannel = opts.channel || null;
     if (!unoCenter) resetUno();
     if (!domChain.length) resetDomino();
     close();
 
-    const overlay = document.createElement('div');
+    var overlay = document.createElement('div');
     overlay.id = 'pt-game-hub';
     overlay.className = 'pt-game-overlay';
     overlay.innerHTML =
@@ -179,8 +190,8 @@
 
     document.body.appendChild(overlay);
 
-    const stage = overlay.querySelector('#pt-game-stage');
-    const playBtn = overlay.querySelector('#pt-game-play');
+    var stage = overlay.querySelector('#pt-game-stage');
+    var playBtn = overlay.querySelector('#pt-game-play');
 
     function renderStage() {
       overlay.querySelectorAll('.pt-game-tab').forEach(function (tab) {
@@ -197,7 +208,7 @@
       }
 
       if (activeGame === 'uno') {
-        const handHtml = unoHand
+        var handHtml = unoHand
           .map(function (c, i) {
             return (
               '<button type="button" class="pt-uno-card ' + c.cls + '" data-uno-idx="' + i + '">' +
@@ -214,10 +225,12 @@
           '<div class="pt-game-sub">' + unoMsg + '</div>';
         playBtn.textContent = 'Dəstədən kart çək';
 
-        stage.querySelectorAll('[data-uno-idx]').forEach(function (btn) {
+        stage.querySelectorAll('.pt-uno-card').forEach(function (btn) {
+          var attr = btn.getAttribute('data-uno-idx');
+          if (attr === null) return;
           btn.addEventListener('click', function () {
-            const idx = Number(btn.getAttribute('data-uno-idx'));
-            const card = unoHand[idx];
+            var idx = Number(attr);
+            var card = unoHand[idx];
             if (!card) return;
             if (card.color === unoCenter.color || card.val === unoCenter.val) {
               unoCenter = card;
@@ -242,14 +255,14 @@
         return;
       }
 
-      function tileHtml(pair, idx) {
+      function tileHtml(tile, idx) {
         return (
           '<button type="button" class="pt-dom-tile"' +
-          (idx != null ? ' data-dom-idx="' + idx + '"' : '') +
+          (idx !== null ? ' data-dom-idx="' + idx + '"' : '') +
           '>' +
-          '<span class="pt-dom-half">' + makePipsHtml(pair[0], 'pt-dom-dot') + '</span>' +
+          '<span class="pt-dom-half">' + makePipsHtml(tile.a, 'pt-dom-dot') + '</span>' +
           '<span class="pt-dom-sep"></span>' +
-          '<span class="pt-dom-half">' + makePipsHtml(pair[1], 'pt-dom-dot') + '</span>' +
+          '<span class="pt-dom-half">' + makePipsHtml(tile.b, 'pt-dom-dot') + '</span>' +
           '</button>'
         );
       }
@@ -264,30 +277,32 @@
         '<div class="pt-game-sub">' + domMsg + '</div>';
       playBtn.textContent = 'Bazardan daş çək';
 
-      stage.querySelectorAll('[data-dom-idx]').forEach(function (btn) {
+      stage.querySelectorAll('.pt-dom-tile').forEach(function (btn) {
+        var attr = btn.getAttribute('data-dom-idx');
+        if (attr === null) return;
         btn.addEventListener('click', function () {
-          const idx = Number(btn.getAttribute('data-dom-idx'));
-          const tile = domHand[idx];
+          var idx = Number(attr);
+          var tile = domHand[idx];
           if (!tile) return;
-          const leftEnd = domChain[0][0];
-          const rightEnd = domChain[domChain.length - 1][1];
-          if (tile[0] === rightEnd) {
+          var leftEnd = domChain[0].a;
+          var rightEnd = domChain[domChain.length - 1].b;
+          if (tile.a === rightEnd) {
             domChain.push(tile);
-          } else if (tile[1] === rightEnd) {
-            domChain.push([tile[1], tile[0]]);
-          } else if (tile[1] === leftEnd) {
+          } else if (tile.b === rightEnd) {
+            domChain.push({ a: tile.b, b: tile.a });
+          } else if (tile.b === leftEnd) {
             domChain.unshift(tile);
-          } else if (tile[0] === leftEnd) {
-            domChain.unshift([tile[1], tile[0]]);
-          } else {
-            domMsg = 'Uyğun gəlmədi — uclar ' + leftEnd + ' və ' + rightEnd + ' olmalıdır.';
-            renderStage();
-            return;
-          }
-          domHand.splice(idx, 1);
-          domMsg = domHand.length === 0 ? 'Domino! Bütün daşları qoydun!' : 'Daş masaya düzüldü!';
-          sendMove({ tile: tile });
-          if (domHand.length === 0) {
+          } else if (tile.a === leftEnd) {
+            domChain.unshift({ a: tile.b, b: tile.a });
+} else {
+domMsg = 'Uyğun gəlmədi — uclar ' + leftEnd + ' və ' + rightEnd + ' olmalıdır.';
+renderStage();
+return;
+}
+domHand.splice(idx, 1);
+domMsg = domHand.length === 0 ? 'Domino! Bütün daşları qoydun!' : 'Daş masaya düzüldü!';
+sendMove({ tile: tile });
+if (domHand.length === 0) {
 notifyWin('Domino qələbəsi!');
 setTimeout(function () {
 resetDomino();
@@ -313,7 +328,7 @@ if (activeGame === 'ludo') {
 ludoDie = Math.floor(Math.random() * 6) + 1;
 ludoStepsMe = Math.min(23, ludoStepsMe + ludoDie);
 ludoMe = (ludoMe + ludoDie) % 23;
-const botRoll = Math.floor(Math.random() * 6) + 1;
+var botRoll = Math.floor(Math.random() * 6) + 1;
 ludoStepsBot = Math.min(23, ludoStepsBot + botRoll);
 ludoBot = (ludoBot + botRoll) % 23;
 if (ludoStepsMe >= 23) {
