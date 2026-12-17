@@ -4,12 +4,20 @@
 }
 
 html,
-body {
+body,
+#root {
+  height: var(--app-height);
+  max-height: var(--app-height);
+  width: 100%;
   margin: 0;
   padding: 0;
-  height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+body.kb-open {
+  padding-bottom: var(--kb-offset);
+  box-sizing: border-box;
 }
 
 .chat-screen {
@@ -17,10 +25,7 @@ body {
   flex-direction: column;
   height: var(--app-height);
   max-height: var(--app-height);
-  width: 100%;
-  box-sizing: border-box;
   overflow: hidden;
-  padding-bottom: max(env(safe-area-inset-bottom), var(--kb-offset));
 }
 
 .chat-messages {
@@ -35,3 +40,4 @@ body {
   position: relative;
   z-index: 20;
 }
+
