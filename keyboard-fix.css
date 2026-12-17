@@ -4,15 +4,21 @@
 }
 
 html,
-body,
-#root {
-  height: var(--app-height);
-  max-height: var(--app-height);
+body {
+  min-height: var(--app-height);
   width: 100%;
   margin: 0;
   padding: 0;
-  overflow: hidden;
-  overscroll-behavior: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#root {
+  min-height: var(--app-height);
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: visible;
 }
 
 body.kb-open {
@@ -41,3 +47,19 @@ body.kb-open {
   z-index: 20;
 }
 
+#pt-dock-menu {
+  max-height: 60dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pt-game-overlay {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pt-game-card {
+  max-height: 88dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
