@@ -1,308 +1,192 @@
 (function () {
-  var PIPS = {
-    0: '',
-    1: '4',
-    2: '0,8',
-    3: '0,4,8',
-    4: '0,2,6,8',
-    5: '0,2,4,6,8',
-    6: '0,2,3,5,6,8'
-  };
+  var channel = null;
+  var roomCode = '';
+  var myId = 'u_' + Math.random().toString(36).slice(2, 8);
+  var joinedAt = Date.now();
+  var myTurn = true;
+  var isOnline = false;
 
-  var PATH = '0,0|1,0|2,0|3,0|4,0|5,0|6,0|6,1|6,2|6,3|6,4|6,5|6,6|5,6|4,6|3,6|2,6|1,6|0,6|0,5|0,4|0,3|0,2|3,3'
-    .split('|')
-    .map(function (pair) {
-      var p = pair.split(',');
-      return { x: Number(p.at(0)), y: Number(p.at(1)) };
-    });
-
-  var COLORS = 'red:pt-uno-red|blue:pt-uno-blue|green:pt-uno-green|yellow:pt-uno-yellow'
-    .split('|')
-    .map(function (item) {
-      var p = item.split(':');
-      return { k: p.at(0), c: p.at(1) };
-    });
-
-  var VALS = '1,2,3,4,5,6,7,8,9,+2'.split(',');
-
-  var game = 'ludo';
-  var chan = null;
-  var meStep = 0;
-  var botStep = 0;
-  var die = 6;
-  var ludoNote = 'Zər at və taca birinci çat';
-  var unoTop = null;
-  var unoHand = [];
-  var unoNote = 'Eyni rəng və ya rəqəm kartına toxun';
-  var domLine = [];
-  var domHand = [];
-  var domNote = 'Uclara uyğun daşa toxun';
-
-  function pick(list) {
-    return list.at(Math.floor(Math.random() * list.length));
-  }
-
-  function dots(n, cls) {
-    var raw = PIPS[n] || '';
-    var active = raw ? raw.split(',').map(Number) : [];
-    var html = '';
-    for (var i = 0; i < 9; i++) {
-      html += active.indexOf(i) !== -1 ? '<span class="' + cls + '"></span>' : '<span></span>';
+  function findSupabase() {
+    if (window.supabaseClient && typeof window.supabaseClient.channel === 'function') {
+      return window.supabaseClient;
     }
-    return html;
-  }
-
-  function newCard() {
-    var col = pick(COLORS);
-    return { k: col.k, c: col.c, v: pick(VALS) };
-  }
-
-  function resetUno() {
-    unoTop = newCard();
-    unoHand = [newCard(), newCard(), newCard(), newCard(), newCard()];
-    unoNote = 'Eyni rəng və ya rəqəm kartına toxun';
-  }
-
-  function newTile() {
-    return { a: Math.floor(Math.random() * 7), b: Math.floor(Math.random() * 7) };
-  }
-
-  function resetDom() {
-    domLine = [{ a: 3, b: 5 }];
-    domHand = [
-      { a: 5, b: Math.floor(Math.random() * 7) },
-      { a: Math.floor(Math.random() * 7), b: 3 },
-      newTile(),
-      newTile()
-    ];
-    domNote = 'Uclara (3 və ya 5) uyğun daşa toxun';
-  }
-
-  function winFx(text) {
-    if (window.PulTokSFX) {
-      window.PulTokSFX.playWin();
-      window.PulTokSFX.showToast(text);
+    if (window.supabase && typeof window.supabase.channel === 'function') {
+      return window.supabase;
     }
-  }
-
-  function emit(data) {
-    if (chan && typeof chan.send === 'function') {
-      chan.send({
-        type: 'broadcast',
-        event: 'game_move',
-        payload: Object.assign({ game: game }, data)
-      });
-    }
-  }
-
-  function ludoHtml() {
-    var mp = PATH.at(Math.min(23, meStep));
-    var bp = botStep >= 23 ? PATH.at(23) : PATH.at((botStep + 12) % 23);
-    var html =
-      '<div style="width:100%;max-width:252px;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;padding:6px;border-radius:14px;background:rgba(12,6,26,.92);border:1px solid rgba(245,196,81,.45);">';
-    for (var y = 0; y < 7; y++) {
-      for (var x = 0; x < 7; x++) {
-        var bg = 'rgba(255,255,255,.13)';
-        var txt = '';
-        if (x === 3 && y === 3) {
-          bg = 'linear-gradient(135deg,#ffe28a,#9333ea)';
-          txt = '♛';
-        } else if (x >= 1 && x <= 2 && y >= 1 && y <= 2) {
-          bg = 'rgba(220,38,38,.62)';
-        } else if (x >= 4 && x <= 5 && y >= 1 && y <= 2) {
-          bg = 'rgba(22,163,74,.62)';
-        } else if (x >= 1 && x <= 2 && y >= 4 && y <= 5) {
-          bg = 'rgba(37,99,235,.62)';
-        } else if (x >= 4 && x <= 5 && y >= 4 && y <= 5) {
-          bg = 'rgba(202,138,4,.68)';
-        }
-        var pawn = '';
-        if (mp.x === x && mp.y === y) pawn += '<span class="pt-pawn pt-pawn-me"></span>';
-        if (bp.x === x && bp.y === y) pawn += '<span class="pt-pawn pt-pawn-bot"></span>';
-        html +=
-          '<div style="height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:12px;color:#fff;background:' +
-          bg +
-          ';">' +
-          (pawn || txt) +
-          '</div>';
+    var keys = Object.keys(window);
+    for (var i = 0; i < keys.length; i++) {
+      var val = window[keys[i]];
+      if (val && typeof val === 'object' && typeof val.channel === 'function' && typeof val.removeChannel === 'function') {
+        return val;
       }
     }
-    return html + '</div>';
+    return null;
   }
 
-  function close() {
-    var old = document.getElementById('pt-game-hub');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
+  function setStatus(text) {
+    var el = document.getElementById('pt-online-status');
+    if (el) el.textContent = text;
   }
 
-  function open(opts) {
-    opts = opts || {};
-    game = opts.game || 'ludo';
-    chan = opts.channel || chan;
-    if (!unoTop) resetUno();
-    if (!domLine.length) resetDom();
-    close();
+  function syncTurnLock() {
+    var playBtn = document.getElementById('pt-game-play');
+    if (!playBtn || !isOnline) return;
+    playBtn.disabled = !myTurn;
+    playBtn.style.opacity = myTurn ? '1' : '0.45';
+    if (!myTurn) {
+      playBtn.textContent = 'Rəqibin növbəsi gözlənilir...';
+    }
+  }
 
-    var box = document.createElement('div');
-    box.id = 'pt-game-hub';
-    box.className = 'pt-game-overlay';
-    box.innerHTML =
-      '<div class="pt-game-card">' +
-      '<div class="pt-game-head"><span class="pt-game-title">Oyun Mərkəzi</span><button type="button" class="pt-game-close">×</button></div>' +
-      '<div class="pt-game-tabs">' +
-      '<button type="button" class="pt-game-tab" data-game="ludo">Ludo</button>' +
-      '<button type="button" class="pt-game-tab" data-game="uno">UNO</button>' +
-      '<button type="button" class="pt-game-tab" data-game="domino">Domino</button>' +
-      '</div>' +
-      '<div class="pt-game-stage" id="pt-game-stage"></div>' +
-      '<button type="button" class="pt-game-action" id="pt-game-play"></button>' +
-      '</div>';
-    document.body.appendChild(box);
+  function showOpponentMove(payload) {
+    var stage = document.getElementById('pt-game-stage');
+    if (!stage) return;
+    var note = stage.querySelector('.pt-game-sub');
+    var msg = 'Rəqib gediş etdi — indi sənin növbəndir!';
+    if (payload.dice) {
+      msg = 'Rəqib zər atdı: ' + payload.dice + ' — indi sənin növbəndir!';
+    } else if (payload.card) {
+      msg = 'Rəqib UNO kartı atdı: ' + payload.card + ' — indi sənin növbəndir!';
+    } else if (payload.tile) {
+      msg = 'Rəqib Domino qoydu: ' + payload.tile.a + ' | ' + payload.tile.b + ' — indi sənin növbəndir!';
+    }
+    if (note) note.textContent = msg;
+    setStatus('Masa #' + roomCode + ' • ' + msg);
+  }
 
-    var stage = box.querySelector('#pt-game-stage');
-    var play = box.querySelector('#pt-game-play');
+  function join(code) {
+    var clean = String(code || '').trim() || '101';
+    var sb = findSupabase();
+    if (!sb) {
+      setStatus('Canlı kanal tapılmadı — əvvəl hesaba daxil ol');
+      return;
+    }
 
-    function draw() {
-      box.querySelectorAll('.pt-game-tab').forEach(function (tab) {
-        tab.classList.toggle('is-active', tab.getAttribute('data-game') === game);
-      });
+    if (channel) {
+      sb.removeChannel(channel);
+      channel = null;
+    }
 
-      if (game === 'ludo') {
-        stage.innerHTML =
-          ludoHtml() +
-          '<div class="pt-die">' + dots(die, 'pt-pip') + '</div>' +
-          '<div class="pt-game-sub">' + ludoNote + '</div>';
-        play.textContent = 'Zər at';
-        return;
+    roomCode = clean;
+    joinedAt = Date.now();
+    isOnline = true;
+    setStatus('Masa #' + clean + ' qoşulur...');
+
+    var ch = sb.channel('pultok_live_table_' + clean, {
+      config: {
+        broadcast: { self: false },
+        presence: { key: myId }
       }
+    });
 
-      if (game === 'uno') {
-        stage.innerHTML =
-          '<div class="pt-uno-card pt-uno-center ' + unoTop.c + '"><span class="pt-uno-oval">' + unoTop.v + '</span></div>' +
-          '<div class="pt-uno-hand">' +
-          unoHand
-            .map(function (c, i) {
-              return '<button type="button" class="pt-uno-card ' + c.c + '" data-u="' + i + '"><span class="pt-uno-oval">' + c.v + '</span></button>';
-            })
-            .join('') +
-          '</div>' +
-          '<div class="pt-game-sub">' + unoNote + '</div>';
-        play.textContent = 'Dəstədən kart çək';
-        stage.querySelectorAll('.pt-uno-card').forEach(function (btn) {
-          var attr = btn.getAttribute('data-u');
-          if (attr === null) return;
-          btn.addEventListener('click', function () {
-            var idx = Number(attr);
-            var c = unoHand.at(idx);
-            if (!c) return;
-            if (c.k === unoTop.k || c.v === unoTop.v) {
-              unoTop = c;
-              unoHand.splice(idx, 1);
-              emit({ card: c.k + '_' + c.v });
-              if (!unoHand.length) {
-                winFx('UNO qələbəsi!');
-                resetUno();
-              } else {
-                unoNote = 'Əla gediş! ' + unoHand.length + ' kart qaldı.';
-              }
-            } else {
-              unoNote = 'Eyni rəng və ya rəqəm seç.';
-            }
-            draw();
-          });
+    ch.on('presence', { event: 'sync' }, function () {
+      var state = ch.presenceState ? ch.presenceState() : {};
+      var ids = Object.keys(state);
+      if (ids.length < 2) {
+        myTurn = true;
+        setStatus('Masa #' + clean + ' • 1/2 oyunçu (kodu rəqibə göndər)');
+      } else {
+        var list = ids.map(function (id) {
+          var meta = state[id] && state[id][0] ? state[id][0] : {};
+          return { id: id, at: Number(meta.at || 0) };
         });
-        return;
-      }
-
-      function tHtml(tile, idx) {
-        return (
-          '<button type="button" class="pt-dom-tile"' +
-          (idx !== null ? ' data-d="' + idx + '"' : '') +
-          '>' +
-          '<span class="pt-dom-half">' + dots(tile.a, 'pt-dom-dot') + '</span>' +
-          '<span class="pt-dom-sep"></span>' +
-          '<span class="pt-dom-half">' + dots(tile.b, 'pt-dom-dot') + '</span>' +
-          '</button>'
+        list.sort(function (a, b) {
+          return a.at - b.at || a.id.localeCompare(b.id);
+        });
+        myTurn = list[0].id === myId;
+        setStatus(
+          myTurn
+            ? 'Masa #' + clean + ' • 2 oyunçu canlıdır • İlk növbə SƏNDƏDİR'
+            : 'Masa #' + clean + ' • 2 oyunçu canlıdır • İlk növbə RƏQİBDƏDİR'
         );
       }
+      syncTurnLock();
+    });
 
-      stage.innerHTML =
-        '<div class="pt-dom-chain">' +
-        domLine.slice(-4).map(function (t) { return tHtml(t, null); }).join('') +
-        '</div>' +
-        '<div class="pt-dom-hand">' +
-        domHand.map(function (t, i) { return tHtml(t, i); }).join('') +
-        '</div>' +
-        '<div class="pt-game-sub">' + domNote + '</div>';
-      play.textContent = 'Bazardan daş çək';
-      stage.querySelectorAll('.pt-dom-tile').forEach(function (btn) {
-        var attr = btn.getAttribute('data-d');
-        if (attr === null) return;
-        btn.addEventListener('click', function () {
-          var idx = Number(attr);
-          var t = domHand.at(idx);
-          var leftEnd = domLine.at(0).a;
-          var rightEnd = domLine.at(-1).b;
-          if (t.a === rightEnd) domLine.push(t);
-          else if (t.b === rightEnd) domLine.push({ a: t.b, b: t.a });
-          else if (t.b === leftEnd) domLine.unshift(t);
-          else if (t.a === leftEnd) domLine.unshift({ a: t.b, b: t.a });
-          else {
-            domNote = 'Uclar ' + leftEnd + ' və ' + rightEnd + ' olmalıdır.';
-            draw();
-            return;
-          }
-          domHand.splice(idx, 1);
-          emit({ tile: t });
-          if (!domHand.length) {
-            winFx('Domino qələbəsi!');
-            resetDom();
-          } else {
-            domNote = 'Daş masaya düzüldü!';
-          }
-          draw();
-        });
-      });
+    ch.on('broadcast', { event: 'turn_move' }, function (packet) {
+      var payload = packet && packet.payload ? packet.payload : null;
+      if (!payload || payload.sender === myId) return;
+      myTurn = true;
+      showOpponentMove(payload);
+      syncTurnLock();
+      if (window.PulTokSFX) {
+        window.PulTokSFX.playMove();
+      }
+    });
+
+    ch.subscribe(function (status) {
+      if (status === 'SUBSCRIBED') {
+        ch.track({ id: myId, at: joinedAt });
+      }
+    });
+
+    channel = ch;
+  }
+
+  function sendTurn(payload) {
+    if (!isOnline || !channel) return;
+    channel.send({
+      type: 'broadcast',
+      event: 'turn_move',
+      payload: Object.assign({ sender: myId }, payload)
+    });
+    myTurn = false;
+    setTimeout(syncTurnLock, 40);
+  }
+
+  document.addEventListener('click', function (e) {
+    if (!isOnline || !myTurn) return;
+    var target = e.target && e.target.closest ? e.target.closest('#pt-game-play, [data-u], [data-d]') : null;
+    if (!target) return;
+
+    if (target.id === 'pt-game-play') {
+      setTimeout(function () {
+        var dieEl = document.querySelector('#pt-game-stage .pt-die');
+        var pips = dieEl ? dieEl.querySelectorAll('.pt-pip').length : 0;
+        sendTurn(pips ? { dice: pips } : { action: 'draw' });
+      }, 30);
+    } else if (target.hasAttribute('data-u')) {
+      var val = target.textContent ? target.textContent.trim() : '';
+      sendTurn({ card: val });
+    } else if (target.hasAttribute('data-d')) {
+      var halves = target.querySelectorAll('.pt-dom-half');
+      var a = halves[0] ? halves[0].querySelectorAll('.pt-dom-dot').length : 0;
+      var b = halves[1] ? halves[1].querySelectorAll('.pt-dom-dot').length : 0;
+      sendTurn({ tile: { a: a, b: b } });
+    }
+  });
+
+  function mountBar(card) {
+    if (!card || card.querySelector('#pt-online-bar')) return;
+    var bar = document.createElement('div');
+    bar.id = 'pt-online-bar';
+    bar.style.cssText = 'display:flex;gap:6px;margin-bottom:6px;align-items:center;';
+    bar.innerHTML =
+      '<input id="pt-online-code" type="text" value="' + (roomCode || '101') + '" placeholder="Masa kodu" ' +
+      'style="flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1px solid rgba(245,196,81,0.35);background:rgba(9,5,18,0.75);color:#fff;font-size:12px;" />' +
+      '<button id="pt-online-join" type="button" ' +
+      'style="border:0;border-radius:10px;padding:7px 12px;font-size:12px;font-weight:700;background:#f5c451;color:#1c0f00;cursor:pointer;">Canlı Qoşul</button>';
+
+    var status = document.createElement('div');
+    status.id = 'pt-online-status';
+    status.style.cssText = 'font-size:11px;color:#ffe28a;margin-bottom:8px;text-align:center;';
+    status.textContent = 'İki telefonda eyni kodu (məs. 101) yazıb Canlı Qoşul bas';
+
+    var stage = card.querySelector('#pt-game-stage');
+    if (stage && stage.parentNode) {
+      stage.parentNode.insertBefore(bar, stage);
+      stage.parentNode.insertBefore(status, stage);
     }
 
-    box.querySelector('.pt-game-close').addEventListener('click', close);
-    box.addEventListener('click', function (e) {
-      if (e.target === box) close();
+    bar.querySelector('#pt-online-join').addEventListener('click', function () {
+      join(bar.querySelector('#pt-online-code').value);
     });
-    box.querySelectorAll('.pt-game-tab').forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        game = tab.getAttribute('data-game');
-        draw();
-      });
-    });
-    play.addEventListener('click', function () {
-      if (game === 'ludo') {
-        die = Math.floor(Math.random() * 6) + 1;
-        meStep = Math.min(23, meStep + die);
-        botStep = Math.min(23, botStep + Math.floor(Math.random() * 6) + 1);
-        emit({ dice: die });
-        if (meStep >= 23) {
-          winFx('Ludo qələbəsi!');
-          meStep = 0;
-          botStep = 0;
-          ludoNote = 'Qalib gəldin! Yeni tur.';
-        } else if (botStep >= 23) {
-          meStep = 0;
-          botStep = 0;
-          ludoNote = 'Rəqib çatdı! Yenidən at.';
-        } else {
-          ludoNote = 'Sən: ' + meStep + '/23 • Rəqib: ' + botStep + '/23';
-        }
-      } else if (game === 'uno') {
-if (unoHand.length < 7) unoHand.push(newCard());
-else resetUno();
-} else {
-if (domHand.length < 6) domHand.push(newTile());
-else resetDom();
-}
-draw();
-});
-draw();
-}
-window.PulTokGames = { open: open, close: close };
+  }
+
+  new MutationObserver(function () {
+    var hub = document.getElementById('pt-game-hub');
+    if (hub) mountBar(hub.querySelector('.pt-game-card'));
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  window.PulTokGameOnline = { join: join };
 })();
