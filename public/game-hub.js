@@ -298,3 +298,9 @@
   window.PulTokGames = {
     open,
     close,
+};
+})();
+
+<FollowUp>
+Bunu yadda saxlayıb **`pultok.com`**-da **`★` -> Oyun Mərkəzi** pəncərəsini yoxla — hər 3 oyun (Ludo, UNO, Domino) normal açıldısa yaz, növbəti istədiyin hissəyə keçək.
+</FollowUp>
