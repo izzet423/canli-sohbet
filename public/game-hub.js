@@ -6,20 +6,20 @@
     3:,
     4:,
     5:,
-    6:,
+    6: [0, 2, 3, 5, 6, 8]
   };
 
   const RING_PATH = [, [1, 0], [2, 0], [3, 0], [4, 0], [5, 0],
 , [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
 , [5, 6], [4, 6], [3, 6], [2, 6], [1, 6],
-, [0, 5], [0, 4], [0, 3], [0, 2], [3, 3],
+, [0, 5], [0, 4], [0, 3], [0, 2], [3, 3]
   ];
 
   const UNO_COLORS = [
     { key: 'red', cls: 'pt-uno-red' },
     { key: 'blue', cls: 'pt-uno-blue' },
     { key: 'green', cls: 'pt-uno-green' },
-    { key: 'yellow', cls: 'pt-uno-yellow' },
+    { key: 'yellow', cls: 'pt-uno-yellow' }
   ];
   const UNO_VALS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '+2'];
 
@@ -75,7 +75,7 @@
       [5, Math.floor(Math.random() * 7)],
       [Math.floor(Math.random() * 7), 3],
       makeDomTile(),
-      makeDomTile(),
+      makeDomTile()
     ];
     domMsg = 'Uclara (3 və ya 5) uyğun daşa toxun';
   }
@@ -92,7 +92,7 @@
       activeChannel.send({
         type: 'broadcast',
         event: 'game_move',
-        payload: Object.assign({ game: activeGame, at: Date.now() }, payload),
+        payload: Object.assign({ game: activeGame, at: Date.now() }, payload)
       });
     }
   }
@@ -354,8 +354,6 @@ renderStage();
 }
 window.PulTokGames = {
 open: open,
-close: close,
+close: close
 };
 })();
-
-<FollowUp>
