@@ -9,10 +9,10 @@
     6:,
   };
 
-  const RING_PATH = [, [2, 0], [3, 0], [4, 0], [5, 0], [6, 0],
-, [6, 2], [6, 3], [6, 4], [6, 5], [6, 6],
-, [4, 6], [3, 6], [2, 6], [1, 6], [0, 6],
-, [0, 4], [0, 3], [0, 2], [0, 1], [3, 3],
+  const RING_PATH = [, [1, 0], [2, 0], [3, 0], [4, 0], [5, 0],
+, [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
+, [5, 6], [4, 6], [3, 6], [2, 6], [1, 6],
+, [0, 5], [0, 4], [0, 3], [0, 2], [3, 3],
   ];
 
   const UNO_COLORS = [
@@ -105,7 +105,7 @@
 
     for (let y = 0; y < 7; y++) {
       for (let x = 0; x < 7; x++) {
-        let bg = 'rgba(255,255,255,0.08)';
+        let bg = 'rgba(255,255,255,0.13)';
         let border = '1px solid rgba(255,255,255,0.12)';
         let content = '';
 
@@ -121,8 +121,6 @@
           bg = 'rgba(37,99,235,0.62)';
         } else if (x >= 4 && x <= 5 && y >= 4 && y <= 5) {
           bg = 'rgba(202,138,4,0.68)';
-        } else {
-          bg = 'rgba(255,255,255,0.13)';
         }
 
         let pawns = '';
@@ -289,7 +287,7 @@
           domHand.splice(idx, 1);
           domMsg = domHand.length === 0 ? 'Domino! Bütün daşları qoydun!' : 'Daş masaya düzüldü!';
           sendMove({ tile: tile });
-if (domHand.length === 0) {
+          if (domHand.length === 0) {
 notifyWin('Domino qələbəsi!');
 setTimeout(function () {
 resetDomino();
@@ -359,5 +357,5 @@ open: open,
 close: close,
 };
 })();
+
 <FollowUp>
-  </FollowUp>
