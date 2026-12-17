@@ -1,11 +1,10 @@
 <!doctype html>
 <html lang="az" class="dark">
-  <link rel="stylesheet" href="keyboard-fix.css">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
@@ -35,6 +34,7 @@
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="google-adsense-account" content="ca-pub-7306555788309091" />
+    <link rel="stylesheet" href="/keyboard-fix.css" />
     <script>
       (function () {
         try {
@@ -88,7 +88,6 @@
         try {
           var w = window;
           var nav = w.navigator || {};
-          var ua = nav.userAgent || '';
           var ref = (document.referrer || '').toLowerCase();
           var params = new URLSearchParams(w.location.search || '');
           var modeParam = (
@@ -210,6 +209,6 @@
   <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-    <script src="keyboard-fix.js"></script>
+    <script src="/keyboard-fix.js"></script>
   </body>
 </html>
