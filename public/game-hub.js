@@ -9,6 +9,12 @@
     6:,
   };
 
+  const RING_PATH = [, [2, 0], [3, 0], [4, 0], [5, 0], [6, 0],
+, [6, 2], [6, 3], [6, 4], [6, 5], [6, 6],
+, [4, 6], [3, 6], [2, 6], [1, 6], [0, 6],
+, [0, 4], [0, 3], [0, 2], [0, 1], [3, 3],
+  ];
+
   const UNO_COLORS = [
     { key: 'red', cls: 'pt-uno-red' },
     { key: 'blue', cls: 'pt-uno-blue' },
@@ -21,9 +27,11 @@
   let activeChannel = null;
 
   let ludoMe = 0;
-  let ludoBot = 0;
+  let ludoBot = 12;
+  let ludoStepsMe = 0;
+  let ludoStepsBot = 0;
   let ludoDie = 6;
-  let ludoMsg = 'Zər at və qızılı fiquru taca çatdır';
+  let ludoMsg = 'Zər at — 4 evli taxtada taca birinci çat';
 
   let unoCenter = null;
   let unoHand = [];
@@ -72,6 +80,13 @@
     domMsg = 'Uclara (3 və ya 5) uyğun daşa toxun';
   }
 
+  function notifyWin(msg) {
+    if (window.PulTokSFX) {
+      window.PulTokSFX.playWin();
+      window.PulTokSFX.showToast(msg);
+    }
+  }
+
   function sendMove(payload) {
     if (activeChannel && typeof activeChannel.send === 'function') {
       activeChannel.send({
@@ -80,6 +95,57 @@
         payload: Object.assign({ game: activeGame, at: Date.now() }, payload),
       });
     }
+  }
+
+  function buildLudoBoardHtml() {
+    const meCoord = ludoStepsMe >= 23 ? RING_PATH[23] : RING_PATH[ludoMe % 23];
+    const botCoord = ludoStepsBot >= 23 ? RING_PATH[23] : RING_PATH[ludoBot % 23];
+    let html =
+      '<div style="width:100%;max-width:252px;display:grid;grid-template-columns:repeat(7,1fr);gap:3px;padding:6px;border-radius:14px;background:rgba(12,6,26,0.92);border:1px solid rgba(245,196,81,0.45);">';
+
+    for (let y = 0; y < 7; y++) {
+      for (let x = 0; x < 7; x++) {
+        let bg = 'rgba(255,255,255,0.08)';
+        let border = '1px solid rgba(255,255,255,0.12)';
+        let content = '';
+
+        if (x === 3 && y === 3) {
+          bg = 'linear-gradient(135deg,#ffe28a,#9333ea)';
+          border = '1px solid #ffe28a';
+          content = '♛';
+        } else if (x >= 1 && x <= 2 && y >= 1 && y <= 2) {
+          bg = 'rgba(220,38,38,0.62)';
+        } else if (x >= 4 && x <= 5 && y >= 1 && y <= 2) {
+          bg = 'rgba(22,163,74,0.62)';
+        } else if (x >= 1 && x <= 2 && y >= 4 && y <= 5) {
+          bg = 'rgba(37,99,235,0.62)';
+        } else if (x >= 4 && x <= 5 && y >= 4 && y <= 5) {
+          bg = 'rgba(202,138,4,0.68)';
+        } else {
+          bg = 'rgba(255,255,255,0.13)';
+        }
+
+        let pawns = '';
+        if (meCoord[0] === x && meCoord[1] === y) {
+          pawns += '<span class="pt-pawn pt-pawn-me"></span>';
+        }
+        if (botCoord[0] === x && botCoord[1] === y) {
+          pawns += '<span class="pt-pawn pt-pawn-bot"></span>';
+        }
+
+        html +=
+          '<div style="height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;gap:1px;font-size:12px;color:#fff;background:' +
+          bg +
+          ';border:' +
+          border +
+          ';">' +
+          (pawns || content) +
+          '</div>';
+      }
+    }
+
+    html += '</div>';
+    return html;
   }
 
   function close() {
@@ -124,19 +190,8 @@
       });
 
       if (activeGame === 'ludo') {
-        let cells = '';
-        for (let i = 0; i < 24; i++) {
-          const cls = i === 23 ? 'pt-ludo-home' : 'pt-ludo-c' + (i % 4);
-          let pawns = '';
-          if (ludoMe === i) pawns += '<span class="pt-pawn pt-pawn-me"></span>';
-          if (ludoBot === i) pawns += '<span class="pt-pawn pt-pawn-bot"></span>';
-          cells +=
-            '<div class="pt-ludo-cell ' + cls + '">' +
-            (pawns || (i === 23 ? '♛' : '')) +
-            '</div>';
-        }
         stage.innerHTML =
-          '<div class="pt-ludo-track">' + cells + '</div>' +
+          buildLudoBoardHtml() +
           '<div class="pt-die">' + makePipsHtml(ludoDie, 'pt-pip') + '</div>' +
           '<div class="pt-game-sub">' + ludoMsg + '</div>';
         playBtn.textContent = 'Zər at';
@@ -171,6 +226,7 @@
               unoHand.splice(idx, 1);
               if (unoHand.length === 0) {
                 unoMsg = 'UNO! Qalib gəldin — yeni əl paylandı.';
+                notifyWin('UNO qələbəsi!');
                 setTimeout(function () {
                   resetUno();
                   renderStage();
@@ -233,74 +289,75 @@
           domHand.splice(idx, 1);
           domMsg = domHand.length === 0 ? 'Domino! Bütün daşları qoydun!' : 'Daş masaya düzüldü!';
           sendMove({ tile: tile });
-          if (domHand.length === 0) {
-            setTimeout(function () {
-              resetDomino();
-              renderStage();
-            }, 900);
-          }
-          renderStage();
-        });
-      });
-    }
-
-    overlay.querySelector('.pt-game-close').addEventListener('click', close);
-    overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) close();
-    });
-
-    overlay.querySelectorAll('.pt-game-tab').forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        activeGame = tab.getAttribute('data-game');
-        renderStage();
-      });
-    });
-
-    playBtn.addEventListener('click', function () {
-      if (activeGame === 'ludo') {
-        ludoDie = Math.floor(Math.random() * 6) + 1;
-        ludoMe = Math.min(23, ludoMe + ludoDie);
-        const botRoll = Math.floor(Math.random() * 6) + 1;
-        ludoBot = Math.min(23, ludoBot + botRoll);
-        if (ludoMe >= 23) {
-          ludoMsg = 'Qalib gəldin! Yeni yarış başladı.';
-          ludoMe = 0;
-          ludoBot = 0;
-        } else if (ludoBot >= 23) {
-          ludoMsg = 'Rəqib birinci çatdı! Yenidən başla.';
-          ludoMe = 0;
-          ludoBot = 0;
-        } else {
-          ludoMsg = 'Sən (sarı) +' + ludoDie + ' • Rəqib (bənövşəyi) +' + botRoll;
-        }
-        sendMove({ dice: ludoDie });
-      } else if (activeGame === 'uno') {
-        if (unoHand.length < 7) {
-          unoHand.push(makeUnoCard());
-          unoMsg = 'Yeni kart əlavə olundu.';
-        } else {
-          resetUno();
-        }
-      } else {
-        if (domHand.length < 6) {
-          domHand.push(makeDomTile());
-          domMsg = 'Bazardan yeni daş götürüldü.';
-        } else {
-          resetDomino();
-        }
-      }
-      renderStage();
-    });
-
-    renderStage();
-  }
-
-  window.PulTokGames = {
-    open,
-    close,
+if (domHand.length === 0) {
+notifyWin('Domino qələbəsi!');
+setTimeout(function () {
+resetDomino();
+renderStage();
+}, 900);
+}
+renderStage();
+});
+});
+}
+overlay.querySelector('.pt-game-close').addEventListener('click', close);
+overlay.addEventListener('click', function (e) {
+if (e.target === overlay) close();
+});
+overlay.querySelectorAll('.pt-game-tab').forEach(function (tab) {
+tab.addEventListener('click', function () {
+activeGame = tab.getAttribute('data-game');
+renderStage();
+});
+});
+playBtn.addEventListener('click', function () {
+if (activeGame === 'ludo') {
+ludoDie = Math.floor(Math.random() * 6) + 1;
+ludoStepsMe = Math.min(23, ludoStepsMe + ludoDie);
+ludoMe = (ludoMe + ludoDie) % 23;
+const botRoll = Math.floor(Math.random() * 6) + 1;
+ludoStepsBot = Math.min(23, ludoStepsBot + botRoll);
+ludoBot = (ludoBot + botRoll) % 23;
+if (ludoStepsMe >= 23) {
+ludoMsg = 'Qalib gəldin! Yeni yarış başladı.';
+notifyWin('Ludo qələbəsi!');
+ludoMe = 0;
+ludoBot = 12;
+ludoStepsMe = 0;
+ludoStepsBot = 0;
+} else if (ludoStepsBot >= 23) {
+ludoMsg = 'Rəqib birinci çatdı! Yenidən başla.';
+ludoMe = 0;
+ludoBot = 12;
+ludoStepsMe = 0;
+ludoStepsBot = 0;
+} else {
+ludoMsg = 'Sən (sarı): ' + ludoStepsMe + '/23 • Rəqib: ' + ludoStepsBot + '/23';
+}
+sendMove({ dice: ludoDie });
+} else if (activeGame === 'uno') {
+if (unoHand.length < 7) {
+unoHand.push(makeUnoCard());
+unoMsg = 'Yeni kart əlavə olundu.';
+} else {
+resetUno();
+}
+} else {
+if (domHand.length < 6) {
+domHand.push(makeDomTile());
+domMsg = 'Bazardan yeni daş götürüldü.';
+} else {
+resetDomino();
+}
+}
+renderStage();
+});
+renderStage();
+}
+window.PulTokGames = {
+open: open,
+close: close,
 };
 })();
-
 <FollowUp>
-Bunu yadda saxlayıb **`pultok.com`**-da **`★` -> Oyun Mərkəzi** pəncərəsini yoxla — hər 3 oyun (Ludo, UNO, Domino) normal açıldısa yaz, növbəti istədiyin hissəyə keçək.
-</FollowUp>
+  </FollowUp>
