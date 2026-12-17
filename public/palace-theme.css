@@ -1,0 +1,106 @@
+:root {
+  --pt-gold: #f5c451;
+  --pt-gold-bright: #ffe28a;
+  --pt-royal: #6d28d9;
+  --pt-royal-deep: #140b29;
+  --pt-glass: rgba(28, 16, 56, 0.56);
+  --pt-glass-border: rgba(245, 196, 81, 0.34);
+}
+
+#pt-fast-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: radial-gradient(circle at 50% 35%, #3b176e 0%, #160a2e 58%, #090512 100%);
+  transition: opacity 0.28s ease, visibility 0.28s ease;
+}
+
+#pt-fast-splash.pt-hide {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pt-splash-mark {
+  width: 78px;
+  height: 78px;
+  border-radius: 24px;
+  display: grid;
+  place-items: center;
+  font-family: 'Outfit', sans-serif;
+  font-size: 32px;
+  font-weight: 800;
+  color: #1c0f00;
+  background: linear-gradient(135deg, var(--pt-gold-bright), var(--pt-gold) 55%, #b87a14);
+  box-shadow: 0 0 38px rgba(245, 196, 81, 0.45);
+  animation: ptPulse 0.9s ease-in-out infinite alternate;
+}
+
+.pt-splash-title {
+  font-family: 'Outfit', sans-serif;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: linear-gradient(90deg, #fff3c4, var(--pt-gold), #d8b4fe);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes ptPulse {
+  from {
+    transform: scale(0.95);
+  }
+  to {
+    transform: scale(1.04);
+  }
+}
+
+.palace-room-bg {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(245, 196, 81, 0.22), transparent 46%),
+    radial-gradient(circle at 85% 25%, rgba(168, 85, 247, 0.28), transparent 45%),
+    linear-gradient(180deg, #241047 0%, #120826 55%, #090512 100%);
+}
+
+.palace-glass {
+  background: var(--pt-glass);
+  border: 1px solid var(--pt-glass-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(8, 3, 20, 0.45);
+}
+
+.avatar-frame-svip {
+  position: relative;
+  border-radius: 9999px;
+  padding: 3px;
+  background: conic-gradient(
+    from 0deg,
+    #ffe28a,
+    #f59e0b,
+    #a855f7,
+    #f5c451,
+    #ffe28a
+  );
+  box-shadow: 0 0 20px rgba(245, 196, 81, 0.52);
+  animation: ptSpinGlow 4s linear infinite;
+}
+
+.avatar-frame-svip > img,
+.avatar-frame-svip > video {
+  display: block;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+@keyframes ptSpinGlow {
+  to {
+    filter: hue-rotate(18deg);
+  }
+}
