@@ -1,0 +1,23 @@
+html,
+body {
+  height: auto !important;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+#home,
+.home-page,
+.feed-container,
+main {
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.modal:not(.open):not(.active),
+.game-overlay:not(.open):not(.active) {
+  pointer-events: none !important;
+}
