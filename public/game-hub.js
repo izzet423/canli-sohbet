@@ -1,4 +1,8 @@
 (function () {
+  var SUPABASE_URL = 'PULTOK_SUPABASE_URL';
+  var SUPABASE_ANON_KEY = 'PULTOK_SUPABASE_ANON_KEY';
+
+  var sbClient = null;
   var channel = null;
   var roomCode = '';
   var myId = 'u_' + Math.random().toString(36).slice(2, 8);
@@ -6,26 +10,33 @@
   var myTurn = true;
   var isOnline = false;
 
-  function findSupabase() {
-    if (window.supabaseClient && typeof window.supabaseClient.channel === 'function') {
-      return window.supabaseClient;
-    }
-    if (window.supabase && typeof window.supabase.channel === 'function') {
-      return window.supabase;
-    }
-    var keys = Object.keys(window);
-    for (var i = 0; i < keys.length; i++) {
-      var val = window[keys[i]];
-      if (val && typeof val === 'object' && typeof val.channel === 'function' && typeof val.removeChannel === 'function') {
-        return val;
-      }
-    }
-    return null;
-  }
-
   function setStatus(text) {
     var el = document.getElementById('pt-online-status');
     if (el) el.textContent = text;
+  }
+
+  function loadClient() {
+    if (sbClient) return Promise.resolve(sbClient);
+    if (window.supabase && typeof window.supabase.createClient === 'function') {
+      sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      return Promise.resolve(sbClient);
+    }
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://jsdelivr.net';
+      s.onload = function () {
+        if (window.supabase && typeof window.supabase.createClient === 'function') {
+          sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+          resolve(sbClient);
+        } else {
+          reject(new Error('SDK yuklenmedi'));
+        }
+      };
+      s.onerror = function () {
+        reject(new Error('Internet xetasi'));
+      };
+      document.head.appendChild(s);
+    });
   }
 
   function syncTurnLock() {
@@ -54,11 +65,19 @@
     setStatus('Masa #' + roomCode + ' • ' + msg);
   }
 
-  function join(code) {
+  async function join(code) {
     var clean = String(code || '').trim() || '101';
-    var sb = findSupabase();
-    if (!sb) {
-      setStatus('Canlı kanal tapılmadı — əvvəl hesaba daxil ol');
+    if (SUPABASE_URL.indexOf('http') !== 0) {
+      setStatus('Əvvəl game-online.js içində Supabase URL və açarı yaz');
+      return;
+    }
+
+    setStatus('Masa #' + clean + ' qoşulur...');
+    var sb;
+    try {
+      sb = await loadClient();
+    } catch (err) {
+      setStatus('Bağlantı xətası: ' + err.message);
       return;
     }
 
@@ -70,7 +89,6 @@
     roomCode = clean;
     joinedAt = Date.now();
     isOnline = true;
-    setStatus('Masa #' + clean + ' qoşulur...');
 
     var ch = sb.channel('pultok_live_table_' + clean, {
       config: {
