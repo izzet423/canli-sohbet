@@ -1757,23 +1757,22 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           .some((t) => t.enabled && t.readyState !== 'ended')
     );
 
-    if (isSelf && isCameraOn && localCameraStream) {
+    const hasLocalVideo = Boolean(
+      localCameraStream &&
+        localCameraStream
+          .getVideoTracks()
+          .some((t) => t.enabled && t.readyState !== 'ended')
+    );
+
+    if (isSelf && isCameraOn && localCameraStream && hasLocalVideo) {
       return (
         <SeatCircularVideo
           key={localCameraStream.id}
           stream={localCameraStream}
           label={seat.occupantName || 'Sən'}
           mirrored={cameraFacing === 'user'}
+          muted={true}
           shape={shape}
-        />
-      );
-    }
-    if (isSelf && isCameraOn && isSimulatedCam) {
-      return (
-        <SimulatedCameraFeed
-          avatarUrl={currentUser.avatarUrl}
-          name={currentUser.fullName}
-          variant={shape === 'rect' ? 'fullscreen' : 'circular'}
         />
       );
     }
@@ -1784,16 +1783,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           stream={remoteStream}
           label={seat.occupantName || 'İştirakçı'}
           mirrored={false}
+          muted={true}
           shape={shape}
-        />
-      );
-    }
-    if (!isSelf && seat.isCameraOn) {
-      return (
-        <SimulatedCameraFeed
-          avatarUrl={seat.occupantAvatarUrl || ''}
-          name={seat.occupantName || 'İştirakçı'}
-          variant={shape === 'rect' ? 'fullscreen' : 'circular'}
         />
       );
     }
@@ -2720,18 +2711,63 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                         </span>
 
                         <div className="relative w-full h-full rounded-full p-[3px] bg-gradient-to-tr from-amber-300 via-purple-400 to-yellow-500 shadow-[0_0_28px_rgba(251,191,36,0.55)]">
-                          {room.ownerAvatarUrl ? (
-                            <img
-                              src={room.ownerAvatarUrl}
-                              alt={room.ownerName}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full rounded-full object-cover border-2 border-[#120720]"
-                            />
-                          ) : (
-                            <div className="w-full h-full rounded-full bg-gradient-to-br from-purple-700 to-amber-500 border-2 border-[#120720] flex items-center justify-center font-display font-bold text-white text-xl">
-                              {(room.ownerName || 'P').slice(0, 1).toUpperCase()}
-                            </div>
-                          )}
+                          {(() => {
+                            const isOwnerSelf = room.ownerId === currentUser.id;
+                            const ownerRemoteStream = !isOwnerSelf
+                              ? remoteStreamsByUserId[cleanZegoUserId(room.ownerId)]
+                              : undefined;
+                            const ownerHasRemoteVideo = Boolean(
+                              ownerRemoteStream &&
+                                ownerRemoteStream
+                                  .getVideoTracks()
+                                  .some((t) => t.enabled && t.readyState !== 'ended')
+                            );
+                            const ownerHasLocalVideo = Boolean(
+                              isOwnerSelf &&
+                                isCameraOn &&
+                                localCameraStream &&
+                                localCameraStream
+                                  .getVideoTracks()
+                                  .some((t) => t.enabled && t.readyState !== 'ended')
+                            );
+
+                            if (ownerHasLocalVideo && localCameraStream) {
+                              return (
+                                <SeatCircularVideo
+                                  key={localCameraStream.id}
+                                  stream={localCameraStream}
+                                  label={room.ownerName}
+                                  mirrored={cameraFacing === 'user'}
+                                  muted={true}
+                                  shape="circle"
+                                />
+                              );
+                            }
+                            if (ownerHasRemoteVideo && ownerRemoteStream) {
+                              return (
+                                <SeatCircularVideo
+                                  key={ownerRemoteStream.id}
+                                  stream={ownerRemoteStream}
+                                  label={room.ownerName}
+                                  mirrored={false}
+                                  muted={true}
+                                  shape="circle"
+                                />
+                              );
+                            }
+                            return room.ownerAvatarUrl ? (
+                              <img
+                                src={room.ownerAvatarUrl}
+                                alt={room.ownerName}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full rounded-full object-cover border-2 border-[#120720]"
+                              />
+                            ) : (
+                              <div className="w-full h-full rounded-full bg-gradient-to-br from-purple-700 to-amber-500 border-2 border-[#120720] flex items-center justify-center font-display font-bold text-white text-xl">
+                                {(room.ownerName || 'P').slice(0, 1).toUpperCase()}
+                              </div>
+                            );
+                          })()}
 
                           <span
                             className={`absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full border-2 border-[#120720] flex items-center justify-center ${
@@ -3538,18 +3574,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         </div>
       )}
 
-      {/* Circular PiP Camera Overlay when Camera is Active */}
-      {isSeated && isCameraOn && localCameraStream && (
-        <div className="palace-pip-camera fixed right-4 bottom-24 z-40 pointer-events-auto">
-          <SeatCircularVideo
-            stream={localCameraStream}
-            label="Mənim Kameram"
-            mirrored={cameraFacing === 'user'}
-            shape="circle"
-          />
-        </div>
-      )}
-
       <GameHubModal
         isOpen={isGameHubOpen}
         roomId={room.id}
@@ -3582,8 +3606,9 @@ const SeatCircularVideo: React.FC<{
   stream: MediaStream;
   label: string;
   mirrored?: boolean;
+  muted?: boolean;
   shape?: 'circle' | 'rect';
-}> = ({ stream, label, mirrored = false, shape = 'circle' }) => {
+}> = ({ stream, label, mirrored = false, muted = true, shape = 'circle' }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -3598,11 +3623,18 @@ const SeatCircularVideo: React.FC<{
       ref={videoRef}
       autoPlay
       playsInline
-      muted
+      muted={muted}
       onLoadedMetadata={(e) => {
         void e.currentTarget.play().catch(() => {});
       }}
       aria-label={label}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        borderRadius: shape === 'circle' ? '9999px' : undefined,
+        transform: mirrored ? 'scaleX(-1)' : undefined,
+      }}
       className={`w-full h-full object-cover ${
         shape === 'circle' ? 'rounded-full border-2 border-[#0B0613]' : ''
       } ${mirrored ? 'scale-x-[-1]' : ''}`}

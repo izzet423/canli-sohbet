@@ -231,7 +231,8 @@ const PeerVideoStream: React.FC<{
   stream: MediaStream;
   className?: string;
   muted?: boolean;
-}> = ({ stream, className = 'w-full h-full object-cover', muted = false }) => {
+  style?: React.CSSProperties;
+}> = ({ stream, className = 'w-full h-full object-cover', muted = false, style }) => {
   const elRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const el = elRef.current;
@@ -248,6 +249,7 @@ const PeerVideoStream: React.FC<{
       autoPlay
       playsInline
       muted={muted}
+      style={style}
       className={className}
     />
   );
@@ -2416,16 +2418,66 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                     }`}
                   >
                     <div className="relative w-8 h-8 rounded-full border border-white/25 bg-white/10 overflow-hidden flex items-center justify-center">
-                      {s.occupantAvatarUrl ? (
-                        <img
-                          src={s.occupantAvatarUrl}
-                          alt={s.occupantName || `${s.seatNumber}-ci yer`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Plus className="w-3.5 h-3.5 text-amber-200" />
-                      )}
+                      {(() => {
+                        const selfStream = isMine && s.isCameraOn && cameraOn ? mediaStreamRef.current : null;
+                        const hasSelfVideo = Boolean(
+                          selfStream &&
+                            selfStream
+                              .getVideoTracks()
+                              .some((t) => t.enabled && t.readyState !== 'ended')
+                        );
+                        const hasRemoteSeatVideo = Boolean(
+                          !isMine &&
+                            s.isCameraOn &&
+                            s.occupantId === stream.hostId &&
+                            remotePeerStream &&
+                            remotePeerStream
+                              .getVideoTracks()
+                              .some((t) => t.enabled && t.readyState !== 'ended')
+                        );
+
+                        if (hasSelfVideo && selfStream) {
+                          return (
+                            <PeerVideoStream
+                              stream={selfStream}
+                              muted={true}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                borderRadius: '9999px',
+                                transform: cameraFacing === 'user' ? 'scaleX(-1)' : undefined,
+                              }}
+                              className="w-full h-full object-cover rounded-full"
+                            />
+                          );
+                        }
+                        if (hasRemoteSeatVideo && remotePeerStream) {
+                          return (
+                            <PeerVideoStream
+                              stream={remotePeerStream}
+                              muted={true}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                borderRadius: '9999px',
+                              }}
+                              className="w-full h-full object-cover rounded-full"
+                            />
+                          );
+                        }
+                        return s.occupantAvatarUrl ? (
+                          <img
+                            src={s.occupantAvatarUrl}
+                            alt={s.occupantName || `${s.seatNumber}-ci yer`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5 text-amber-200" />
+                        );
+                      })()}
                       {s.occupantId && (
                         <span
                           className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] ${
