@@ -1,0 +1,44 @@
+name: Build PulTok APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Layihəni götür
+        uses: actions/checkout@v4
+
+      - name: Node.js qur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Java 21 qur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Paketləri yüklə və saytı yığ
+        run: |
+          npm install
+          npm run build
+
+      - name: Capacitor Android yenilə
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: APK faylını yığ
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Hazır APK-nı yükləməyə çıxar
+        uses: actions/upload-artifact@v4
+        with:
+          name: pultok-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
