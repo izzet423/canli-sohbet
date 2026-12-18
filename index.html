@@ -1,5 +1,46 @@
 <!doctype html>
 <html lang="az" class="dark">
+      <style id="pultok-force-scroll">
+      html,
+      body,
+      #root {
+        height: auto !important;
+        min-height: 100dvh !important;
+        max-height: none !important;
+        overflow-x: clip !important;
+        overflow-y: auto !important;
+        position: static !important;
+        -webkit-overflow-scrolling: touch !important;
+        touch-action: pan-y !important;
+      }
+
+      #root > div {
+        height: auto !important;
+        min-height: 100dvh !important;
+        max-height: none !important;
+        overflow-y: visible !important;
+      }
+
+      .h-screen,
+      .min-h-screen,
+      .max-h-screen {
+        height: auto !important;
+        max-height: none !important;
+        min-height: 100dvh !important;
+      }
+
+      .overflow-hidden {
+        overflow-y: auto !important;
+      }
+
+      /* Yalnız çat və otaq açıq olanda klaviatura yeri sabit qalsın */
+      .chat-screen,
+      .room-screen {
+        height: var(--app-height, 100dvh) !important;
+        max-height: var(--app-height, 100dvh) !important;
+        overflow: hidden !important;
+      }
+    </style>
   <head>
     <meta charset="UTF-8" />
     <meta
