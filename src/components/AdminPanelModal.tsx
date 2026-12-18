@@ -19,6 +19,7 @@ import {
   MessageSquare,
   Plus,
   Radio,
+  RefreshCw,
   Save,
   Settings,
   ShieldAlert,
@@ -31,6 +32,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ASSETS, OWNER_EMAIL } from '../data/seedData';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AffiliateProductItem,
   CoinPackage,
@@ -279,6 +281,64 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [affCommission, setAffCommission] = useState('10% Komissiya');
   const [intDraft, setIntDraft] =
     useState<PlatformIntegrationsConfig>(integrationsConfig);
+  const [rpcStats, setRpcStats] = useState<{
+    totalUsers: number | null;
+    pendingReceipts: number | null;
+    openReports: number | null;
+  }>({ totalUsers: null, pendingReceipts: null, openReports: null });
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [rpcStatusNote, setRpcStatusNote] = useState<string | null>(null);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+
+  const hasAdminRole =
+    currentUser.role === 'owner' ||
+    currentUser.role === 'admin' ||
+    currentUser.role === 'superadmin' ||
+    currentUser.email?.toLowerCase() === OWNER_EMAIL;
+
+  const refreshAdminCounters = async () => {
+    if (!isSupabaseConfigured || !supabase || !hasAdminRole) return;
+    setStatsLoading(true);
+    try {
+      const [usersRes, receiptsRes, reportsRes] = await Promise.all([
+        supabase.from('profiles').select('id', { count: 'exact' }).limit(20),
+        supabase
+          .from('payment_receipts')
+          .select('id,status', { count: 'exact' })
+          .eq('status', 'pending')
+          .limit(20),
+        supabase
+          .from('user_reports')
+          .select('id,status', { count: 'exact' })
+          .eq('status', 'open')
+          .limit(20),
+      ]);
+      setRpcStats({
+        totalUsers:
+          !usersRes.error && typeof usersRes.count === 'number'
+            ? usersRes.count
+            : !usersRes.error && Array.isArray(usersRes.data)
+            ? usersRes.data.length
+            : null,
+        pendingReceipts:
+          !receiptsRes.error && typeof receiptsRes.count === 'number'
+            ? receiptsRes.count
+            : !receiptsRes.error && Array.isArray(receiptsRes.data)
+            ? receiptsRes.data.length
+            : null,
+        openReports:
+          !reportsRes.error && typeof reportsRes.count === 'number'
+            ? reportsRes.count
+            : !reportsRes.error && Array.isArray(reportsRes.data)
+            ? reportsRes.data.length
+            : null,
+      });
+    } catch {
+      // Səssiz fallback: props sayğacları göstərilir
+    } finally {
+      setStatsLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -288,11 +348,84 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   }, [isOpen, siteSettings, paymentSettings, integrationsConfig]);
 
-  const hasAdminRole =
-    currentUser.role === 'owner' ||
-    currentUser.role === 'admin' ||
-    currentUser.role === 'superadmin' ||
-    currentUser.email?.toLowerCase() === OWNER_EMAIL;
+  useEffect(() => {
+    if (isOpen && hasAdminRole) {
+      void refreshAdminCounters();
+    }
+  }, [isOpen, hasAdminRole]);
+
+  const handleRejectReceiptRpc = async (receiptId: string) => {
+    setBusyActionId(receiptId);
+    setRpcStatusNote(null);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.rpc('reject_payment_receipt', {
+          p_receipt_id: receiptId,
+          p_reason: 'Admin tərəfindən rədd edildi',
+        });
+        if (!error) {
+          setRpcStatusNote('Çek rədd edildi.');
+        }
+      }
+    } catch {
+      // RPC əlçatmaz olduqda lokal callback yeniləyir
+    } finally {
+      setBusyActionId(null);
+      onRejectPaymentOrder(receiptId);
+      void refreshAdminCounters();
+    }
+  };
+
+  const handleResolveReportRpc = async (reportId: string) => {
+    setBusyActionId(reportId);
+    setRpcStatusNote(null);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.rpc('resolve_report', {
+          p_report_id: reportId,
+          p_status: 'resolved',
+        });
+        if (!error) {
+          setRpcStatusNote('Şikayət həll edildi.');
+        }
+      }
+    } catch {
+      // RPC xətasında səssiz fallback
+    } finally {
+      setBusyActionId(null);
+      onResolveUserReport?.(reportId);
+      void refreshAdminCounters();
+    }
+  };
+
+  const handleToggleBanRpc = async (
+    targetUserId: string,
+    reportId: string,
+    isCurrentlyBanned: boolean
+  ) => {
+    setBusyActionId(`ban_${reportId}`);
+    setRpcStatusNote(null);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.rpc('toggle_user_ban', {
+          p_user_id: targetUserId,
+        });
+        if (!error) {
+          setRpcStatusNote(isCurrentlyBanned ? 'İstifadəçinin banı açıldı.' : 'İstifadəçi banlandı.');
+        }
+      }
+    } catch {
+      // RPC xətasında səssiz fallback
+    } finally {
+      setBusyActionId(null);
+      if (!isCurrentlyBanned && onBanReportedUser) {
+        onBanReportedUser(targetUserId, reportId);
+      } else {
+        onToggleBan(targetUserId);
+      }
+      void refreshAdminCounters();
+    }
+  };
 
   if (!isOpen || !hasAdminRole) return null;
 
@@ -365,14 +498,54 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Bağla"
-            className="min-w-[42px] min-h-[42px] rounded-xl text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void refreshAdminCounters()}
+              disabled={statsLoading}
+              className="min-h-[38px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${statsLoading ? 'animate-spin' : ''}`} />
+              <span>Yenilə</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Bağla"
+              className="min-w-[42px] min-h-[42px] rounded-xl text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 3 Compact Summary Counter Cards */}
+        <div className="px-3 sm:px-4 pt-2.5 pb-1 bg-[#0D1322] shrink-0">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-white/10 bg-[#090D18] px-3 py-2">
+              <p className="text-[10px] font-bold text-slate-400 truncate">İstifadəçi</p>
+              <p className="text-base font-extrabold text-white font-mono-num">
+                {rpcStats.totalUsers ?? users.length}
+              </p>
+            </div>
+            <div className="rounded-xl border border-amber-400/25 bg-amber-400/8 px-3 py-2">
+              <p className="text-[10px] font-bold text-amber-300 truncate">Gözləyən çek</p>
+              <p className="text-base font-extrabold text-amber-200 font-mono-num">
+                {rpcStats.pendingReceipts ?? pendingOrdersCount}
+              </p>
+            </div>
+            <div className="rounded-xl border border-rose-400/25 bg-rose-500/8 px-3 py-2">
+              <p className="text-[10px] font-bold text-rose-300 truncate">Açıq şikayət</p>
+              <p className="text-base font-extrabold text-rose-200 font-mono-num">
+                {rpcStats.openReports ?? openReportsCount}
+              </p>
+            </div>
+          </div>
+          {rpcStatusNote && (
+            <p className="mt-1.5 text-[11px] font-bold text-emerald-300 px-1">
+              {rpcStatusNote}
+            </p>
+          )}
         </div>
 
         {/* 6 Admin Tabs */}
@@ -794,8 +967,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onRejectPaymentOrder(order.id)}
-                              className="min-h-[38px] px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              disabled={busyActionId === order.id}
+                              onClick={() => void handleRejectReceiptRpc(order.id)}
+                              className="min-h-[38px] px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <XCircle className="w-4 h-4" />
                               <span>Rədd et</span>
@@ -1418,28 +1592,33 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             {!isProtectedTarget && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (onBanReportedUser) {
-                                    onBanReportedUser(rep.reportedUserId, rep.id);
-                                  } else {
-                                    onToggleBan(rep.reportedUserId);
-                                  }
-                                }}
-                                disabled={Boolean(targetUser?.isBanned)}
-                                className="min-h-[36px] px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-45 border border-rose-500/45 text-rose-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                                disabled={busyActionId === `ban_${rep.id}`}
+                                onClick={() =>
+                                  void handleToggleBanRpc(
+                                    rep.reportedUserId,
+                                    rep.id,
+                                    Boolean(targetUser?.isBanned)
+                                  )
+                                }
+                                className={`min-h-[36px] px-3.5 rounded-xl disabled:opacity-45 border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                                  targetUser?.isBanned
+                                    ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/45 text-emerald-200'
+                                    : 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200'
+                                }`}
                               >
                                 <Ban className="w-3.5 h-3.5" />
                                 <span>
-                                  {targetUser?.isBanned ? 'Artıq Banlanıb' : 'Ban Et'}
+                                  {targetUser?.isBanned ? 'Unban et' : 'Ban et'}
                                 </span>
                               </button>
                             )}
 
-                            {rep.status === 'Açıq' && onResolveUserReport && (
+                            {rep.status === 'Açıq' && (
                               <button
                                 type="button"
-                                onClick={() => onResolveUserReport(rep.id)}
-                                className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                                disabled={busyActionId === rep.id}
+                                onClick={() => void handleResolveReportRpc(rep.id)}
+                                className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Həll edildi</span>
