@@ -215,6 +215,23 @@ function normalizeReportStatus(raw: unknown): ReportFilter {
   return 'open';
 }
 
+export function parseIsAdminRpcResult(data: unknown): boolean {
+  if (data === true || data === 'true' || data === 1) return true;
+  if (Array.isArray(data)) {
+    return data.length > 0 && parseIsAdminRpcResult(data[0]);
+  }
+  if (data && typeof data === 'object') {
+    const obj = data as Record<string, unknown>;
+    if ('is_admin' in obj) return parseIsAdminRpcResult(obj.is_admin);
+    if ('isAdmin' in obj) return parseIsAdminRpcResult(obj.isAdmin);
+    if ('allowed' in obj) return parseIsAdminRpcResult(obj.allowed);
+    if ('result' in obj) return parseIsAdminRpcResult(obj.result);
+    if ('data' in obj) return parseIsAdminRpcResult(obj.data);
+    if ('ok' in obj) return parseIsAdminRpcResult(obj.ok);
+  }
+  return false;
+}
+
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
   currentUser,
@@ -240,6 +257,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [isAdminVerified, setIsAdminVerified] = useState<boolean | null>(null);
+  const [adminVerifyError, setAdminVerifyError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
@@ -289,23 +307,53 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setIsAdminVerified(null);
+      setAdminVerifyError(null);
       setStatusMessage(null);
       setLightboxUrl(null);
       return;
     }
     let cancelled = false;
+    setIsAdminVerified(null);
+    setAdminVerifyError(null);
     const verify = async () => {
       try {
         if (!isSupabaseConfigured || !supabase) {
-          if (!cancelled) setIsAdminVerified(false);
+          if (!cancelled) {
+            setIsAdminVerified(false);
+            setAdminVerifyError('Baza bağlantısı aktiv deyil.');
+          }
           return;
         }
         const { data, error } = await supabase.rpc('is_admin');
-        if (!cancelled) {
-          setIsAdminVerified(!error && data === true);
+        if (cancelled) return;
+        if (error) {
+          setIsAdminVerified(false);
+          setAdminVerifyError(
+            error.message
+              ? `Admin icazəsi yoxlanılmadı: ${error.message}`
+              : 'Admin icazəsi yoxlanılarkən problem yarandı.'
+          );
+          return;
         }
-      } catch {
-        if (!cancelled) setIsAdminVerified(false);
+        if (parseIsAdminRpcResult(data)) {
+          setIsAdminVerified(true);
+          setAdminVerifyError(null);
+        } else {
+          setIsAdminVerified(false);
+          setAdminVerifyError(
+            'Admin icazəsi təsdiqlənmədi (public.is_admin() false qaytardı).'
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setIsAdminVerified(false);
+          const msg = err instanceof Error ? err.message : '';
+          setAdminVerifyError(
+            msg
+              ? `Admin yoxlaması alınmadı: ${msg}`
+              : 'Admin yoxlaması zamanı gözlənilməz problem oldu.'
+          );
+        }
       }
     };
     void verify();
@@ -730,8 +778,59 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  // Strictly block rendering unless public.is_admin() returned true
-  if (!isOpen || isAdminVerified !== true) return null;
+  if (!isOpen) return null;
+
+  // Strictly block admin panel content unless public.is_admin() returned true
+  if (isAdminVerified === null) {
+    return (
+      <div
+        style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+        className="bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        onClick={onClose}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-xs rounded-2xl border border-amber-400/35 bg-[#160D2B]/95 p-5 text-center space-y-2 shadow-2xl"
+        >
+          <RefreshCw className="w-6 h-6 text-amber-300 animate-spin mx-auto" />
+          <p className="text-sm font-bold text-white">Admin icazəsi yoxlanılır...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAdminVerified === false) {
+    return (
+      <div
+        style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+        className="bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+        onClick={onClose}
+      >
+        <div
+          role="alert"
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-sm rounded-2xl border border-rose-400/45 bg-[#1A0D2B]/95 p-5 space-y-3 shadow-2xl"
+        >
+          <div className="flex items-start gap-2.5">
+            <XCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-extrabold text-white">Admin paneli açılmadı</h3>
+              <p className="text-xs text-rose-200 break-words">
+                {adminVerifyError || 'Admin icazəsi təsdiqlənmədi.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-extrabold text-white cursor-pointer"
+          >
+            Bağla
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const fallbackReceipts: RemoteReceiptRow[] = paymentRequests
     .map((o) => ({
@@ -809,7 +908,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4"
+      style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+      className="bg-black/80 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4"
       onClick={onClose}
     >
       <div
@@ -1382,7 +1482,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       {/* Fullscreen Receipt Lightbox */}
       {lightboxUrl && (
         <div
-          className="fixed inset-0 z-[95] bg-black/92 backdrop-blur-sm flex items-center justify-center p-4"
+          style={{ position: 'fixed', inset: 0, zIndex: 99995 }}
+          className="bg-black/92 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setLightboxUrl(null)}
         >
           <button

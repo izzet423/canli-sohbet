@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel, User as SupabaseAuthUser } from '@supabase/supabase-js';
 import { Check, CheckCircle2, Info, Loader2, Lock, ShieldAlert, Swords, X } from 'lucide-react';
-import { AdminPanelModal } from './components/AdminPanelModal';
+import { AdminPanelModal, parseIsAdminRpcResult } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { BottomNavBar } from './components/BottomNavBar';
@@ -3015,6 +3015,51 @@ export default function App() {
       activeProfile.role === 'admin' ||
       activeProfile.role === 'superadmin');
 
+  const showAdminToast = (message: string, type: 'error' | 'info' = 'error') => {
+    setToast({ id: String(Date.now()), message, type });
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 4000);
+  };
+
+  const handleOpenAdminPanel = async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      showAdminToast('Admin yoxlaması aktiv deyil (baza bağlantısı yoxdur).', 'error');
+      return;
+    }
+    try {
+      const { data, error } = await supabase.rpc('is_admin');
+      if (error) {
+        showAdminToast(
+          error.message
+            ? `Admin icazəsi yoxlanılmadı: ${error.message}`
+            : 'Admin icazəsi yoxlanılarkən problem yarandı.',
+          'error'
+        );
+        return;
+      }
+      if (parseIsAdminRpcResult(data)) {
+        setIsAdminOpen(true);
+      } else {
+        showAdminToast(
+          'Admin icazəsi təsdiqlənmədi (public.is_admin() false qaytardı).',
+          'error'
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      showAdminToast(
+        msg
+          ? `Admin yoxlaması alınmadı: ${msg}`
+          : 'Admin yoxlaması zamanı gözlənilməz problem oldu.',
+        'error'
+      );
+    }
+  };
+
   // Admin Handlers (Owner is untouchable)
   const handleAdminGiveCoins = async (userId: string, amount: number) => {
     if (!isAdmin) return;
@@ -5970,7 +6015,7 @@ export default function App() {
             setCreateInitialMode('post');
             setIsCreateOpen(true);
           }}
-          onOpenAdminPanel={() => setIsAdminOpen(true)}
+          onOpenAdminPanel={() => void handleOpenAdminPanel()}
           onOpenGames={() => setIsGlobalGameHubOpen(true)}
         />
       </ErrorBoundary>
@@ -6208,7 +6253,7 @@ export default function App() {
                 setFocusPostId(postId);
                 setActiveTab('home');
               }}
-              onOpenAdminPanel={() => setIsAdminOpen(true)}
+              onOpenAdminPanel={() => void handleOpenAdminPanel()}
             />
           </ErrorBoundary>
         )}
@@ -6682,7 +6727,7 @@ export default function App() {
       </ErrorBoundary>
 
       {/* Role-Based Full-Authority Admin Panel Modal */}
-      {isAdmin && profile && (
+      {(isAdmin || isAdminOpen) && profile && (
         <ErrorBoundary
           fallbackTitle="Admin paneli bağlandı"
           onReset={() => setIsAdminOpen(false)}
