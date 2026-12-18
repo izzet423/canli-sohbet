@@ -2,13 +2,39 @@
   --app-height: 100dvh;
 }
 
-html, body {
+html {
   margin: 0;
   padding: 0;
-  height: var(--app-height);
-  overflow: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
+body {
+  margin: 0;
+  padding: 0;
+  min-height: var(--app-height);
+  height: auto;
+  overflow-x: clip;
+  overflow-y: visible;
+  touch-action: pan-y;
+}
+
+main,
+section,
+.page,
+.tab-content,
+.feed,
+.menu,
+.drawer,
+.modal-body,
+.chat-messages,
+.room-messages {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Yalnız çat və otaq açıq olanda sabit hündürlük işləsin */
 .chat-screen,
 .room-screen {
   display: flex;
@@ -21,8 +47,6 @@ html, body {
 .room-messages {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 .chat-input-bar,
@@ -30,6 +54,7 @@ html, body {
   flex-shrink: 0;
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
 /* Köhnə açılış ekranlarını tam bağla */
 #loader,
 #preloader,
