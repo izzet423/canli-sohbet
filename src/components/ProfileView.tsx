@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  Bell,
   Camera,
   Check,
   Coins,
@@ -14,6 +15,7 @@ import {
   Link2,
   Loader2,
   Megaphone,
+  PlayCircle,
   Send,
   Shield,
   ShieldCheck,
@@ -148,6 +150,96 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [storyNoteInput, setStoryNoteInput] = useState('');
   const [copiedUsername, setCopiedUsername] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [fcmStatusText, setFcmStatusText] = useState('');
+  const [adStatusText, setAdStatusText] = useState('');
+  const [adLoading, setAdLoading] = useState(false);
+
+  const isInApkMode = (() => {
+    try {
+      const w = window as unknown as {
+        __PULTOK_IN_APP__?: boolean;
+        PulTokMonetization?: { isApkEnvironment?: () => boolean };
+      };
+      return Boolean(w.__PULTOK_IN_APP__ === true || w.PulTokMonetization?.isApkEnvironment?.());
+    } catch {
+      return false;
+    }
+  })();
+
+  const handleEnableFcm = async () => {
+    try {
+      const w = window as unknown as {
+        PulTokPushFcm?: {
+          initFcm?: (onTok?: (t: string) => void) => boolean;
+        };
+      };
+      const started = w.PulTokPushFcm?.initFcm?.(() => {
+        setFcmStatusText('Bildirişlər aktiv edildi ✓');
+        onNotify?.('Push bildirişlər aktiv edildi!', 'success');
+      });
+      if (started) {
+        setFcmStatusText('Bildiriş icazəsi yoxlanıldı ✓');
+        return;
+      }
+      if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function') {
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+          setFcmStatusText('Brauzer bildirişləri aktiv edildi ✓');
+          onNotify?.('Bildirişlər aktiv edildi!', 'success');
+        } else {
+          setFcmStatusText('İcazə verilmədi. Brauzer ayarlarından aktiv edə bilərsiniz.');
+        }
+      } else {
+        setFcmStatusText('Bu cihazda bildiriş dəstəyi aktiv deyil.');
+      }
+    } catch {
+      setFcmStatusText('Bildiriş aktiv edilərkən müvəqqəti xəta oldu.');
+    }
+  };
+
+  const handleWatchRewardedAd = async () => {
+    setAdLoading(true);
+    setAdStatusText('');
+    try {
+      const w = window as unknown as {
+        PulTokMonetization?: {
+          showRewardedAd?: () => Promise<{ ok?: boolean; reason?: string }>;
+        };
+      };
+      const res = await w.PulTokMonetization?.showRewardedAd?.();
+      if (res?.ok) {
+        setAdStatusText('Reklam tamamlandı! Mükafat hesablandı.');
+        onNotify?.('Reklam izlənildi!', 'success');
+      } else {
+        setAdStatusText('Reklam hazırda əlçatan deyil. Bir az sonra yenidən yoxlayın.');
+      }
+    } catch {
+      setAdStatusText('Reklam yüklənmədi.');
+    } finally {
+      setAdLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isInApkMode || hideAds) return;
+    try {
+      const scriptId = 'pultok-adsense-script';
+      if (!document.getElementById(scriptId)) {
+        const script = document.createElement('script');
+        script.id = scriptId;
+        script.async = true;
+        script.crossOrigin = 'anonymous';
+        script.src =
+          'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7306555788309091';
+        document.head.appendChild(script);
+      }
+      const w = window as unknown as { adsbygoogle?: unknown[] };
+      w.adsbygoogle = w.adsbygoogle || [];
+      w.adsbygoogle.push({});
+    } catch {
+      // Adblocker və ya şəbəkə xətasını səssizcə ötür
+    }
+  }, [isInApkMode, hideAds]);
   const [claimedYtIds, setClaimedYtIds] = useState<Record<string, boolean>>(() => {
     if (typeof window === 'undefined') return {};
     try {
@@ -785,6 +877,76 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         {/* PWA Install & Background Notifications Card */}
         <PWAInstallButton />
+
+        {/* Bildirişlər (FCM) & Reklam / Mükafat (Web AdSense / APK AdMob) */}
+        <section className="rounded-2xl border border-white/10 bg-[#121728]/90 backdrop-blur-lg p-3.5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-300/35 text-amber-300 flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-extrabold text-white">
+                  Anlıq Bildirişlər
+                </p>
+                <p className="text-[11px] text-slate-400 truncate">
+                  {fcmStatusText || 'Mesaj, hədiyyə və canlı yayım xəbərləri'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleEnableFcm}
+              className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Bildirişləri aktiv et
+            </button>
+          </div>
+
+          {isInApkMode ? (
+            <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 flex items-center justify-center shrink-0">
+                  <PlayCircle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-extrabold text-white">
+                    Mükafatlı Reklam (AdMob)
+                  </p>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    {adStatusText || 'Qısa reklam izləyərək sikkə qazanın'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={adLoading}
+                onClick={handleWatchRewardedAd}
+                className="min-h-[38px] px-3.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 text-slate-950 text-xs font-extrabold cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+              >
+                {adLoading ? 'Yüklənir...' : 'Reklam izlə, sikkə qazan'}
+              </button>
+            </div>
+          ) : (
+            !hideAds && (
+              <div className="pt-2 border-t border-white/10">
+                <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">
+                  Sponsor Reklam (AdSense)
+                </p>
+                <div className="w-full min-h-[54px] rounded-xl bg-black/25 border border-white/5 flex items-center justify-center overflow-hidden">
+                  <ins
+                    className="adsbygoogle"
+                    style={{ display: 'block', width: '100%', minHeight: '50px' }}
+                    data-ad-client="ca-pub-7306555788309091"
+                    data-ad-slot="auto"
+                    data-ad-format="auto"
+                    data-full-width-responsive="true"
+                  />
+                </div>
+              </div>
+            )
+          )}
+        </section>
 
         {/* Site Announcement, Rules & Google Play Legal Policies */}
         <section className="rounded-2xl border border-white/10 bg-[#121728]/90 backdrop-blur-lg p-3.5 space-y-2.5">

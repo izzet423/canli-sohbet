@@ -214,7 +214,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   const [translatedMessages, setTranslatedMessages] = useState<Record<string, string>>({});
   const [translatingMsgId, setTranslatingMsgId] = useState<string | null>(null);
-  const [translateTargetLang, setTranslateTargetLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+  const [translateTargetLang, setTranslateTargetLang] = useState<'az' | 'tr' | 'en' | 'ru' | 'ar'>('az');
 
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const prevFriendIdRef = useRef<string | null>(null);
@@ -770,11 +770,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
   if (activeFriend && activeThread) {
     const activeFriendMutual = isMutualFollow(activeFriend.id);
     const activeFriendOnline = isUserOnline(activeFriend.id, activeFriend.isOnline);
-    const friendCountryFlag = (
-      window as unknown as {
-        PulTokLiveTools?: { getCountryFlag?: (c?: string) => string };
-      }
-    ).PulTokLiveTools?.getCountryFlag?.('AZ') || '🇦🇿';
+    const friendCountryFlag =
+      activeFriend.countryFlag ||
+      (
+        window as unknown as {
+          PulTokLiveTools?: { getCountryFlag?: (c?: string) => string };
+        }
+      ).PulTokLiveTools?.getCountryFlag?.('AZ') ||
+      '🇦🇿';
 
     return (
       <div className="fixed inset-0 z-50 h-[var(--app-height,100dvh)] w-full bg-[#0B0F19] text-white flex flex-col overflow-hidden md:static md:h-[var(--app-height,100dvh)]">
@@ -997,7 +1000,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
             <Globe className="w-3 h-3 text-amber-300" />
             <select
               value={translateTargetLang}
-              onChange={(e) => setTranslateTargetLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+              onChange={(e) => setTranslateTargetLang(e.target.value as 'az' | 'tr' | 'en' | 'ru' | 'ar')}
               aria-label="Tərcümə dili"
               className="bg-[#161F36] border border-white/15 rounded-md px-1.5 py-0.5 text-[10px] text-white focus:outline-none cursor-pointer"
             >
@@ -1005,6 +1008,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               <option value="tr">TR</option>
               <option value="en">EN</option>
               <option value="ru">RU</option>
+              <option value="ar">AR</option>
             </select>
           </label>
         </div>
@@ -1194,6 +1198,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         <p className="mt-1.5 pt-1.5 border-t border-white/15 text-[11px] text-amber-200/95 italic">
                           🌐 {translatedMessages[msg.id]}
                         </p>
+                      )}
+                      {msg.text && msg.mediaType === 'text' && (
+                        <div className="mt-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleTranslateMessage(msg.id, msg.text);
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-200/85 hover:text-sky-100 cursor-pointer"
+                          >
+                            <Globe className="w-2.5 h-2.5" />
+                            <span>
+                              {translatingMsgId === msg.id ? 'Tərcümə edilir...' : 'Tərcümə et'}
+                            </span>
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}

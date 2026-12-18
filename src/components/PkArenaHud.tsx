@@ -61,14 +61,15 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
         </div>
       )}
 
-      {/* Teams, Scores, Center Electric VS & Fiery Timer */}
+      {/* Teams, Scores, Center Electric PK Emblem & Fiery Timer */}
       <div className="flex items-center justify-between gap-2">
         {/* Left Team (Sol Komanda) */}
         <div className="flex-1 min-w-0 flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-rose-500 to-pink-400 shadow-[0_0_12px_rgba(244,63,94,0.95)] shrink-0" />
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-rose-300/90 truncate">
-              Sol Komanda · {leftName}
+            <p className="text-[10px] font-bold text-rose-300/90 truncate flex items-center gap-1">
+              {leftScore > rightScore && <span>👑</span>}
+              <span className="truncate">Sol Komanda · {leftName}</span>
             </p>
             <p className="font-mono-num text-sm sm:text-base font-black text-rose-400 leading-tight">
               {leftScore} sikkə
@@ -76,14 +77,14 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
           </div>
         </div>
 
-        {/* Center Electric Neon VS + Fiery 03:00 Timer */}
+        {/* Center Electric Neon PK Emblem + Fiery Timer */}
         <div className="flex flex-col items-center shrink-0">
-          <div className="flex items-center gap-0.5 animate-pk-lightning">
-            <Zap className="w-3.5 h-3.5 text-rose-400" />
-            <span className="font-display text-base sm:text-lg font-black italic tracking-tight bg-gradient-to-r from-rose-400 via-amber-200 to-cyan-400 bg-clip-text text-transparent">
-              VS
+          <div className="pk-emblem-badge px-2.5 py-0.5 rounded-full flex items-center gap-0.5 animate-pk-lightning">
+            <Zap className="w-3 h-3 text-white" />
+            <span className="font-display text-sm sm:text-base font-black italic tracking-wide text-white drop-shadow">
+              PK
             </span>
-            <Zap className="w-3.5 h-3.5 text-cyan-300" />
+            <Zap className="w-3 h-3 text-white" />
           </div>
           <span
             className={`mt-0.5 px-2.5 py-0.5 rounded-full border text-[11px] font-mono-num font-black inline-flex items-center gap-1 transition-colors ${
@@ -113,8 +114,9 @@ export const PkArenaHud: React.FC<PkArenaHudProps> = ({
         {/* Right Team (Sağ Komanda) */}
         <div className="flex-1 min-w-0 flex items-center justify-end gap-2 text-right">
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-cyan-300/90 truncate">
-              {rightName} · Sağ Komanda
+            <p className="text-[10px] font-bold text-cyan-300/90 truncate flex items-center justify-end gap-1">
+              <span className="truncate">{rightName} · Sağ Komanda</span>
+              {rightScore > leftScore && <span>👑</span>}
             </p>
             <p className="font-mono-num text-sm sm:text-base font-black text-cyan-300 leading-tight">
               {rightScore} sikkə

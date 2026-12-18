@@ -223,7 +223,7 @@
     <div
       id="pultok-neon-splash"
       aria-hidden="true"
-      style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,rgba(147,51,234,0.35),transparent 55%),linear-gradient(180deg,#120720 0%,#070912 100%);transition:opacity 0.25s ease;"
+      style="position:fixed;inset:0;z-index:9999;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,rgba(147,51,234,0.35),transparent 55%),linear-gradient(180deg,#120720 0%,#070912 100%);transition:opacity 0.25s ease;"
     >
       <div style="width:84px;height:84px;border-radius:26px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#fde047 0%,#f59e0b 55%,#a855f7 100%);box-shadow:0 0 38px rgba(251,191,36,0.75),0 0 65px rgba(168,85,247,0.45);margin-bottom:14px;">
         <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#090D18" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -246,7 +246,10 @@
           splash.style.opacity = '0';
           splash.style.pointerEvents = 'none';
           window.setTimeout(function () {
-            if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+            if (splash) {
+              splash.style.display = 'none';
+              if (splash.parentNode) splash.parentNode.removeChild(splash);
+            }
           }, 260);
         }, 1000);
       })();

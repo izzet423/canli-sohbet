@@ -643,3 +643,59 @@ end;
 $$;
 
 grant execute on function public.claim_quiz_reward(text, integer, integer) to anon, authenticated;
+
+-- =====================================================================
+-- Additional columns & tables for Country/Phone, Game & Quiz Leaderboards
+-- (Existing RPCs above are completely untouched)
+-- =====================================================================
+alter table public.profiles add column if not exists country_code text default 'AZ';
+alter table public.profiles add column if not exists country_flag text default '🇦🇿';
+alter table public.profiles add column if not exists phone_number text;
+
+create table if not exists public.game_results (
+  id uuid default gen_random_uuid() primary key,
+  game_id text not null,
+  room_code text,
+  winner_id text not null,
+  winner_name text not null,
+  winner_avatar text default '',
+  country_flag text default '🇦🇿',
+  points integer default 10,
+  created_at timestamptz default now()
+);
+
+create table if not exists public.quiz_results (
+  id uuid default gen_random_uuid() primary key,
+  user_id text not null,
+  user_name text not null,
+  user_avatar text default '',
+  country_flag text default '🇦🇿',
+  points integer default 10,
+  coins_awarded integer default 10,
+  created_at timestamptz default now()
+);
+
+alter table public.game_results enable row level security;
+alter table public.quiz_results enable row level security;
+
+drop policy if exists "Public read game_results" on public.game_results;
+drop policy if exists "Auth write game_results" on public.game_results;
+create policy "Public read game_results" on public.game_results for select using (true);
+create policy "Auth write game_results" on public.game_results for insert with check (true);
+
+drop policy if exists "Public read quiz_results" on public.quiz_results;
+drop policy if exists "Auth write quiz_results" on public.quiz_results;
+create policy "Public read quiz_results" on public.quiz_results for select using (true);
+create policy "Auth write quiz_results" on public.quiz_results for insert with check (true);
+
+do $$
+begin
+  alter publication supabase_realtime add table public.game_results;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.quiz_results;
+exception when duplicate_object then null;
+end $$;
+

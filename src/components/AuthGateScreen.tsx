@@ -5,6 +5,7 @@ import {
   Lock,
   LogIn,
   Mail,
+  Phone,
   Shield,
   Sparkles,
   User,
@@ -46,10 +47,45 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [forgotMode, setForgotMode] = useState<'email' | 'phone'>('email');
+  const [countryCode, setCountryCode] = useState('AZ');
+  const [phoneInput, setPhoneInput] = useState('');
   const [isLegalOpen, setIsLegalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<'privacy' | 'terms'>('privacy');
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  const countryList: Array<{ code: string; name: string; dial: string; flag: string }> = (() => {
+    const fallback = [
+      { code: 'AZ', name: 'Azərbaycan', dial: '+994', flag: '🇦🇿' },
+      { code: 'TR', name: 'Türkiyə', dial: '+90', flag: '🇹🇷' },
+      { code: 'RU', name: 'Rusiya', dial: '+7', flag: '🇷🇺' },
+      { code: 'GE', name: 'Gürcüstan', dial: '+995', flag: '🇬🇪' },
+      { code: 'DE', name: 'Almaniya', dial: '+49', flag: '🇩🇪' },
+      { code: 'US', name: 'ABŞ', dial: '+1', flag: '🇺🇸' },
+      { code: 'GB', name: 'Böyük Britaniya', dial: '+44', flag: '🇬🇧' },
+      { code: 'UA', name: 'Ukrayna', dial: '+380', flag: '🇺🇦' },
+      { code: 'FR', name: 'Fransa', dial: '+33', flag: '🇫🇷' },
+      { code: 'AE', name: 'BƏƏ', dial: '+971', flag: '🇦🇪' },
+      { code: 'SA', name: 'Səudiyyə Ərəbistanı', dial: '+966', flag: '🇸🇦' },
+      { code: 'KZ', name: 'Qazaxıstan', dial: '+7', flag: '🇰🇿' },
+    ];
+    try {
+      const ext = (
+        window as unknown as {
+          PulTokLiveTools?: {
+            countries?: Array<{ code: string; name: string; dial: string; flag: string }>;
+          };
+        }
+      ).PulTokLiveTools?.countries;
+      return Array.isArray(ext) && ext.length > 0 ? ext : fallback;
+    } catch {
+      return fallback;
+    }
+  })();
+
+  const selectedCountry =
+    countryList.find((c) => c.code === countryCode) || countryList[0];
 
   const handleGoogleSignIn = async () => {
     setErrorMsg('');
@@ -91,13 +127,45 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setErrorMsg('');
     setInfoMsg('');
 
+    if (!supabase || !isSupabaseConfigured) {
+      setErrorMsg('Şifrə bərpası üçün Supabase bağlantısı aktiv olmalıdır.');
+      return;
+    }
+
+    if (forgotMode === 'phone') {
+      const digits = phoneInput.replace(/\D/g, '');
+      if (digits.length < 7) {
+        setErrorMsg('Zəhmət olmasa düzgün telefon nömrəsi daxil edin.');
+        return;
+      }
+      const fullPhone = `${selectedCountry.dial}${digits}`;
+      setLoading(true);
+      try {
+        const { error } = await supabase.auth.signInWithOtp({
+          phone: fullPhone,
+        });
+        if (error) {
+          setInfoMsg(
+            'SMS OTP xidməti hazırda konfiqurasiya edilməyib. Zəhmət olmasa "Gmail ilə" şifrə bərpasından istifadə edin.'
+          );
+        } else {
+          setInfoMsg(
+            `Təsdiq kodu ${fullPhone} nömrəsinə SMS ilə göndərildi. Kodu daxil edib hesabınıza daxil ola bilərsiniz.`
+          );
+        }
+      } catch {
+        setInfoMsg(
+          'SMS xidməti müvəqqəti əlçatan deyil. Zəhmət olmasa Gmail ilə bərpa seçin.'
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setErrorMsg('Zəhmət olmasa etibarlı Gmail / E-poçt ünvanı daxil edin.');
-      return;
-    }
-    if (!supabase || !isSupabaseConfigured) {
-      setErrorMsg('Şifrə bərpası üçün Supabase bağlantısı aktiv olmalıdır.');
       return;
     }
 
@@ -153,6 +221,8 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
     setLoading(true);
     try {
       if (authTab === 'register') {
+        const digits = phoneInput.replace(/\D/g, '');
+        const fullPhone = digits ? `${selectedCountry.dial}${digits}` : '';
         const { data, error } = await supabase.auth.signUp({
           email: trimmedEmail,
           password,
@@ -160,15 +230,34 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
             data: {
               full_name: resolvedName,
               username: cleanUsername,
+              country_code: selectedCountry.code,
+              country_flag: selectedCountry.flag,
+              phone_number: fullPhone,
             },
           },
         });
         if (error) {
           setErrorMsg(error.message);
-        } else if (!data.session) {
-          setInfoMsg(
-            'Qeydiyyat tamamlandı! E-poçtunuza göndərilən təsdiq linkinə klikləyin və ya daxil olun.'
-          );
+        } else {
+          if (data.user?.id) {
+            try {
+              await supabase
+                .from('profiles')
+                .update({
+                  country_code: selectedCountry.code,
+                  country_flag: selectedCountry.flag,
+                  ...(fullPhone ? { phone_number: fullPhone } : {}),
+                })
+                .eq('id', data.user.id);
+            } catch {
+              // Optional profile columns may not exist yet
+            }
+          }
+          if (!data.session) {
+            setInfoMsg(
+              'Qeydiyyat tamamlandı! E-poçtunuza göndərilən təsdiq linkinə klikləyin və ya daxil olun.'
+            );
+          }
         }
       } else {
         const { error } = await supabase.auth.signInWithPassword({
@@ -200,7 +289,7 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
       className={`${
         isModal
           ? 'fixed inset-0 z-[95] bg-black/80 backdrop-blur-md overflow-y-auto'
-          : 'min-h-[100dvh] w-full bg-[#090D18] relative overflow-hidden'
+          : 'min-h-[100dvh] w-full bg-[#090D18] relative overflow-x-clip overflow-y-auto'
       } text-white flex items-center justify-center p-4`}
     >
       {/* Ambient Neon Gradient */}
@@ -328,26 +417,95 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
 
         {isForgotPassword ? (
           <form onSubmit={handleForgotPasswordSubmit} className="space-y-3">
-            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-100">
-              Gmail / E-poçt ünvanınızı daxil edin. Şifrəni yeniləmək üçün sizə rəsmi bərpa linki göndəriləcək.
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#090D18] border border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode('email');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-[38px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  forgotMode === 'email'
+                    ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Gmail ilə
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode('phone');
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className={`min-h-[38px] rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  forgotMode === 'phone'
+                    ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Telefon nömrəsi
+              </button>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                Gmail / E-poçt ünvanı
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="email@gmail.com"
-                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
-                />
-              </div>
-            </div>
+            {forgotMode === 'email' ? (
+              <>
+                <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 p-3 text-xs text-amber-100">
+                  Gmail / E-poçt ünvanınızı daxil edin. Şifrəni yeniləmək üçün sizə rəsmi bərpa linki göndəriləcək.
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Gmail / E-poçt ünvanı
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="email@gmail.com"
+                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-3 text-xs text-sky-100">
+                  Ölkə kodunu seçib telefon nömrənizi daxil edin. Təsdiq kodu (SMS OTP) nömrənizə göndəriləcək.
+                </div>
+
+                <div className="flex gap-2">
+                  <select
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    aria-label="Ölkə kodu"
+                    className="w-28 shrink-0 min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-2 text-xs text-white focus:border-amber-400 focus:outline-none cursor-pointer"
+                  >
+                    {countryList.map((c) => (
+                      <option key={c.code} value={c.code} className="bg-slate-900">
+                        {c.flag} {c.dial}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative flex-1 min-w-0">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="tel"
+                      required
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="50 123 45 67"
+                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             {errorMsg && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300 flex items-start gap-2">
@@ -368,7 +526,9 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
               className="w-full min-h-[46px] rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg hover:brightness-105 disabled:opacity-60 cursor-pointer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Bərpa Linki Göndər</span>
+              <span>
+                {forgotMode === 'phone' ? 'SMS Kod Göndər' : 'Bərpa Linki Göndər'}
+              </span>
             </button>
 
             <button
@@ -386,36 +546,68 @@ export const AuthGateScreen: React.FC<AuthGateScreenProps> = ({
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             {authTab === 'register' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Ad Soyad
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      Ad Soyad
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="İzzət Novruzov"
+                        className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      İstifadəçi adı
+                    </label>
                     <input
                       type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="İzzət Novruzov"
-                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="izzet_baku"
+                      className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
                     />
                   </div>
                 </div>
+
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    İstifadəçi adı
+                    Ölkə və Telefon nömrəsi
                   </label>
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="izzet_baku"
-                    className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
-                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      aria-label="Ölkə seç"
+                      className="w-36 shrink-0 min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] px-2 text-xs text-white focus:border-amber-400 focus:outline-none cursor-pointer"
+                    >
+                      {countryList.map((c) => (
+                        <option key={c.code} value={c.code} className="bg-slate-900">
+                          {c.flag} {c.name} ({c.dial})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="relative flex-1 min-w-0">
+                      <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="tel"
+                        value={phoneInput}
+                        onChange={(e) => setPhoneInput(e.target.value)}
+                        placeholder="50 123 45 67"
+                        className="w-full min-h-[44px] rounded-xl border border-white/15 bg-[#090D18] pl-9 pr-3 text-xs sm:text-sm text-white focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             <div>

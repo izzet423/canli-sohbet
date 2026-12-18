@@ -25,3 +25,23 @@
     0 0 28px rgba(251, 191, 36, 0.72),
     0 0 44px rgba(168, 85, 247, 0.5);
 }
+
+/* 3-column (3x3 / 4x3) circular mic grid & crowned Host pedestal */
+.palace-host-throne {
+  background: radial-gradient(circle at 50% 25%, rgba(251, 191, 36, 0.3), rgba(88, 28, 135, 0.32) 55%, rgba(13, 7, 24, 0.75));
+  border: 1.5px solid rgba(253, 224, 71, 0.58);
+  box-shadow: 0 0 30px rgba(251, 191, 36, 0.28), 0 0 50px rgba(168, 85, 247, 0.22);
+}
+
+.palace-seats-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.palace-neon-mic-ring {
+  border-radius: 9999px;
+  padding: 2.5px;
+  background: linear-gradient(135deg, #fde047, #a855f7, #f59e0b);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.42), 0 0 26px rgba(147, 51, 234, 0.34);
+}

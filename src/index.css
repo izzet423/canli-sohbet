@@ -15,7 +15,16 @@
     box-sizing: border-box;
   }
 
-  html,
+  html {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    min-height: 100dvh;
+    overflow-x: clip;
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+
   body,
   #root {
     font-family: var(--font-sans);
@@ -23,11 +32,11 @@
     color: #F1F5F9;
     width: 100%;
     max-width: 100%;
+    height: auto;
     min-height: 100dvh;
     overflow-x: clip;
-    overflow-y: auto;
+    overflow-y: visible;
     touch-action: pan-y;
-    overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
   }
 

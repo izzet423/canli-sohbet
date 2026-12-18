@@ -765,7 +765,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
     !hideAds && !isApkOrStandalone() && !apkBannerDismissed;
 
   return (
-    <div className="relative w-full h-[100dvh] bg-black overflow-hidden flex flex-col">
+    <div className="relative w-full h-[var(--app-height,100dvh)] bg-black overflow-hidden flex flex-col touch-pan-y">
       {/* Browser-Only Top Android APK Download Banner (Automatically hidden inside Capacitor/WebView APK) */}
       {showBrowserApkBanner && (
         <div className="relative z-30 w-full shrink-0 pt-[env(safe-area-inset-top)] bg-gradient-to-r from-[#1A102E] via-[#26123B] to-[#121728] border-b border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2 shadow-md">
@@ -1124,7 +1124,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
       ) : (
         <div
           ref={containerRef}
-          className="h-screen supports-[height:100dvh]:h-[100dvh] w-full overflow-y-scroll snap-y snap-mandatory no-scrollbar"
+          className="flex-1 min-h-0 h-full w-full overflow-y-auto touch-pan-y snap-y snap-mandatory no-scrollbar"
         >
           {visiblePosts.map((post, index) => {
             const isFollowing = safeFollowingIds.includes(post.authorId);
@@ -1145,12 +1145,12 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 <article
                   data-post-id={post.id}
                   data-feed-index={index}
-                  className="relative h-screen supports-[height:100dvh]:h-[100dvh] w-full snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden"
+                  className="relative h-full min-h-full w-full snap-start snap-always flex items-center justify-center bg-[#060911] overflow-hidden touch-pan-y"
                 >
                   {/* Theatre container */}
                   <div
                     onClick={() => handleMediaTap(post)}
-                    className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-black cursor-pointer select-none shadow-2xl"
+                    className="relative w-full h-full md:max-w-[460px] md:h-[calc(100dvh-24px)] md:rounded-3xl overflow-hidden bg-black cursor-pointer select-none shadow-2xl touch-pan-y"
                   >
                     {post.mediaType === 'video' ? (
                       <VideoSlide

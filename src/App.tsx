@@ -5889,7 +5889,7 @@ export default function App() {
     incomingCall !== null;
 
   return (
-    <div className="min-h-[var(--app-height,100dvh)] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-hidden">
+    <div className="min-h-[var(--app-height,100dvh)] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-clip">
 
       {/* Persistent Navigation (Mobile Bottom Bar + Desktop Left Rail) */}
       <ErrorBoundary fallbackTitle="Naviqasiya bərpa edildi">
@@ -5921,7 +5921,7 @@ export default function App() {
       </ErrorBoundary>
 
       {/* Main Content Viewport */}
-      <main className="flex-1 min-w-0 min-h-[var(--app-height,100dvh)] overflow-y-auto touch-pan-y">
+      <main className="flex-1 min-w-0 min-h-[var(--app-height,100dvh)] overflow-visible touch-pan-y">
         {activeTab === 'home' && (
           <ErrorBoundary fallbackTitle="Ana Səhifə bərpa edildi">
             <HomeFeedView

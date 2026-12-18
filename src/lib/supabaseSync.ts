@@ -183,6 +183,9 @@ export function mapProfileFromRow(row: Record<string, unknown>): UserProfile {
     isOnline: false,
     role,
     isBanned: Boolean(row.is_banned),
+    countryCode: row.country_code ? String(row.country_code) : undefined,
+    countryFlag: row.country_flag ? String(row.country_flag) : undefined,
+    phoneNumber: row.phone_number ? String(row.phone_number) : undefined,
   };
 }
 
@@ -747,7 +750,23 @@ export async function syncUpsertProfile(p: UserProfile) {
     },
     { onConflict: 'id' }
   );
-  if (!upsertErr) return;
+  if (!upsertErr) {
+    if (p.id && (p.countryCode || p.countryFlag || p.phoneNumber)) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({
+            ...(p.countryCode ? { country_code: p.countryCode } : {}),
+            ...(p.countryFlag ? { country_flag: p.countryFlag } : {}),
+            ...(p.phoneNumber ? { phone_number: p.phoneNumber } : {}),
+          })
+          .eq('id', p.id);
+      } catch {
+        // Optional columns may not exist yet in Supabase schema
+      }
+    }
+    return;
+  }
 
   if (!isMissingColumnError(upsertErr)) {
     reportSupabaseError(upsertErr, 'profiles.upsert');
@@ -769,6 +788,20 @@ export async function syncUpsertProfile(p: UserProfile) {
   }
   if (p.id) {
     void tryUpdateOptionalBalanceColumn(p.id, 'withdrawable_azn', withdrawableAzn);
+    if (p.countryCode || p.countryFlag || p.phoneNumber) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({
+            ...(p.countryCode ? { country_code: p.countryCode } : {}),
+            ...(p.countryFlag ? { country_flag: p.countryFlag } : {}),
+            ...(p.phoneNumber ? { phone_number: p.phoneNumber } : {}),
+          })
+          .eq('id', p.id);
+      } catch {
+        // Optional columns may not exist yet
+      }
+    }
   }
 }
 

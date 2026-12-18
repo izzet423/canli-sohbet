@@ -384,10 +384,13 @@ export const VipProfileBannerAndIdentity: React.FC<
           )}
         </button>
 
-        {/* Full Name + VIP Level Lv.1+ Badge */}
+        {/* Full Name + Country Flag + VIP Level Lv.1+ Badge */}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-          <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-            {user.fullName}
+          <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white tracking-tight inline-flex items-center gap-1.5">
+            <span>{user.fullName}</span>
+            <span className="text-lg sm:text-xl leading-none" title={user.countryCode || 'AZ'}>
+              {user.countryFlag || '🇦🇿'}
+            </span>
           </h2>
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400/25 via-yellow-400/20 to-purple-500/25 border border-amber-300/60 text-amber-200 text-[11px] font-extrabold shadow-[0_0_16px_rgba(251,191,36,0.22)] whitespace-nowrap">
             <Crown className="w-3 h-3 text-amber-300" />

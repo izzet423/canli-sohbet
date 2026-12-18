@@ -50,6 +50,9 @@ export interface UserProfile {
   isOnline: boolean;
   role?: UserRole;
   isBanned?: boolean;
+  countryCode?: string;
+  countryFlag?: string;
+  phoneNumber?: string;
 }
 
 export interface FeedComment {
@@ -186,6 +189,7 @@ export interface InboxFriend {
   isOnline: boolean;
   noteText: string;
   lastSeen: string;
+  countryFlag?: string;
 }
 
 export interface InboxNotification {

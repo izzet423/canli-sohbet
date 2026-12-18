@@ -367,7 +367,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const [isQuizOpen, setIsQuizOpen] = useState(false);
   const [isReportLiveOpen, setIsReportLiveOpen] = useState(false);
   const [translatedLiveMsgs, setTranslatedLiveMsgs] = useState<Record<string, string>>({});
-  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru' | 'ar'>('az');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const challengerVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -2483,7 +2483,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             <Globe className="w-3 h-3 text-sky-300" />
             <select
               value={translateLang}
-              onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+              onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru' | 'ar')}
               aria-label="Canlı tərcümə dili"
               className="bg-transparent text-[10px] text-white focus:outline-none cursor-pointer"
             >
@@ -2491,6 +2491,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               <option value="tr" className="bg-slate-900">TR</option>
               <option value="en" className="bg-slate-900">EN</option>
               <option value="ru" className="bg-slate-900">RU</option>
+              <option value="ar" className="bg-slate-900">AR</option>
             </select>
           </label>
         </div>
@@ -2537,22 +2538,27 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const lt = (
-                          window as unknown as {
-                            PulTokLiveTools?: {
-                              translateText?: (t: string, l: string) => Promise<string>;
-                            };
-                          }
-                        ).PulTokLiveTools;
-                        if (!lt?.translateText) return;
-                        const tr = await lt.translateText(m.text, translateLang);
-                        setTranslatedLiveMsgs((prev) => ({ ...prev, [m.id]: tr }));
+                        try {
+                          const lt = (
+                            window as unknown as {
+                              PulTokLiveTools?: {
+                                translateText?: (t: string, l: string) => Promise<string>;
+                              };
+                            }
+                          ).PulTokLiveTools;
+                          if (!lt?.translateText) return;
+                          const tr = await lt.translateText(m.text, translateLang);
+                          setTranslatedLiveMsgs((prev) => ({ ...prev, [m.id]: tr }));
+                        } catch {
+                          // ignore network errors silently
+                        }
                       }}
                       title="Tərcümə et"
                       aria-label="Şərhi tərcümə et"
-                      className="shrink-0 p-0.5 text-sky-300/85 hover:text-sky-200 cursor-pointer"
+                      className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-sky-300 hover:text-sky-100 cursor-pointer"
                     >
-                      <Globe className="w-3 h-3" />
+                      <Globe className="w-2.5 h-2.5" />
+                      <span>Tərcümə</span>
                     </button>
                   </div>
                   {translatedLiveMsgs[m.id] && (

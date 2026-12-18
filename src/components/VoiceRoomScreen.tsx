@@ -446,7 +446,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [isQuizOpen, setIsQuizOpen] = useState(false);
   const [isReportRoomOpen, setIsReportRoomOpen] = useState(false);
   const [translatedRoomMsgs, setTranslatedRoomMsgs] = useState<Record<string, string>>({});
-  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru' | 'ar'>('az');
 
   const chatContainerRef = useRef<HTMLDivElement | null>(null);
   const hasScrolledInitRef = useRef(false);
@@ -2944,7 +2944,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               <Globe className="w-3 h-3 text-amber-300" />
               <select
                 value={translateLang}
-                onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+                onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru' | 'ar')}
                 aria-label="Otaq tərcümə dili"
                 className="bg-black/50 border border-white/15 rounded px-1 py-0.5 text-[10px] text-white focus:outline-none cursor-pointer"
               >
@@ -2952,6 +2952,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                 <option value="tr">TR</option>
                 <option value="en">EN</option>
                 <option value="ru">RU</option>
+                <option value="ar">AR</option>
               </select>
             </label>
           </div>
@@ -2994,22 +2995,27 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            const lt = (
-                              window as unknown as {
-                                PulTokLiveTools?: {
-                                  translateText?: (t: string, l: string) => Promise<string>;
-                                };
-                              }
-                            ).PulTokLiveTools;
-                            if (!lt?.translateText) return;
-                            const tr = await lt.translateText(msg.text, translateLang);
-                            setTranslatedRoomMsgs((prev) => ({ ...prev, [msg.id]: tr }));
+                            try {
+                              const lt = (
+                                window as unknown as {
+                                  PulTokLiveTools?: {
+                                    translateText?: (t: string, l: string) => Promise<string>;
+                                  };
+                                }
+                              ).PulTokLiveTools;
+                              if (!lt?.translateText) return;
+                              const tr = await lt.translateText(msg.text, translateLang);
+                              setTranslatedRoomMsgs((prev) => ({ ...prev, [msg.id]: tr }));
+                            } catch {
+                              // ignore network errors silently
+                            }
                           }}
                           title="Tərcümə et"
                           aria-label="Mesajı tərcümə et"
-                          className="shrink-0 p-1 rounded-md hover:bg-white/10 text-sky-300/80 hover:text-sky-200 cursor-pointer"
+                          className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-sky-300 hover:text-sky-100 cursor-pointer"
                         >
-                          <Globe className="w-3 h-3" />
+                          <Globe className="w-2.5 h-2.5" />
+                          <span>Tərcümə</span>
                         </button>
                       </div>
                       {translatedRoomMsgs[msg.id] && (
