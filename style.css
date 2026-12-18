@@ -1,0 +1,32 @@
+:root {
+  --app-height: 100dvh;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: var(--app-height);
+  overflow: hidden;
+}
+
+.chat-screen,
+.room-screen {
+  display: flex;
+  flex-direction: column;
+  height: var(--app-height);
+  overflow: hidden;
+}
+
+.chat-messages,
+.room-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-input-bar,
+.room-input-bar {
+  flex-shrink: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
