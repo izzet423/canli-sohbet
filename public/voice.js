@@ -1,169 +1,189 @@
 (function () {
-  let mediaRecorder = null;
-  let activeStream = null;
-  let chunks = [];
-  let maxTimer = null;
-  let startedAt = 0;
+  var activeRecorder = null;
+  var activeStream = null;
+  var audioChunks = [];
+  var isCancelled = false;
+  var startedAtMs = 0;
+  var activePlaybackAudio = null;
+  var activePlaybackUrl = '';
 
-  function pickMimeType() {
+  function getBestMimeType() {
     if (typeof MediaRecorder === 'undefined') return '';
-    const candidates = [
+    var candidates = [
       'audio/webm;codecs=opus',
       'audio/webm',
       'audio/mp4',
       'audio/ogg;codecs=opus',
+      'audio/mpeg',
     ];
-    for (let i = 0; i < candidates.length; i++) {
-      if (MediaRecorder.isTypeSupported(candidates[i])) {
-        return candidates[i];
-      }
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidates[i])) {
+          return candidates[i];
+        }
+      } catch (e) {}
     }
     return '';
   }
 
-  function cleanupTracks() {
-    if (maxTimer) {
-      clearTimeout(maxTimer);
-      maxTimer = null;
+  function resolveExt(mimeType) {
+    var clean = String(mimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+    if (clean.indexOf('mp4') !== -1) return 'mp4';
+    if (clean.indexOf('mpeg') !== -1) return 'mp3';
+    if (clean.indexOf('ogg') !== -1) return 'ogg';
+    return 'webm';
+  }
+
+  function startRecording(options) {
+    var opts = options || {};
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      return Promise.reject(new Error('Bu brauzerdə səsli mesaj yazma dəstəklənmir.'));
     }
-    if (activeStream) {
-      activeStream.getTracks().forEach(function (track) {
-        try {
-          track.stop();
-        } catch (e) {}
+
+    if (activeRecorder && activeRecorder.state !== 'inactive') {
+      return Promise.reject(new Error('Səs yazma artıq aktivdir.'));
+    }
+
+    return navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then(function (stream) {
+        activeStream = stream;
+        var mimeType = getBestMimeType();
+        var recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType: mimeType })
+          : new MediaRecorder(stream);
+
+        audioChunks = [];
+        isCancelled = false;
+        startedAtMs = Date.now();
+
+        recorder.ondataavailable = function (ev) {
+          if (ev.data && ev.data.size > 0) {
+            audioChunks.push(ev.data);
+          }
+        };
+
+        recorder.onstop = function () {
+          try {
+            stream.getTracks().forEach(function (t) {
+              t.stop();
+            });
+          } catch (e) {}
+          activeStream = null;
+          activeRecorder = null;
+
+          if (isCancelled) {
+            audioChunks = [];
+            isCancelled = false;
+            if (typeof opts.onCancel === 'function') opts.onCancel();
+            return;
+          }
+
+          var durationSec = Math.max(1, Math.round((Date.now() - startedAtMs) / 1000));
+          var resolvedMime = String(recorder.mimeType || mimeType || 'audio/webm')
+            .split(';')[0]
+            .trim()
+            .toLowerCase();
+          var ext = resolveExt(resolvedMime);
+          var blob = new Blob(audioChunks, { type: resolvedMime || 'audio/webm' });
+          audioChunks = [];
+
+          if (blob.size < 100) {
+            if (typeof opts.onError === 'function') {
+              opts.onError('Səs qeydə alınmadı. Mikrofonu yoxlayıb yenidən cəhd edin.');
+            }
+            return;
+          }
+
+          var file = new File([blob], 'voice_' + Date.now() + '.' + ext, {
+            type: resolvedMime || 'audio/webm',
+          });
+
+          if (typeof opts.onComplete === 'function') {
+            opts.onComplete({
+              file: file,
+              blob: blob,
+              ext: ext,
+              mimeType: resolvedMime || 'audio/webm',
+              durationSec: durationSec,
+            });
+          }
+        };
+
+        activeRecorder = recorder;
+        recorder.start(250);
+        return recorder;
       });
+  }
+
+  function stopRecording(cancel) {
+    isCancelled = Boolean(cancel);
+    var rec = activeRecorder;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        if (typeof rec.requestData === 'function') rec.requestData();
+      } catch (e) {}
+      try {
+        rec.stop();
+      } catch (e) {}
+    } else if (activeStream) {
+      try {
+        activeStream.getTracks().forEach(function (t) {
+          t.stop();
+        });
+      } catch (e) {}
       activeStream = null;
     }
-    mediaRecorder = null;
   }
 
-  async function startRecording(options) {
-    const opts = options || {};
-    const maxSeconds = opts.maxSeconds || 60;
-
-    if (mediaRecorder && mediaRecorder.state === 'recording') {
-      return { ok: true, alreadyRecording: true };
+  function playAudio(url, onStateChange) {
+    if (!url) return null;
+    if (activePlaybackAudio && activePlaybackUrl === url && !activePlaybackAudio.paused) {
+      activePlaybackAudio.pause();
+      if (typeof onStateChange === 'function') onStateChange('paused');
+      return activePlaybackAudio;
     }
-
-    cleanupTracks();
-    chunks = [];
-
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
-
-    activeStream = stream;
-    const mimeType = pickMimeType();
-    mediaRecorder = mimeType
-      ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
-      : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
-
-    mediaRecorder.ondataavailable = function (event) {
-      if (event.data && event.data.size > 0) {
-        chunks.push(event.data);
-      }
-    };
-
-    mediaRecorder.onerror = function () {
-      cleanupTracks();
-      if (typeof opts.onError === 'function') {
-        opts.onError('Ses yazilarken xeta bas verdi');
-      }
-    };
-
-    startedAt = Date.now();
-    mediaRecorder.start(250);
-
-    maxTimer = setTimeout(function () {
-      if (mediaRecorder && mediaRecorder.state === 'recording') {
-        stopRecording().then(function (result) {
-          if (typeof opts.onAutoStop === 'function') {
-            opts.onAutoStop(result);
-          }
-        });
-      }
-    }, maxSeconds * 1000);
-
-    return { ok: true, mimeType: mediaRecorder.mimeType || mimeType || 'audio/webm' };
-  }
-
-  function stopRecording() {
-    return new Promise(function (resolve) {
-      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
-        cleanupTracks();
-        resolve(null);
-        return;
-      }
-
-      const recorder = mediaRecorder;
-      const durationMs = Math.max(0, Date.now() - startedAt);
-
-      recorder.onstop = function () {
-        const finalType = recorder.mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type: finalType });
-        chunks = [];
-        cleanupTracks();
-        resolve({
-          blob,
-          mimeType: finalType,
-          durationSec: Math.max(1, Math.round(durationMs / 1000)),
-          extension: finalType.indexOf('mp4') !== -1 ? 'm4a' : finalType.indexOf('ogg') !== -1 ? 'ogg' : 'webm',
-        });
-      };
-
+    if (activePlaybackAudio) {
       try {
-        recorder.stop();
-      } catch (e) {
-        cleanupTracks();
-        resolve(null);
-      }
-    });
-  }
-
-  function cancelRecording() {
-    chunks = [];
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-      mediaRecorder.onstop = null;
-      try {
-        mediaRecorder.stop();
+        activePlaybackAudio.pause();
       } catch (e) {}
     }
-    cleanupTracks();
-  }
-
-  async function uploadVoiceMessage(supabase, bucket, userId, recorded) {
-    if (!recorded || !recorded.blob || recorded.blob.size === 0) {
-      throw new Error('Ses fayli bosdur');
-    }
-
-    const filePath = `${userId}/${Date.now()}.${recorded.extension}`;
-    const { error } = await supabase.storage
-      .from(bucket)
-      .upload(filePath, recorded.blob, {
-        contentType: recorded.mimeType,
-        upsert: false,
-      });
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
-    return {
-      path: filePath,
-      url: data.publicUrl,
-      durationSec: recorded.durationSec,
+    var audio = new Audio(url);
+    activePlaybackAudio = audio;
+    activePlaybackUrl = url;
+    audio.onended = function () {
+      if (typeof onStateChange === 'function') onStateChange('ended');
     };
+    audio.play().catch(function () {
+      if (typeof onStateChange === 'function') onStateChange('error');
+    });
+    if (typeof onStateChange === 'function') onStateChange('playing');
+    return audio;
   }
 
   window.PulTokVoice = {
-    startRecording,
-    stopRecording,
-    cancelRecording,
-    uploadVoiceMessage,
+    startRecording: startRecording,
+    stopRecording: stopRecording,
+    cancelRecording: function () {
+      stopRecording(true);
+    },
+    isRecording: function () {
+      return Boolean(activeRecorder && activeRecorder.state === 'recording');
+    },
+    playAudio: playAudio,
+    stopPlayback: function () {
+      if (activePlaybackAudio) {
+        try {
+          activePlaybackAudio.pause();
+        } catch (e) {}
+        activePlaybackAudio = null;
+        activePlaybackUrl = '';
+      }
+    },
   };
 })();

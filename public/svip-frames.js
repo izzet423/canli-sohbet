@@ -1,38 +1,24 @@
 (function () {
-  function getFrameClass(level) {
-    const n = Number(level || 0);
-    if (n >= 3) return 'svip-frame-3';
-    if (n === 2) return 'svip-frame-2';
-    if (n === 1) return 'svip-frame-1';
+  function getFrameClass(coinsOrDiamonds, isVip) {
+    var score = Number(coinsOrDiamonds || 0);
+    if (score >= 10000) return 'svip-frame-royal';
+    if (isVip || score >= 2500) return 'svip-frame-gold';
+    if (score >= 500) return 'svip-frame-emerald';
     return '';
   }
 
-  function showEntryBanner(name, level) {
-    const old = document.querySelector('.pt-entry-banner');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-
-    const n = Number(level || 0);
-    const el = document.createElement('div');
-    el.className = 'pt-entry-banner';
-
-    const badge = document.createElement('span');
-    badge.className = 'svip-badge';
-    badge.textContent = n > 0 ? 'SVIP ' + n : 'VIP';
-
-    const text = document.createElement('span');
-    text.textContent = (name || 'Qonaq') + ' saray otağına daxil oldu';
-
-    el.appendChild(badge);
-    el.appendChild(text);
-    document.body.appendChild(el);
-
-    setTimeout(function () {
-      if (el.parentNode) el.parentNode.removeChild(el);
-    }, 3200);
+  function getSvipLabel(coinsOrDiamonds, isVip) {
+    var score = Number(coinsOrDiamonds || 0);
+    if (score >= 10000) return 'SVIP 5';
+    if (score >= 5000) return 'SVIP 4';
+    if (isVip || score >= 2500) return 'SVIP 3';
+    if (score >= 1000) return 'SVIP 2';
+    if (score >= 500) return 'SVIP 1';
+    return '';
   }
 
-  window.PulTokSVIP = {
-    getFrameClass,
-    showEntryBanner,
+  window.PulTokSvip = {
+    getFrameClass: getFrameClass,
+    getSvipLabel: getSvipLabel,
   };
 })();

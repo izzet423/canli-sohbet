@@ -1,139 +1,100 @@
 (function () {
-  const defaultQuestions = [
+  var COUNTRY_FLAGS = {
+    AZ: '🇦🇿',
+    TR: '🇹🇷',
+    RU: '🇷🇺',
+    US: '🇺🇸',
+    GB: '🇬🇧',
+    DE: '🇩🇪',
+    FR: '🇫🇷',
+    UA: '🇺🇦',
+    GE: '🇬🇪',
+    AE: '🇦🇪',
+    AZƏRBAYCAN: '🇦🇿',
+    TÜRKİYƏ: '🇹🇷',
+    RUSİYA: '🇷🇺',
+    ALMANİYA: '🇩🇪',
+    GÜRCÜSTAN: '🇬🇪',
+  };
+
+  var QUIZ_QUESTIONS = [
     {
-      q: 'Azərbaycanın paytaxtı hansı şəhərdir?',
-      options: ['Gəncə', 'Bakı', 'Sumqayıt', 'Şəki'],
-      answer: 1,
+      id: 'q1',
+      question: 'Azərbaycanın paytaxtı hansı şəhərdir?',
+      options: ['Bakı', 'Gəncə', 'Şəki', 'Naxçıvan'],
+      correctIndex: 0,
+      rewardCoins: 10,
     },
     {
-      q: 'Günəş sistemində ən böyük planet hansıdır?',
-      options: ['Mars', 'Venera', 'Yupiter', 'Saturn'],
-      answer: 2,
+      id: 'q2',
+      question: 'Dünyanın ən dərin gölü hansıdır?',
+      options: ['Xəzər', 'Baykal', 'Viktoriya', 'Titicaca'],
+      correctIndex: 1,
+      rewardCoins: 15,
     },
     {
-      q: '1 saatda neçə dəqiqə var?',
-      options: ['30', '45', '60', '90'],
-      answer: 2,
+      id: 'q3',
+      question: 'Su molekulunun kimyəvi formulu hansıdır?',
+      options: ['CO2', 'O2', 'H2O', 'NaCl'],
+      correctIndex: 2,
+      rewardCoins: 10,
+    },
+    {
+      id: 'q4',
+      question: '1 saat neçə saniyədir?',
+      options: ['1800', '2400', '3600', '6000'],
+      correctIndex: 2,
+      rewardCoins: 10,
+    },
+    {
+      id: 'q5',
+      question: 'Günəş sistemində ən böyük planet hansıdır?',
+      options: ['Mars', 'Saturn', 'Yupiter', 'Neptun'],
+      correctIndex: 2,
+      rewardCoins: 15,
     },
   ];
 
-  let quizTimer = null;
+  function getCountryFlag(countryCodeOrName) {
+    if (!countryCodeOrName) return '🇦🇿';
+    var key = String(countryCodeOrName).trim().toUpperCase();
+    return COUNTRY_FLAGS[key] || '🌍';
+  }
 
-  async function translateText(text, targetLang, sourceLang) {
-    const clean = String(text || '').trim();
-    if (!clean) return '';
-    const to = targetLang || 'az';
-    const from = sourceLang || 'auto';
-    const url =
-      'https://googleapis.com' +
-      encodeURIComponent(from) +
-      '&tl=' +
-      encodeURIComponent(to) +
-      '&dt=t&q=' +
-      encodeURIComponent(clean);
+  function translateText(text, targetLang) {
+    var clean = String(text || '').trim();
+    var lang = String(targetLang || 'az').toLowerCase();
+    if (!clean) return Promise.resolve('');
+    var url =
+      'https://api.mymemory.translated.net/get?q=' +
+      encodeURIComponent(clean) +
+      '&langpair=autodetect|' +
+      encodeURIComponent(lang);
 
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error('Tərcümə xidməti cavab vermədi');
-    }
-    const data = await res.json();
-    if (!Array.isArray(data) || !Array.isArray(data[0])) return clean;
-    return data[0]
-      .map(function (part) {
-        return part && part[0] ? part[0] : '';
+    return fetch(url)
+      .then(function (r) {
+        return r.json();
       })
-      .join('');
-  }
-
-  function closeQuiz() {
-    if (quizTimer) {
-      clearInterval(quizTimer);
-      quizTimer = null;
-    }
-    const old = document.getElementById('pt-live-quiz');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
-  }
-
-  function openQuiz(options) {
-    const opts = options || {};
-    const list =
-      Array.isArray(opts.questions) && opts.questions.length > 0
-        ? opts.questions
-        : defaultQuestions;
-    const item = list[Math.floor(Math.random() * list.length)];
-    let left = Number(opts.seconds || 15);
-    let answered = false;
-
-    closeQuiz();
-
-    const overlay = document.createElement('div');
-    overlay.id = 'pt-live-quiz';
-    overlay.className = 'pt-game-overlay';
-    overlay.innerHTML =
-      '<div class="pt-game-card">' +
-      '<div class="pt-game-head">' +
-      '<span class="pt-game-title">Canlı Viktorina (' + left + 's)</span>' +
-      '<button type="button" class="pt-game-close" aria-label="Bağla">×</button>' +
-      '</div>' +
-      '<div class="pt-game-stage">' +
-      '<div class="pt-game-sub" id="pt-quiz-q"></div>' +
-      '</div>' +
-      '<div id="pt-quiz-opts" style="display:grid;gap:8px;"></div>' +
-      '</div>';
-
-    document.body.appendChild(overlay);
-
-    const titleEl = overlay.querySelector('.pt-game-title');
-    const qEl = overlay.querySelector('#pt-quiz-q');
-    const optsEl = overlay.querySelector('#pt-quiz-opts');
-    qEl.textContent = item.q;
-
-    overlay.querySelector('.pt-game-close').addEventListener('click', closeQuiz);
-    overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) closeQuiz();
-    });
-
-    item.options.forEach(function (label, idx) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pt-game-tab';
-      btn.textContent = label;
-      btn.addEventListener('click', function () {
-        if (answered) return;
-        answered = true;
-        if (quizTimer) {
-          clearInterval(quizTimer);
-          quizTimer = null;
+      .then(function (data) {
+        var translated =
+          data &&
+          data.responseData &&
+          typeof data.responseData.translatedText === 'string'
+            ? data.responseData.translatedText
+            : '';
+        if (translated && translated.toUpperCase().indexOf('MYMEMORY WARNING') === -1) {
+          return translated;
         }
-        const ok = idx === item.answer;
-        btn.classList.toggle('is-active', ok);
-        qEl.textContent = ok
-          ? 'Düzgün cavab! +10 xal qazandın.'
-          : 'Səhv cavab. Düzgün variant: ' + item.options[item.answer];
-        if (ok && typeof opts.onReward === 'function') {
-          opts.onReward(10);
-        }
+        return clean;
+      })
+      .catch(function () {
+        return clean;
       });
-      optsEl.appendChild(btn);
-    });
-
-    quizTimer = setInterval(function () {
-      left -= 1;
-      titleEl.textContent = 'Canlı Viktorina (' + Math.max(0, left) + 's)';
-      if (left <= 0) {
-        clearInterval(quizTimer);
-        quizTimer = null;
-        if (!answered) {
-          answered = true;
-          qEl.textContent = 'Vaxt bitdi! Düzgün variant: ' + item.options[item.answer];
-        }
-      }
-    }, 1000);
   }
 
-  window.PulTokTools = {
-    translateText,
-    openQuiz,
-    closeQuiz,
+  window.PulTokLiveTools = {
+    getCountryFlag: getCountryFlag,
+    translateText: translateText,
+    quizQuestions: QUIZ_QUESTIONS,
   };
 })();

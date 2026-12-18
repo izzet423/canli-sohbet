@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { isApkOrStandalone } from '../lib/apkMode';
 
 interface SponsoredAdSlotProps {
   clientId?: string;
@@ -10,7 +11,7 @@ interface SponsoredAdSlotProps {
 /**
  * Kompakt, çərçivəsiz alt reklam zolağı (AdSense / Adsterra dəstəkli).
  * - Aktiv reklam kodu boş olduqda TAMAMİLƏ gizlənir (DOM-da yer tutmur).
- * - Aktiv olduqda maksimum 50px–60px hündürlüyündə ekranın ən aşağısında nazik şəkildə yerləşir.
+ * - APK / WebView (__PULTOK_IN_APP__ === true) mühitində AdSense skripti ÜMUMİYYƏTLƏ yüklənmir.
  */
 export const SponsoredAdSlot: React.FC<SponsoredAdSlotProps> = ({
   clientId = '',
@@ -18,14 +19,36 @@ export const SponsoredAdSlot: React.FC<SponsoredAdSlotProps> = ({
   slotIndex = 0,
   placement = 'pultok-bottom-bar',
 }) => {
+  const w =
+    typeof window !== 'undefined'
+      ? (window as unknown as {
+          __PULTOK_IN_APP__?: boolean;
+          PulTokMonetization?: {
+            isApkEnvironment?: () => boolean;
+            hideWebAds?: () => void;
+            adsenseClientId?: string;
+          };
+          adsbygoogle?: unknown[];
+        })
+      : undefined;
+  const isInApk = Boolean(
+    w?.__PULTOK_IN_APP__ === true ||
+      w?.PulTokMonetization?.isApkEnvironment?.() ||
+      isApkOrStandalone()
+  );
+
   const adPushedRef = useRef(false);
   const slotContainerRef = useRef<HTMLDivElement | null>(null);
   const trimmedCode = (clientId || '').trim();
   const isAdSense = /^ca-pub-\d+$/i.test(trimmedCode);
   const isScriptUrl = /^https?:\/\/\S+$/i.test(trimmedCode);
-  const isActive = Boolean(enabled && (isAdSense || isScriptUrl));
+  const isActive = Boolean(!isInApk && enabled && (isAdSense || isScriptUrl));
 
   useEffect(() => {
+    if (isInApk || w?.__PULTOK_IN_APP__ === true) {
+      w?.PulTokMonetization?.hideWebAds?.();
+      return;
+    }
     if (!isActive || adPushedRef.current) return;
     adPushedRef.current = true;
 
@@ -42,9 +65,10 @@ export const SponsoredAdSlot: React.FC<SponsoredAdSlotProps> = ({
           )}`;
           document.head.appendChild(script);
         }
-        const w = window as unknown as { adsbygoogle?: unknown[] };
-        w.adsbygoogle = w.adsbygoogle || [];
-        w.adsbygoogle.push({});
+        if (w) {
+          w.adsbygoogle = w.adsbygoogle || [];
+          w.adsbygoogle.push({});
+        }
       } else if (isScriptUrl && slotContainerRef.current) {
         const container = slotContainerRef.current;
         if (!container.querySelector('script[data-pultok-ad="1"]')) {
@@ -58,9 +82,9 @@ export const SponsoredAdSlot: React.FC<SponsoredAdSlotProps> = ({
     } catch {
       // Adblocker və ya şəbəkə xətasını səssizcə ötür
     }
-  }, [isActive, isAdSense, isScriptUrl, trimmedCode, slotIndex]);
+  }, [isInApk, isActive, isAdSense, isScriptUrl, trimmedCode, slotIndex, w]);
 
-  if (!isActive) {
+  if (!isActive || isInApk) {
     return null;
   }
 

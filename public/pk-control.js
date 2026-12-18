@@ -1,88 +1,91 @@
 (function () {
-  let pkTimer = null;
-  let activePkId = null;
-  let ending = false;
+  var activeBattles = {};
 
-  function clearPkTimer() {
-    if (pkTimer) {
-      clearInterval(pkTimer);
-      pkTimer = null;
+  function startPk(roomId, options) {
+    var opts = options || {};
+    var nowMs = Number(opts.startedAtMs || Date.now());
+    var durationSec = Math.max(30, Number(opts.durationSec || 180));
+    var state = {
+      active: true,
+      mode: opts.mode === 'video' ? 'video' : 'voice',
+      startedAtMs: nowMs,
+      durationSec: durationSec,
+      seat1Score: 0,
+      seat2Score: 0,
+      leftName: opts.leftName || 'Sol Komanda',
+      rightName: opts.rightName || 'Sağ Komanda',
+      leftAvatar: opts.leftAvatar || '',
+      rightAvatar: opts.rightAvatar || '',
+      rightUserId: opts.rightUserId || undefined,
+    };
+    if (roomId) {
+      activeBattles[roomId] = state;
     }
+    return state;
   }
 
-  function startPk(options) {
-    const opts = options || {};
-    clearPkTimer();
-    ending = false;
-    activePkId = opts.pkId || 'pk_' + Date.now();
-
-    let remainingSec = opts.durationSec || 180;
-    if (typeof opts.onTick === 'function') {
-      opts.onTick(remainingSec);
+  function endPk(roomId, currentState, customScores) {
+    var base = currentState || (roomId ? activeBattles[roomId] : null) || {};
+    var s1 = Number(
+      customScores && typeof customScores.s1 === 'number'
+        ? customScores.s1
+        : base.seat1Score || 0
+    );
+    var s2 = Number(
+      customScores && typeof customScores.s2 === 'number'
+        ? customScores.s2
+        : base.seat2Score || 0
+    );
+    var winnerSide = s1 > s2 ? 'red' : s2 > s1 ? 'blue' : 'draw';
+    var winnerName =
+      winnerSide === 'red'
+        ? base.leftName || 'Sol Komanda'
+        : winnerSide === 'blue'
+        ? base.rightName || 'Sağ Komanda'
+        : 'Bərabərlik!';
+    var ended = {
+      active: false,
+      mode: base.mode || 'voice',
+      startedAtMs: base.startedAtMs || Date.now(),
+      durationSec: base.durationSec || 180,
+      seat1Score: s1,
+      seat2Score: s2,
+      leftName: base.leftName || 'Sol Komanda',
+      rightName: base.rightName || 'Sağ Komanda',
+      leftAvatar: base.leftAvatar || '',
+      rightAvatar: base.rightAvatar || '',
+      rightUserId: base.rightUserId,
+      winnerSide: winnerSide,
+      winnerName: winnerName,
+      endedAtMs: Date.now(),
+    };
+    if (roomId) {
+      delete activeBattles[roomId];
     }
-
-    pkTimer = setInterval(function () {
-      remainingSec -= 1;
-      if (typeof opts.onTick === 'function') {
-        opts.onTick(Math.max(0, remainingSec));
-      }
-      if (remainingSec <= 0) {
-        endPk(opts);
-      }
-    }, 1000);
-
-    return activePkId;
+    return ended;
   }
 
-  async function endPk(options) {
-    const opts = options || {};
-    if (ending) return { ok: false, busy: true };
-    ending = true;
-
-    clearPkTimer();
-    const finishedPkId = opts.pkId || activePkId;
-    activePkId = null;
-
-    try {
-      if (opts.supabase && opts.roomId) {
-        if (opts.tableName) {
-          await opts.supabase
-            .from(opts.tableName)
-            .update({
-              is_pk_active: false,
-              pk_status: 'ended',
-              pk_ended_at: new Date().toISOString(),
-            })
-            .eq('id', opts.roomId);
-        }
-
-        if (opts.channel && typeof opts.channel.send === 'function') {
-          await opts.channel.send({
-            type: 'broadcast',
-            event: 'pk_ended',
-            payload: {
-              pkId: finishedPkId,
-              roomId: opts.roomId,
-              endedAt: Date.now(),
-            },
-          });
-        }
-      }
-    } catch (e) {
-      console.error('PK bitirerken xeta:', e);
-    } finally {
-      ending = false;
-      if (typeof opts.onEnded === 'function') {
-        opts.onEnded({ pkId: finishedPkId });
-      }
+  function resetPk(roomId) {
+    if (roomId) {
+      delete activeBattles[roomId];
     }
-
-    return { ok: true, pkId: finishedPkId };
+    return null;
   }
 
-  window.PulTokPK = {
-    startPk,
-    endPk,
-    clearPkTimer,
+  function getRemainingSec(pkState, nowMs) {
+    if (!pkState || !pkState.active) return 0;
+    var refNow = typeof nowMs === 'number' ? nowMs : Date.now();
+    var elapsed = Math.floor((refNow - Number(pkState.startedAtMs || refNow)) / 1000);
+    return Math.max(0, Number(pkState.durationSec || 180) - elapsed);
+  }
+
+  window.PulTokPkControl = {
+    startPk: startPk,
+    endPk: endPk,
+    resetPk: resetPk,
+    getRemainingSec: getRemainingSec,
+    getBattle: function (roomId) {
+      return activeBattles[roomId] || null;
+    },
   };
 })();

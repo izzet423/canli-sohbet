@@ -10,6 +10,7 @@ import {
   Film,
   Flag,
   Gift,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Mic,
@@ -121,6 +122,7 @@ interface InboxViewProps {
   giftCatalog?: GiftDefinition[];
   onlineUserIds?: Set<string>;
   followingIds?: string[];
+  followerIds?: string[];
   onStartCall?: (friendId: string, callMode: 'audio' | 'video') => void;
 }
 
@@ -150,10 +152,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
   giftCatalog,
   onlineUserIds,
   followingIds = [],
+  followerIds = [],
   onStartCall,
 }) => {
-  const isUserOnline = (userId: string, fallback?: boolean) =>
-    onlineUserIds ? onlineUserIds.has(userId) : Boolean(fallback);
+  const followingIdSet = useMemo(
+    () => new Set(Array.isArray(followingIds) ? followingIds : []),
+    [followingIds]
+  );
+  const followerIdSet = useMemo(
+    () => new Set(Array.isArray(followerIds) ? followerIds : []),
+    [followerIds]
+  );
+  const isMutualFollow = (userId: string) =>
+    followingIdSet.has(userId) && followerIdSet.has(userId);
+  const isUserOnline = (userId: string, fallback?: boolean) => {
+    if (!isMutualFollow(userId)) return false;
+    return onlineUserIds ? onlineUserIds.has(userId) : Boolean(fallback);
+  };
   const [messageText, setMessageText] = useState('');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -197,6 +212,12 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const [uploadingStory, setUploadingStory] = useState(false);
   const [activeStoryViewer, setActiveStoryViewer] = useState<StoryItem | null>(null);
 
+  const [translatedMessages, setTranslatedMessages] = useState<Record<string, string>>({});
+  const [translatingMsgId, setTranslatingMsgId] = useState<string | null>(null);
+  const [translateTargetLang, setTranslateTargetLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevFriendIdRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -208,11 +229,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
   const safeFriends = Array.isArray(friends) ? friends : [];
   const safeThreads = Array.isArray(threads) ? threads : [];
   const safeStories = Array.isArray(stories) ? stories : [];
-
-  const followingIdSet = useMemo(
-    () => new Set(Array.isArray(followingIds) ? followingIds : []),
-    [followingIds]
-  );
 
   const messagedFriendIdSet = useMemo(() => {
     const ids = new Set<string>();
@@ -320,8 +336,23 @@ export const InboxView: React.FC<InboxViewProps> = ({
   }, [isRecordingVoice]);
 
   useEffect(() => {
-    if (activeFriendId) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!activeFriendId) {
+      prevFriendIdRef.current = null;
+      return;
+    }
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const switchedFriend = prevFriendIdRef.current !== activeFriendId;
+    prevFriendIdRef.current = activeFriendId;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (switchedFriend || distanceFromBottom <= 120) {
+      window.requestAnimationFrame(() => {
+        if (messagesContainerRef.current) {
+          messagesContainerRef.current.scrollTop =
+            messagesContainerRef.current.scrollHeight;
+        }
+      });
     }
   }, [activeFriendId, activeThread?.messages.length]);
 
@@ -330,6 +361,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
       if (longPressTimerRef.current) {
         window.clearTimeout(longPressTimerRef.current);
       }
+      const voiceApi = (window as unknown as { PulTokVoice?: { cancelRecording?: () => void } }).PulTokVoice;
+      voiceApi?.cancelRecording?.();
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         cancelVoiceRecordRef.current = true;
         try {
@@ -351,11 +384,54 @@ export const InboxView: React.FC<InboxViewProps> = ({
     if (allowed === false) return;
     setMessageText('');
     setIsEmojiOpen(false);
+    window.requestAnimationFrame(() => {
+      if (messagesContainerRef.current) {
+        messagesContainerRef.current.scrollTop =
+          messagesContainerRef.current.scrollHeight;
+      }
+    });
+  };
+
+  const handleTranslateMessage = async (msgId: string, text: string) => {
+    const clean = (text || '').trim();
+    if (!clean) return;
+    setTranslatingMsgId(msgId);
+    try {
+      const liveTools = (
+        window as unknown as {
+          PulTokLiveTools?: {
+            translateText?: (t: string, lang: string) => Promise<string>;
+          };
+        }
+      ).PulTokLiveTools;
+      const result = liveTools?.translateText
+        ? await liveTools.translateText(clean, translateTargetLang)
+        : clean;
+      setTranslatedMessages((prev) => ({
+        ...prev,
+        [msgId]: result || clean,
+      }));
+    } catch {
+      onNotify?.('Tərcümə zamanı şəbəkə xətası oldu.', 'info');
+    } finally {
+      setTranslatingMsgId(null);
+    }
   };
 
   const stopVoiceRecording = (cancel = false) => {
     cancelVoiceRecordRef.current = cancel;
     setIsRecordingVoice(false);
+    const voiceApi = (
+      window as unknown as {
+        PulTokVoice?: {
+          isRecording?: () => boolean;
+          stopRecording?: (cancel?: boolean) => void;
+        };
+      }
+    ).PulTokVoice;
+    if (voiceApi?.isRecording?.()) {
+      voiceApi.stopRecording?.(cancel);
+    }
     const activeRecorder = mediaRecorderRef.current;
     if (activeRecorder && activeRecorder.state !== 'inactive') {
       mediaRecorderRef.current = null;
@@ -376,6 +452,67 @@ export const InboxView: React.FC<InboxViewProps> = ({
     }
 
     setVoiceErrorAlert(null);
+    const voiceApi = (
+      window as unknown as {
+        PulTokVoice?: {
+          startRecording?: (opts: {
+            onComplete?: (res: {
+              file: File;
+              ext: 'webm' | 'mp4' | 'mp3' | 'ogg';
+              durationSec: number;
+            }) => void;
+            onError?: (msg: string) => void;
+            onCancel?: () => void;
+          }) => Promise<unknown>;
+        };
+      }
+    ).PulTokVoice;
+
+    if (voiceApi?.startRecording) {
+      const targetFriendId = activeFriend.id;
+      try {
+        await voiceApi.startRecording({
+          onComplete: async ({ file, ext, durationSec }) => {
+            setIsUploadingMedia(true);
+            try {
+              const audioUrl = await uploadVoiceMessageToChatMedia(file, ext);
+              if (!audioUrl || !/^https?:\/\//i.test(audioUrl) || audioUrl.startsWith('blob:')) {
+                throw new Error('Etibarlı səs linki alına bilmədi.');
+              }
+              setVoiceErrorAlert(null);
+              onSendMessage(targetFriendId, {
+                text: 'Səsli mesaj',
+                mediaType: 'audio',
+                mediaUrl: audioUrl,
+                audioDurationSec: durationSec,
+              });
+            } catch (err) {
+              const errMsg =
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Səsli mesaj yüklənə bilmədi.';
+              setVoiceErrorAlert(errMsg);
+              onNotify?.(errMsg, 'error');
+            } finally {
+              setIsUploadingMedia(false);
+            }
+          },
+          onError: (msg) => {
+            setVoiceErrorAlert(msg);
+            onNotify?.(msg, 'error');
+          },
+        });
+        setIsRecordingVoice(true);
+        return;
+      } catch {
+        setIsRecordingVoice(false);
+        const msg = 'Səsli mesaj üçün mikrofon icazəsi tələb olunur.';
+        setVoiceErrorAlert(msg);
+        onNotify?.(msg, 'error');
+        return;
+      }
+    }
+
     if (
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === 'undefined'
@@ -631,11 +768,18 @@ export const InboxView: React.FC<InboxViewProps> = ({
 
   // Thread Chat View
   if (activeFriend && activeThread) {
+    const activeFriendMutual = isMutualFollow(activeFriend.id);
     const activeFriendOnline = isUserOnline(activeFriend.id, activeFriend.isOnline);
+    const friendCountryFlag = (
+      window as unknown as {
+        PulTokLiveTools?: { getCountryFlag?: (c?: string) => string };
+      }
+    ).PulTokLiveTools?.getCountryFlag?.('AZ') || '🇦🇿';
+
     return (
-      <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#0B0F19] text-white flex flex-col overflow-hidden md:static md:h-[100dvh]">
+      <div className="fixed inset-0 z-50 h-[var(--app-height,100dvh)] w-full bg-[#0B0F19] text-white flex flex-col overflow-hidden md:static md:h-[var(--app-height,100dvh)]">
         {/* Chat Header */}
-        <header className="pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-3 border-b border-white/10 bg-[#101626] flex items-center justify-between gap-3 shrink-0">
+        <header className="pt-[max(12px,env(safe-area-inset-top))] px-3.5 pb-3 border-b border-white/10 bg-[#101626] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -669,29 +813,38 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   referrerPolicy="no-referrer"
                   className="w-10 h-10 rounded-full object-cover border border-white/15 group-hover:border-amber-400 transition-colors"
                 />
-                <span
-                  className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#101626] ${
-                    activeFriendOnline ? 'bg-emerald-500' : 'bg-slate-500'
-                  }`}
-                />
-              </div>
-
-              <div className="min-w-0">
-                <h2 className="font-display text-sm sm:text-base font-bold text-white truncate group-hover:text-amber-300 transition-colors">
-                  {activeFriend.name}
-                </h2>
-                <p
-                  className={`text-[11px] font-medium inline-flex items-center gap-1.5 truncate ${
-                    activeFriendOnline ? 'text-emerald-400' : 'text-slate-400'
-                  }`}
-                >
+                {activeFriendMutual && (
                   <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
+                    className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#101626] ${
                       activeFriendOnline ? 'bg-emerald-500' : 'bg-slate-500'
                     }`}
                   />
-                  <span>{activeFriendOnline ? 'Onlayn' : 'Oflayn'}</span>
-                </p>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <h2 className="font-display text-sm sm:text-base font-bold text-white truncate group-hover:text-amber-300 transition-colors flex items-center gap-1">
+                  <span className="truncate">{activeFriend.name}</span>
+                  <span className="text-xs shrink-0" title="Ölkə">{friendCountryFlag}</span>
+                </h2>
+                {activeFriendMutual ? (
+                  <p
+                    className={`text-[11px] font-medium inline-flex items-center gap-1.5 truncate ${
+                      activeFriendOnline ? 'text-emerald-400' : 'text-slate-400'
+                    }`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        activeFriendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                      }`}
+                    />
+                    <span>{activeFriendOnline ? 'Onlayn' : 'Oflayn'}</span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-400 truncate">
+                    @{activeFriend.username || 'pultok'}
+                  </p>
+                )}
               </div>
             </button>
           </div>
@@ -834,19 +987,36 @@ export const InboxView: React.FC<InboxViewProps> = ({
           </div>
         </header>
 
-        {/* 7-Day Auto-Cleanup Privacy Notice */}
-        <div className="px-4 py-1.5 bg-[#0D1322] border-b border-white/5 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 shrink-0">
-          <Clock className="w-3 h-3 text-amber-300/80 shrink-0" />
-          <span>Mesajlar məxfilik üçün 7 gün sonra avtomatik silinir.</span>
+        {/* 7-Day Auto-Cleanup Privacy Notice + AI Translation Target Selector */}
+        <div className="px-4 py-1.5 bg-[#0D1322] border-b border-white/5 flex items-center justify-between gap-2 text-[11px] text-slate-400 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Clock className="w-3 h-3 text-amber-300/80 shrink-0" />
+            <span className="truncate">Mesajlar 7 gün sonra avtomatik silinir.</span>
+          </div>
+          <label className="inline-flex items-center gap-1 shrink-0 text-[10px] font-bold text-amber-200">
+            <Globe className="w-3 h-3 text-amber-300" />
+            <select
+              value={translateTargetLang}
+              onChange={(e) => setTranslateTargetLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+              aria-label="Tərcümə dili"
+              className="bg-[#161F36] border border-white/15 rounded-md px-1.5 py-0.5 text-[10px] text-white focus:outline-none cursor-pointer"
+            >
+              <option value="az">AZ</option>
+              <option value="tr">TR</option>
+              <option value="en">EN</option>
+              <option value="ru">RU</option>
+            </select>
+          </label>
         </div>
 
         {/* Chat Bubbles Area */}
         <div
+          ref={messagesContainerRef}
           onClick={() => {
             setActiveActionMsgId(null);
             setIsChatMenuOpen(false);
           }}
-          className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3"
         >
           {activeMessages.map((msg) => {
             const isMine = msg.senderId === currentUser.id;
@@ -1019,18 +1189,39 @@ export const InboxView: React.FC<InboxViewProps> = ({
                           : 'bg-[#171E31] border border-white/10 text-slate-100 rounded-bl-sm'
                       }`}
                     >
-                      {msg.text}
+                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                      {translatedMessages[msg.id] && (
+                        <p className="mt-1.5 pt-1.5 border-t border-white/15 text-[11px] text-amber-200/95 italic">
+                          🌐 {translatedMessages[msg.id]}
+                        </p>
+                      )}
                     </div>
                   )}
 
-                  {/* WhatsApp-Style Tap / Long-Press Action Menu (Copy, Edit, Delete) */}
+                  {/* WhatsApp-Style Tap / Long-Press Action Menu (Copy, Translate, Edit, Delete) */}
                   {!isEditing && isMenuOpen && (
                     <div
                       onClick={(e) => e.stopPropagation()}
                       className={`absolute top-full ${
                         isMine ? 'right-0' : 'left-0'
-                      } mt-1.5 rounded-2xl border border-white/15 bg-[#141A2D] shadow-2xl p-1.5 flex flex-col min-w-[150px] z-30 animate-in fade-in zoom-in-95 duration-150`}
+                      } mt-1.5 rounded-2xl border border-white/15 bg-[#141A2D] shadow-2xl p-1.5 flex flex-col min-w-[160px] z-30 animate-in fade-in zoom-in-95 duration-150`}
                     >
+                      {msg.mediaType === 'text' && msg.text && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleTranslateMessage(msg.id, msg.text);
+                            setActiveActionMsgId(null);
+                          }}
+                          className="w-full px-3 py-2 rounded-xl hover:bg-white/10 text-xs font-bold text-sky-300 flex items-center gap-2 cursor-pointer transition-colors text-left"
+                        >
+                          <Globe className="w-4 h-4" />
+                          <span>
+                            {translatingMsgId === msg.id ? 'Tərcümə edilir...' : 'Tərcümə et'}
+                          </span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
@@ -1189,84 +1380,103 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5">
-                {/* Voice Message Icon (Press-and-hold OR tap to record) */}
-                {isRecordingVoice ? (
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 relative z-20">
+                <div className="flex items-center gap-1.5 shrink-0 order-2 sm:order-1">
+                  {/* Voice Message Icon (Press-and-hold OR tap to record) */}
+                  {isRecordingVoice ? (
+                    <button
+                      type="button"
+                      onClick={() => stopVoiceRecording(false)}
+                      aria-label="Səsli mesajı göndər"
+                      className="min-w-[40px] min-h-[40px] rounded-full bg-rose-500 text-white animate-pulse flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                    >
+                      <Square className="w-4 h-4 fill-white" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onPointerDown={handleMicPointerDown}
+                      onPointerUp={handleMicPointerUp}
+                      onPointerCancel={handleMicPointerUp}
+                      title="Basıb saxla və ya toxunaraq səs yaz"
+                      aria-label="Səsli mesaj yaz"
+                      className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 touch-none"
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {/* Image & Video Picker Icon (max 100MB) */}
+                  <label
+                    title="Şəkil və ya Video göndər (Maks 100MB)"
+                    aria-label="Şəkil və ya video göndər (maksimum 100MB)"
+                    className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <input
+                      type="file"
+                      accept="image/*,video/*"
+                      onChange={handleMediaPick}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {/* Emoji Button */}
                   <button
                     type="button"
-                    onClick={() => stopVoiceRecording(false)}
-                    aria-label="Səsli mesajı göndər"
-                    className="min-w-[40px] min-h-[40px] rounded-full bg-rose-500 text-white animate-pulse flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                    onClick={() => setIsEmojiOpen((prev) => !prev)}
+                    aria-label="Smayliklər"
+                    className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                      isEmojiOpen
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-white/8 text-slate-200 hover:bg-white/15'
+                    }`}
                   >
-                    <Square className="w-4 h-4 fill-white" />
+                    <Smile className="w-4 h-4" />
                   </button>
-                ) : (
+
+                  {/* Gift Icon */}
                   <button
                     type="button"
-                    onPointerDown={handleMicPointerDown}
-                    onPointerUp={handleMicPointerUp}
-                    onPointerCancel={handleMicPointerUp}
-                    title="Basıb saxla və ya toxunaraq səs yaz"
-                    aria-label="Səsli mesaj yaz"
-                    className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer transition-colors shrink-0 touch-none"
+                    onClick={() => setIsGiftOpen(true)}
+                    aria-label="Hədiyyə göndər"
+                    className="min-w-[40px] min-h-[40px] rounded-full bg-amber-400/15 text-amber-300 hover:bg-amber-400/25 flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <Mic className="w-4 h-4" />
+                    <Gift className="w-4 h-4" />
                   </button>
-                )}
-
-                {/* Image & Video Picker Icon (max 100MB) */}
-                <label
-                  title="Şəkil və ya Video göndər (Maks 100MB)"
-                  aria-label="Şəkil və ya video göndər (maksimum 100MB)"
-                  className="min-w-[40px] min-h-[40px] rounded-full bg-white/8 text-slate-200 hover:bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <ImageIcon className="w-4 h-4" />
-                  <input
-                    type="file"
-                    accept="image/*,video/*"
-                    onChange={handleMediaPick}
-                    className="hidden"
-                  />
-                </label>
-
-                {/* Emoji Button */}
-                <button
-                  type="button"
-                  onClick={() => setIsEmojiOpen((prev) => !prev)}
-                  aria-label="Smayliklər"
-                  className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
-                    isEmojiOpen
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'bg-white/8 text-slate-200 hover:bg-white/15'
-                  }`}
-                >
-                  <Smile className="w-4 h-4" />
-                </button>
-
-                {/* Gift Icon */}
-                <button
-                  type="button"
-                  onClick={() => setIsGiftOpen(true)}
-                  aria-label="Hədiyyə göndər"
-                  className="min-w-[40px] min-h-[40px] rounded-full bg-amber-400/15 text-amber-300 hover:bg-amber-400/25 flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <Gift className="w-4 h-4" />
-                </button>
+                </div>
 
                 {/* Text Input */}
-                <form onSubmit={handleSendText} className="flex-1 flex items-center gap-1.5">
+                <form
+                  onSubmit={handleSendText}
+                  className="w-full sm:flex-1 flex items-center gap-2 min-w-0 order-1 sm:order-2 relative z-20"
+                >
                   <input
                     type="text"
                     value={messageText}
                     onChange={(e) => setMessageText(e.target.value)}
+                    onFocus={() => {
+                      window.setTimeout(() => {
+                        const container = messagesContainerRef.current;
+                        if (container) {
+                          const dist =
+                            container.scrollHeight -
+                            container.scrollTop -
+                            container.clientHeight;
+                          if (dist <= 160) {
+                            container.scrollTop = container.scrollHeight;
+                          }
+                        }
+                      }, 180);
+                    }}
                     placeholder="Mesaj yaz..."
-                    className="w-full min-h-[42px] rounded-full bg-[#0A0E19] border border-white/10 px-3.5 text-xs sm:text-sm text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none"
+                    className="w-full flex-1 min-w-0 rounded-2xl bg-slate-800 border border-white/15 px-4 py-3 text-base text-white placeholder:text-slate-400 focus:border-amber-400 focus:outline-none relative z-20"
                   />
                   <button
                     type="submit"
                     disabled={!messageText.trim()}
                     aria-label="Göndər"
-                    className="min-w-[42px] min-h-[42px] rounded-full bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
+                    className="min-w-[46px] min-h-[46px] rounded-2xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 flex items-center justify-center cursor-pointer shrink-0 relative z-20"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -1402,6 +1612,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
             )}
 
             {followedUserStories.map((story) => {
+              const storyMutual = isMutualFollow(story.userId);
               const storyOnline = isUserOnline(story.userId, story.isOnline);
               return (
                 <button
@@ -1430,11 +1641,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         className="w-full h-full rounded-full object-cover border-2 border-[#0B0F19]"
                       />
                     </div>
-                    <span
-                      className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
-                        storyOnline ? 'bg-emerald-500' : 'bg-slate-500'
-                      }`}
-                    />
+                    {storyMutual && (
+                      <span
+                        className={`absolute bottom-0 right-1 w-3.5 h-3.5 rounded-full border-2 border-[#0B0F19] ${
+                          storyOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                        }`}
+                      />
+                    )}
                   </div>
                   <span className="text-[11px] font-medium text-slate-200 truncate max-w-full group-hover:text-white">
                     {story.userName.split(' ')[0]}
@@ -1533,6 +1746,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                 ).filter(isMessageWithin7Days);
                 const lastMsg = threadMsgs[threadMsgs.length - 1];
                 const unread = thread?.unreadCount || 0;
+                const friendMutual = isMutualFollow(friend.id);
                 const friendOnline = isUserOnline(friend.id, friend.isOnline);
 
                 const startCardLongPress = () => {
@@ -1574,11 +1788,13 @@ export const InboxView: React.FC<InboxViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="w-12 h-12 rounded-full object-cover border border-white/10"
                       />
-                      <span
-                        className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#121728] ${
-                          friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
-                        }`}
-                      />
+                      {friendMutual && (
+                        <span
+                          className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[#121728] ${
+                            friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                          }`}
+                        />
+                      )}
                     </button>
 
                     <div className="min-w-0 flex-1">
@@ -1587,20 +1803,22 @@ export const InboxView: React.FC<InboxViewProps> = ({
                           {friend.name}
                         </p>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                              friendOnline
-                                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                                : 'bg-slate-500/15 border-slate-500/30 text-slate-400'
-                            }`}
-                          >
+                          {friendMutual && (
                             <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                                friendOnline
+                                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                                  : 'bg-slate-500/15 border-slate-500/30 text-slate-400'
                               }`}
-                            />
-                            <span>{friendOnline ? 'Onlayn' : 'Oflayn'}</span>
-                          </span>
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  friendOnline ? 'bg-emerald-500' : 'bg-slate-500'
+                                }`}
+                              />
+                              <span>{friendOnline ? 'Onlayn' : 'Oflayn'}</span>
+                            </span>
+                          )}
                           {onClearConversation && (
                             <button
                               type="button"

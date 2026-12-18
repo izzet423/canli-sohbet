@@ -244,8 +244,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     canAccessAdmin ??
     (profile.role === 'owner' ||
       profile.role === 'superadmin' ||
-      profile.role === 'admin' ||
-      profile.email?.toLowerCase() === 'izzetnovruzov898@gmail.com');
+      profile.role === 'admin');
 
   const safePosts = useMemo(() => (Array.isArray(posts) ? posts : []), [posts]);
 

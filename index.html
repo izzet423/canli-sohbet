@@ -1,51 +1,10 @@
 <!doctype html>
 <html lang="az" class="dark">
-      <style id="pultok-force-scroll">
-      html,
-      body,
-      #root {
-        height: auto !important;
-        min-height: 100dvh !important;
-        max-height: none !important;
-        overflow-x: clip !important;
-        overflow-y: auto !important;
-        position: static !important;
-        -webkit-overflow-scrolling: touch !important;
-        touch-action: pan-y !important;
-      }
-
-      #root > div {
-        height: auto !important;
-        min-height: 100dvh !important;
-        max-height: none !important;
-        overflow-y: visible !important;
-      }
-
-      .h-screen,
-      .min-h-screen,
-      .max-h-screen {
-        height: auto !important;
-        max-height: none !important;
-        min-height: 100dvh !important;
-      }
-
-      .overflow-hidden {
-        overflow-y: auto !important;
-      }
-
-      /* Yalnız çat və otaq açıq olanda klaviatura yeri sabit qalsın */
-      .chat-screen,
-      .room-screen {
-        height: var(--app-height, 100dvh) !important;
-        max-height: var(--app-height, 100dvh) !important;
-        overflow: hidden !important;
-      }
-    </style>
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
@@ -75,11 +34,6 @@
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="google-adsense-account" content="ca-pub-7306555788309091" />
-    <link rel="stylesheet" href="/keyboard-fix.css" />
-    <link rel="stylesheet" href="/palace-theme.css" />
-    <link rel="stylesheet" href="/palace-seats.css" />
-    <link rel="stylesheet" href="/svip-frames.css" />
-    <link rel="stylesheet" href="/game-hub.css" />
     <script>
       (function () {
         try {
@@ -133,6 +87,7 @@
         try {
           var w = window;
           var nav = w.navigator || {};
+          var ua = nav.userAgent || '';
           var ref = (document.referrer || '').toLowerCase();
           var params = new URLSearchParams(w.location.search || '');
           var modeParam = (
@@ -173,6 +128,13 @@
 
           if (isAppParam || isTwaReferrer || isStoredApp || isStandalone || hasNativeBridge) {
             w.__PULTOK_IN_APP__ = true;
+            w.__PULTOK_ADSENSE_DISABLED__ = true;
+            try {
+              var adMeta = document.querySelector('meta[name="google-adsense-account"]');
+              if (adMeta && adMeta.parentNode) {
+                adMeta.parentNode.removeChild(adMeta);
+              }
+            } catch (e) {}
             try {
               w.sessionStorage.setItem('pultok_apk_webview_v1', '1');
             } catch (e) {}
@@ -250,44 +212,56 @@
         }
       } catch (e) {}
     </script>
-    <link rel="stylesheet" href="scroll-fix.css">
+    <link rel="stylesheet" href="/palace-theme.css" />
+    <link rel="stylesheet" href="/palace-seats.css" />
+    <link rel="stylesheet" href="/svip-frames.css" />
+    <link rel="stylesheet" href="/game-hub.css" />
+    <script src="/viewport.js"></script>
   </head>
   <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
-    <div id="root"></div>
-    <script src="/fast-splash.js"></script>
-    <script type="module" src="/src/main.tsx"></script>
-        <link rel="stylesheet" href="/keyboard-fix.css?v=2" />
-    <script src="/voice.js"></script>
-    <script src="/pk-control.js"></script>
-    <script src="/palace-seats.js"></script>
-    <script src="/svip-frames.js"></script>
-    <script src="/game-hub.js?v=6"></script>
-    <script src="/live-tools.js"></script>
-    <script src="/monetization.js"></script>
-    <script src="/push-fcm.js"></script>
-    <script src="/quick-dock.js"></script>
-        <script src="/sfx-rewards.js"></script>
-        <script src="/room-bridge.js"></script>
-        <script src="/game-online.js"></script>
-    <script src="viewport.js"></script>
-    <script src="splash.js"></script>
-    <script src="gifts.js"></script>
-    <script src="unlock-scroll.js"></script>
-      <body class="bg-[#0B0F19] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
-    <div id="pultok-neon-splash">
-      <div class="pultok-crown">👑</div>
-      <div class="pultok-neon-title">PulTok</div>
+    <!-- 1-Second Golden-Neon Crown Splash Screen -->
+    <div
+      id="pultok-neon-splash"
+      aria-hidden="true"
+      style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,rgba(147,51,234,0.35),transparent 55%),linear-gradient(180deg,#120720 0%,#070912 100%);transition:opacity 0.25s ease;"
+    >
+      <div style="width:84px;height:84px;border-radius:26px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#fde047 0%,#f59e0b 55%,#a855f7 100%);box-shadow:0 0 38px rgba(251,191,36,0.75),0 0 65px rgba(168,85,247,0.45);margin-bottom:14px;">
+        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#090D18" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 18h20L20 7l-5 5-3-7-3 7-5-5-2 11z" />
+          <path d="M4 21h16" />
+        </svg>
+      </div>
+      <div style="font-family:'Outfit',system-ui,sans-serif;font-size:28px;font-weight:800;letter-spacing:-0.02em;background:linear-gradient(90deg,#fef08a,#fbbf24,#e879f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent;text-shadow:0 0 22px rgba(251,191,36,0.35);">
+        PulTok
+      </div>
+      <div style="margin-top:6px;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#fde68a;opacity:0.85;">
+        VIP Saray & Canlı Platforma
+      </div>
     </div>
-
+    <script>
+      (function () {
+        var splash = document.getElementById('pultok-neon-splash');
+        if (!splash) return;
+        window.setTimeout(function () {
+          splash.style.opacity = '0';
+          splash.style.pointerEvents = 'none';
+          window.setTimeout(function () {
+            if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+          }, 260);
+        }, 1000);
+      })();
+    </script>
     <div id="root"></div>
-
+    <script src="/voice.js" defer></script>
+    <script src="/pk-control.js" defer></script>
+    <script src="/svip-frames.js" defer></script>
+    <script src="/palace-seats.js" defer></script>
+    <script src="/room-bridge.js" defer></script>
+    <script src="/game-hub.js" defer></script>
+    <script src="/game-online.js" defer></script>
+    <script src="/live-tools.js" defer></script>
+    <script src="/push-fcm.js" defer></script>
+    <script src="/monetization.js" defer></script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
-</html>
-
-  </body>
-  <div id="pultok-neon-splash">
-  <div class="pultok-crown">👑</div>
-  <div class="pultok-neon-title">PulTok</div>
-</div>
-
 </html>

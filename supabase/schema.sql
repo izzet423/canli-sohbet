@@ -433,3 +433,213 @@ create publication supabase_realtime for table
   public.withdrawal_requests,
   public.push_subscriptions;
 
+-- Atomic Gift Transfer RPC (60% platform share, 40% receiver share)
+create or replace function public.send_gift(
+  p_sender_id text,
+  p_receiver_id text,
+  p_amount integer,
+  p_coin_type text default 'gold',
+  p_gift_name text default 'Hədiyyə'
+)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  v_sender_coins numeric;
+  v_receiver_share numeric;
+  v_next_sender numeric;
+  v_next_receiver numeric;
+begin
+  if p_amount is null or p_amount <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'Etibarsız hədiyyə məbləği');
+  end if;
+
+  if coalesce(p_coin_type, 'gold') = 'gold' then
+    select coalesce(coins, 0) into v_sender_coins
+    from public.profiles
+    where id = p_sender_id
+    for update;
+
+    if not found then
+      return jsonb_build_object('ok', false, 'error', 'Göndərən profil tapılmadı');
+    end if;
+
+    if v_sender_coins < p_amount then
+      return jsonb_build_object('ok', false, 'error', 'Balansınızda kifayət qədər Qızıl Sikkə yoxdur.');
+    end if;
+
+    v_receiver_share := round((p_amount * 0.4)::numeric, 2);
+    v_next_sender := greatest(0, v_sender_coins - p_amount);
+
+    update public.profiles
+    set coins = v_next_sender,
+        updated_at = now()
+    where id = p_sender_id;
+
+    update public.profiles
+    set coins = coalesce(coins, 0) + v_receiver_share,
+        withdrawable_coins = coalesce(withdrawable_coins, 0) + v_receiver_share,
+        diamonds = coalesce(diamonds, 0) + p_amount,
+        updated_at = now()
+    where id = p_receiver_id
+    returning coins into v_next_receiver;
+
+    return jsonb_build_object(
+      'ok', true,
+      'sender_coins', v_next_sender,
+      'receiver_coins', coalesce(v_next_receiver, 0),
+      'receiver_share', v_receiver_share,
+      'platform_share', p_amount - v_receiver_share,
+      'gift_name', coalesce(p_gift_name, 'Hədiyyə')
+    );
+  end if;
+
+  return jsonb_build_object('ok', true, 'coin_type', p_coin_type);
+end;
+$$;
+
+grant execute on function public.send_gift(text, text, integer, text, text) to anon, authenticated;
+
+-- Admin Role Check Helper
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()::text
+      and coalesce(is_banned, false) = false
+      and lower(coalesce(role, 'user')) in ('owner', 'admin', 'superadmin')
+  );
+$$;
+
+grant execute on function public.is_admin() to anon, authenticated;
+
+-- Admin Payment Receipt Approval RPC (Atomic balance credit + status='approved')
+create or replace function public.approve_payment_receipt(
+  p_receipt_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_receipt public.payment_receipts%rowtype;
+  v_coins integer;
+  v_next_coins numeric;
+begin
+  if not public.is_admin() then
+    return jsonb_build_object(
+      'success', false,
+      'message', 'İcazə yoxdur: yalnız admin təsdiq edə bilər.'
+    );
+  end if;
+
+  select *
+  into v_receipt
+  from public.payment_receipts
+  where id = p_receipt_id
+  for update;
+
+  if not found then
+    return jsonb_build_object(
+      'success', false,
+      'message', 'Ödəniş çeki tapılmadı.'
+    );
+  end if;
+
+  if lower(coalesce(v_receipt.status, '')) in ('approved', 'təsdiqləndi') then
+    return jsonb_build_object(
+      'success', false,
+      'message', 'Bu ödəniş çeki artıq təsdiqlənib.'
+    );
+  end if;
+
+  v_coins := greatest(coalesce(v_receipt.coins_to_add, 0), 0);
+  if v_coins <= 0 then
+    return jsonb_build_object(
+      'success', false,
+      'message', 'Əlavə ediləcək sikkə məbləği etibarsızdır.'
+    );
+  end if;
+
+  update public.profiles
+  set coins = coalesce(coins, 0) + v_coins,
+      updated_at = now()
+  where id = v_receipt.user_id
+  returning coins into v_next_coins;
+
+  if not found then
+    return jsonb_build_object(
+      'success', false,
+      'message', 'İstifadəçi profili tapılmadı.'
+    );
+  end if;
+
+  update public.payment_receipts
+  set status = 'approved'
+  where id = p_receipt_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'message', format('Ödəniş təsdiqləndi! +%s Qızıl Sikkə əlavə edildi.', v_coins),
+    'coins', v_next_coins,
+    'added', v_coins
+  );
+end;
+$$;
+
+grant execute on function public.approve_payment_receipt(uuid) to anon, authenticated;
+
+-- Atomic Knowledge Quiz Reward RPC (No direct client balance updates)
+create or replace function public.claim_quiz_reward(
+  p_user_id text,
+  p_points integer default 10,
+  p_coins integer default 10
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_target_user_id text;
+  v_safe_coins integer;
+  v_next_coins numeric;
+begin
+  v_target_user_id := coalesce(auth.uid()::text, p_user_id);
+  if v_target_user_id is null or v_target_user_id = '' then
+    return jsonb_build_object('ok', false, 'error', 'İstifadəçi tapılmadı');
+  end if;
+
+  if auth.uid() is not null and auth.uid()::text <> p_user_id then
+    return jsonb_build_object('ok', false, 'error', 'İcazəsiz əməliyyat');
+  end if;
+
+  v_safe_coins := least(greatest(coalesce(p_coins, 0), 0), 50);
+  if v_safe_coins <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'Etibarsız mükafat');
+  end if;
+
+  update public.profiles
+  set coins = coalesce(coins, 0) + v_safe_coins,
+      diamonds = coalesce(diamonds, 0) + greatest(coalesce(p_points, 0), 0),
+      updated_at = now()
+  where id = v_target_user_id
+  returning coins into v_next_coins;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'İstifadəçi tapılmadı');
+  end if;
+
+  return jsonb_build_object('ok', true, 'coins', v_next_coins, 'added', v_safe_coins);
+end;
+$$;
+
+grant execute on function public.claim_quiz_reward(text, integer, integer) to anon, authenticated;

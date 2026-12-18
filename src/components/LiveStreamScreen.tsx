@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Camera,
   CameraOff,
   Check,
   Coins,
   Crown,
   Eye,
+  Flag,
   Flame,
+  Gamepad2,
   Gift,
+  Globe,
   Heart,
   Mic,
   MicOff,
@@ -49,6 +53,8 @@ import {
 } from './GiftDrawerSheet';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
+import { ReportUserModal } from './ReportUserModal';
+import { GameHubModal, QuizModal } from './RoomExtrasModals';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 import { ZegoPrebuiltStage } from './ZegoPrebuiltStage';
 
@@ -199,6 +205,14 @@ interface LiveStreamScreenProps {
   }) => void;
   onOpenWallet: () => void;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  onReportUser?: (payload: {
+    reportedUserId: string;
+    reportedUserName: string;
+    reportedUserUsername?: string;
+    reason: string;
+    details?: string;
+  }) => void;
+  onQuizRewardClaimed?: (newCoins?: number, added?: number) => void;
 }
 
 interface FloatingHeart {
@@ -256,6 +270,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   onRemoteGiftReceived,
   onOpenWallet,
   onNotify,
+  onReportUser,
+  onQuizRewardClaimed,
 }) => {
   const [chatText, setChatText] = useState('');
   const [isGiftOpen, setIsGiftOpen] = useState(false);
@@ -306,6 +322,53 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     null
   );
 
+  interface PalaceSeatItem {
+    seatNumber: number;
+    occupantId: string | null;
+    occupantName: string;
+    occupantAvatarUrl: string;
+    isMuted: boolean;
+    isCameraOn: boolean;
+    isHost: boolean;
+  }
+
+  const [palaceSeats, setPalaceSeats] = useState<PalaceSeatItem[]>(() => {
+    const palaceApi = (
+      window as unknown as {
+        PulTokPalaceSeats?: { createSeats?: (n: number) => PalaceSeatItem[] };
+      }
+    ).PulTokPalaceSeats;
+    const base = palaceApi?.createSeats
+      ? palaceApi.createSeats(8)
+      : Array.from({ length: 8 }, (_, idx) => ({
+          seatNumber: idx + 1,
+          occupantId: null,
+          occupantName: '',
+          occupantAvatarUrl: '',
+          isMuted: true,
+          isCameraOn: false,
+          isHost: idx === 0,
+        }));
+    if (base[0]) {
+      base[0] = {
+        ...base[0],
+        occupantId: stream.hostId,
+        occupantName: stream.hostName,
+        occupantAvatarUrl: stream.hostAvatarUrl,
+        isMuted: false,
+        isCameraOn: true,
+        isHost: true,
+      };
+    }
+    return base;
+  });
+
+  const [isGameHubOpen, setIsGameHubOpen] = useState(false);
+  const [isQuizOpen, setIsQuizOpen] = useState(false);
+  const [isReportLiveOpen, setIsReportLiveOpen] = useState(false);
+  const [translatedLiveMsgs, setTranslatedLiveMsgs] = useState<Record<string, string>>({});
+  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const challengerVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -313,6 +376,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   const challengerStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasScrolledInitRef = useRef(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const micOnRef = useRef(micOn);
   micOnRef.current = micOn;
@@ -459,16 +524,25 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         ? rightLabel
         : 'Bərabərlik!';
     const endedAt = Date.now();
-    const endedPk: PkBattleState = {
-      ...pkState,
-      active: false,
-      mode: 'video',
-      seat1Score: s1,
-      seat2Score: s2,
-      winnerSide,
-      winnerName,
-      endedAtMs: endedAt,
-    };
+    const pkApi = (
+      window as unknown as {
+        PulTokPkControl?: {
+          endPk?: (roomId: string, state: PkBattleState, scores?: { s1: number; s2: number }) => PkBattleState;
+        };
+      }
+    ).PulTokPkControl;
+    const endedPk: PkBattleState = pkApi?.endPk
+      ? pkApi.endPk(stream.id, pkState, { s1, s2 })
+      : {
+          ...pkState,
+          active: false,
+          mode: 'video',
+          seat1Score: s1,
+          seat2Score: s2,
+          winnerSide,
+          winnerName,
+          endedAtMs: endedAt,
+        };
 
     setPkState(endedPk);
     setPkComboBanner(null);
@@ -1201,7 +1275,17 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
   }, [stream?.messages, dbLiveMessages]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = chatContainerRef.current;
+    if (!container) return;
+    const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (!hasScrolledInitRef.current || dist <= 120) {
+      hasScrolledInitRef.current = true;
+      window.requestAnimationFrame(() => {
+        if (chatContainerRef.current) {
+          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+        }
+      });
+    }
   }, [combinedMessages.length]);
 
   const spawnHeart = () => {
@@ -1333,19 +1417,41 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
 
     const rightDefaultName = opponent?.fullName || 'Rəqib VIP';
     const rightAvatarUrl = opponent?.avatarUrl || ASSETS.vipAvatar;
-    const nextPk: PkBattleState = {
-      active: true,
-      mode: 'video',
-      startedAtMs: startMs,
-      durationSec: LIVE_PK_DURATION_SEC,
-      seat1Score: 0,
-      seat2Score: 0,
-      leftName: stream.hostName,
-      rightName: rightDefaultName,
-      leftAvatar: stream.hostAvatarUrl,
-      rightAvatar: rightAvatarUrl,
-      rightUserId: opponent?.id,
-    };
+    const pkApi = (
+      window as unknown as {
+        PulTokPkControl?: {
+          startPk?: (
+            roomId: string,
+            opts: Record<string, unknown>
+          ) => PkBattleState;
+        };
+      }
+    ).PulTokPkControl;
+
+    const nextPk: PkBattleState = pkApi?.startPk
+      ? pkApi.startPk(stream.id, {
+          mode: 'video',
+          startedAtMs: startMs,
+          durationSec: LIVE_PK_DURATION_SEC,
+          leftName: stream.hostName,
+          rightName: rightDefaultName,
+          leftAvatar: stream.hostAvatarUrl,
+          rightAvatar: rightAvatarUrl,
+          rightUserId: opponent?.id,
+        })
+      : {
+          active: true,
+          mode: 'video',
+          startedAtMs: startMs,
+          durationSec: LIVE_PK_DURATION_SEC,
+          seat1Score: 0,
+          seat2Score: 0,
+          leftName: stream.hostName,
+          rightName: rightDefaultName,
+          leftAvatar: stream.hostAvatarUrl,
+          rightAvatar: rightAvatarUrl,
+          rightUserId: opponent?.id,
+        };
 
     setPkState(nextPk);
     setSelectedGiftTargetId('red');
@@ -1891,18 +1997,54 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
     );
   };
 
-  const remainingSeats = [
-    { id: 's3', label: '3-cü yer', avatar: ASSETS.vipAvatar, active: true },
-    { id: 's4', label: '4-cü yer', avatar: '', active: false },
-    { id: 's5', label: '5-ci yer', avatar: '', active: false },
-    { id: 's6', label: '6-cı yer', avatar: '', active: false },
-    { id: 's7', label: '7-ci yer', avatar: '', active: false },
-    { id: 's8', label: '8-ci yer', avatar: '', active: false },
-    { id: 's9', label: '9-cu yer', avatar: '', active: false },
-  ];
+  const handleTogglePalaceSeat = (seatNum: number) => {
+    const palaceApi = (
+      window as unknown as {
+        PulTokPalaceSeats?: {
+          sitInSeat?: (seats: typeof palaceSeats, num: number, user: { id: string; fullName: string; avatarUrl: string; isCameraOn: boolean }) => typeof palaceSeats;
+          toggleMic?: (seats: typeof palaceSeats, uid: string) => typeof palaceSeats;
+          toggleCamera?: (seats: typeof palaceSeats, uid: string) => typeof palaceSeats;
+        };
+      }
+    ).PulTokPalaceSeats;
+
+    setPalaceSeats((prev) => {
+      const target = prev.find((s) => s.seatNumber === seatNum);
+      if (target?.occupantId === currentUser.id) {
+        return prev.map((s) =>
+          s.seatNumber === seatNum
+            ? { ...s, occupantId: null, occupantName: '', occupantAvatarUrl: '', isMuted: true, isCameraOn: false }
+            : s
+        );
+      }
+      if (target && target.occupantId) return prev;
+      if (palaceApi?.sitInSeat) {
+        return palaceApi.sitInSeat(prev, seatNum, {
+          id: currentUser.id,
+          fullName: currentUser.fullName,
+          avatarUrl: currentUser.avatarUrl,
+          isCameraOn: cameraOn,
+        });
+      }
+      return prev.map((s) => {
+        if (s.occupantId === currentUser.id) {
+          return { ...s, occupantId: null, occupantName: '', occupantAvatarUrl: '', isMuted: true, isCameraOn: false };
+        }
+        if (s.seatNumber === seatNum) {
+          return { ...s, occupantId: currentUser.id, occupantName: currentUser.fullName, occupantAvatarUrl: currentUser.avatarUrl, isMuted: false, isCameraOn: cameraOn };
+        }
+        return s;
+      });
+    });
+  };
+
+  const myPalaceSeat = palaceSeats.find((s) => s.occupantId === currentUser.id) || null;
+  const hostCountryFlag = (
+    window as unknown as { PulTokLiveTools?: { getCountryFlag?: (c?: string) => string } }
+  ).PulTokLiveTools?.getCountryFlag?.('AZ') || '🇦🇿';
 
   return (
-    <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#090D18] text-white overflow-hidden flex flex-col">
+    <div className="fixed inset-0 z-50 h-[var(--app-height,100dvh)] w-full bg-[#090D18] text-white overflow-hidden flex flex-col">
       {/* Normal Full-Screen Video Stage (only when PK is NOT active) */}
       {!pkState?.active && (
         <div className="absolute inset-0 z-0">
@@ -1923,8 +2065,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
               className="w-8 h-8 rounded-full object-cover border border-rose-400 shrink-0"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] sm:text-xs font-bold text-white truncate">
-                {stream.hostName}
+              <p className="text-[11px] sm:text-xs font-bold text-white truncate flex items-center gap-1">
+                <span className="truncate">{stream.hostName}</span>
+                <span className="shrink-0">{hostCountryFlag}</span>
               </p>
               <div className="flex items-center gap-1 text-[10px] text-slate-200 tabular-nums">
                 <span className="inline-flex items-center gap-0.5 text-rose-400 font-extrabold">
@@ -2042,6 +2185,36 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>Dəvət Et</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setIsGameHubOpen(true)}
+            className="min-h-[32px] px-2.5 rounded-full bg-violet-600/45 hover:bg-violet-600/65 border border-violet-300/40 text-amber-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Oyun</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsQuizOpen(true)}
+            className="min-h-[32px] px-2.5 rounded-full bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <Award className="w-3.5 h-3.5 shrink-0" />
+            <span>Viktorina</span>
+          </button>
+
+          {onReportUser && (
+            <button
+              type="button"
+              onClick={() => setIsReportLiveOpen(true)}
+              aria-label="Şikayət et"
+              className="min-h-[32px] px-2.5 rounded-full bg-rose-500/25 hover:bg-rose-500/45 border border-rose-400/45 text-rose-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Flag className="w-3.5 h-3.5 shrink-0" />
+              <span>Şikayət et</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -2184,30 +2357,91 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             </div>
           </div>
 
-          {/* Remaining Seats Strip Below 2 HD Video Windows */}
-          <div className="max-w-4xl mx-auto flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-black/45 border border-white/12 backdrop-blur-md">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200 shrink-0">
-              <Users className="w-3.5 h-3.5" />
-              <span>Oturacaqlar</span>
-            </div>
-            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
-              {remainingSeats.map((s) => (
-                <div key={s.id} className="flex items-center gap-1.5 shrink-0">
-                  <div className="w-7 h-7 rounded-full border border-white/25 bg-white/10 overflow-hidden flex items-center justify-center">
-                    {s.avatar ? (
-                      <img
-                        src={s.avatar}
-                        alt={s.label}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Plus className="w-3 h-3 text-amber-200" />
-                    )}
-                  </div>
-                  <span className="text-[10px] text-slate-300">{s.label}</span>
+          {/* Interactive 8-Seat Video/Voice Grid Below PK Panels */}
+          <div className="max-w-4xl mx-auto px-3 py-2 rounded-2xl bg-black/50 border border-amber-400/25 backdrop-blur-md space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5" />
+                <span>8 Nəfərlik Oturacaqlar</span>
+              </div>
+              {myPalaceSeat && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPalaceSeats((prev) =>
+                        prev.map((s) =>
+                          s.occupantId === currentUser.id
+                            ? { ...s, isMuted: !s.isMuted }
+                            : s
+                        )
+                      )
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-white/10 text-[10px] font-bold cursor-pointer"
+                  >
+                    {myPalaceSeat.isMuted ? '🔇 Mik Aç' : '🎙️ Mik Bağla'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPalaceSeats((prev) =>
+                        prev.map((s) =>
+                          s.occupantId === currentUser.id
+                            ? { ...s, isCameraOn: !s.isCameraOn }
+                            : s
+                        )
+                      )
+                    }
+                    className="px-2 py-0.5 rounded-lg bg-white/10 text-[10px] font-bold cursor-pointer"
+                  >
+                    {myPalaceSeat.isCameraOn ? '📷 Kam Bağla' : '📷 Kam Aç'}
+                  </button>
                 </div>
-              ))}
+              )}
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+              {palaceSeats.map((s) => {
+                const isMine = s.occupantId === currentUser.id;
+                return (
+                  <button
+                    key={s.seatNumber}
+                    type="button"
+                    onClick={() => handleTogglePalaceSeat(s.seatNumber)}
+                    className={`flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                      s.occupantId
+                        ? isMine
+                          ? 'bg-amber-400/20 border-amber-300/60'
+                          : 'bg-white/10 border-white/20'
+                        : 'bg-black/30 border-dashed border-white/15 hover:border-amber-300/50'
+                    }`}
+                  >
+                    <div className="relative w-8 h-8 rounded-full border border-white/25 bg-white/10 overflow-hidden flex items-center justify-center">
+                      {s.occupantAvatarUrl ? (
+                        <img
+                          src={s.occupantAvatarUrl}
+                          alt={s.occupantName || `${s.seatNumber}-ci yer`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5 text-amber-200" />
+                      )}
+                      {s.occupantId && (
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] ${
+                            s.isMuted ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {s.isMuted ? '🔇' : '🎙️'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-slate-200 truncate max-w-full">
+                      {s.occupantName ? s.occupantName.split(' ')[0] : `${s.seatNumber}-ci`}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -2243,9 +2477,27 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
           ))}
         </div>
 
-        {/* Floating Chat Stream (Bottom-Left) */}
+        {/* Floating Chat Stream (Bottom-Left) with Translation */}
+        <div className="pointer-events-auto flex items-center gap-2 px-1">
+          <label className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200 bg-black/50 px-2 py-0.5 rounded-full border border-white/15">
+            <Globe className="w-3 h-3 text-sky-300" />
+            <select
+              value={translateLang}
+              onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+              aria-label="Canlı tərcümə dili"
+              className="bg-transparent text-[10px] text-white focus:outline-none cursor-pointer"
+            >
+              <option value="az" className="bg-slate-900">AZ</option>
+              <option value="tr" className="bg-slate-900">TR</option>
+              <option value="en" className="bg-slate-900">EN</option>
+              <option value="ru" className="bg-slate-900">RU</option>
+            </select>
+          </label>
+        </div>
+
         <div
-          className="w-[78%] max-w-sm max-h-40 sm:max-h-48 overflow-y-auto no-scrollbar space-y-1.5 pr-2"
+          ref={chatContainerRef}
+          className="pointer-events-auto w-[82%] max-w-sm max-h-40 sm:max-h-48 overflow-y-auto overscroll-contain no-scrollbar space-y-1.5 pr-2"
           style={{
             maskImage: 'linear-gradient(to bottom, transparent 0%, black 24%, black 100%)',
             WebkitMaskImage:
@@ -2271,15 +2523,44 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                   <span>{m.text}</span>
                 </p>
               ) : (
-                <p className="leading-snug">
-                  <span className="font-bold text-amber-300 mr-1.5">
-                    {m.senderName}:
-                  </span>
-                  <span>
-                    {m.giftEmoji ? `${m.giftEmoji} ` : ''}
-                    {m.text}
-                  </span>
-                </p>
+                <div className="space-y-1">
+                  <div className="flex items-start justify-between gap-1.5">
+                    <p className="leading-snug">
+                      <span className="font-bold text-amber-300 mr-1.5">
+                        {m.senderName}:
+                      </span>
+                      <span>
+                        {m.giftEmoji ? `${m.giftEmoji} ` : ''}
+                        {m.text}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const lt = (
+                          window as unknown as {
+                            PulTokLiveTools?: {
+                              translateText?: (t: string, l: string) => Promise<string>;
+                            };
+                          }
+                        ).PulTokLiveTools;
+                        if (!lt?.translateText) return;
+                        const tr = await lt.translateText(m.text, translateLang);
+                        setTranslatedLiveMsgs((prev) => ({ ...prev, [m.id]: tr }));
+                      }}
+                      title="Tərcümə et"
+                      aria-label="Şərhi tərcümə et"
+                      className="shrink-0 p-0.5 text-sky-300/85 hover:text-sky-200 cursor-pointer"
+                    >
+                      <Globe className="w-3 h-3" />
+                    </button>
+                  </div>
+                  {translatedLiveMsgs[m.id] && (
+                    <p className="text-[11px] text-amber-200/90 italic">
+                      🌐 {translatedLiveMsgs[m.id]}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -2692,6 +2973,31 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      <GameHubModal
+        isOpen={isGameHubOpen}
+        roomId={stream.id}
+        currentUserName={currentUser.fullName}
+        onClose={() => setIsGameHubOpen(false)}
+        onSyncRoomMessage={(txt) => onSendMessage(stream.id, txt)}
+      />
+
+      <QuizModal
+        isOpen={isQuizOpen}
+        userId={currentUser.id}
+        onClose={() => setIsQuizOpen(false)}
+        onRewardClaimed={onQuizRewardClaimed}
+      />
+
+      {onReportUser && (
+        <ReportUserModal
+          isOpen={isReportLiveOpen}
+          targetUserId={stream.hostId}
+          targetUserName={stream.hostName}
+          onClose={() => setIsReportLiveOpen(false)}
+          onSubmitReport={onReportUser}
+        />
       )}
     </div>
   );

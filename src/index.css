@@ -3,6 +3,7 @@
 
 @layer base {
   :root {
+    --app-height: 100dvh;
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -24,6 +25,8 @@
     max-width: 100%;
     min-height: 100dvh;
     overflow-x: clip;
+    overflow-y: auto;
+    touch-action: pan-y;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
   }

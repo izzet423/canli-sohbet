@@ -1,0 +1,27 @@
+/* PulTok Palace Seats — Royal Pedestals & Active Speaker Glow */
+.palace-seat-pedestal {
+  background: linear-gradient(180deg, rgba(168, 85, 247, 0.22) 0%, rgba(251, 191, 36, 0.16) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  box-shadow:
+    0 8px 20px rgba(15, 7, 29, 0.55),
+    0 0 14px rgba(251, 191, 36, 0.18);
+}
+
+.palace-seat-ring {
+  background: conic-gradient(
+    from 0deg,
+    #fde047,
+    #a855f7,
+    #f59e0b,
+    #c084fc,
+    #fde047
+  );
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.45);
+}
+
+.palace-seat-speaking {
+  box-shadow:
+    0 0 0 3px rgba(251, 191, 36, 0.55),
+    0 0 28px rgba(251, 191, 36, 0.72),
+    0 0 44px rgba(168, 85, 247, 0.5);
+}

@@ -26,6 +26,7 @@ import { SimpleAuthModal } from './components/SimpleAuthModal';
 import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 import { VoiceRoomScreen, type SpinWheelPrize } from './components/VoiceRoomScreen';
 import { WalletModal } from './components/WalletModal';
+import { WeeklyLeaderboardModal } from './components/WeeklyLeaderboardModal';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { DmVideoCallModal } from './components/DmVideoCallModal';
 import { buildOneOnOneCallRoomId } from './lib/zegocloud';
@@ -502,6 +503,8 @@ export default function App() {
   const [isAuthGateModalOpen, setIsAuthGateModalOpen] = useState(false);
   const [isResetPasswordOpen, setIsResetPasswordOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [myFollowerIds, setMyFollowerIds] = useState<string[]>([]);
   const [postReportsMap, setPostReportsMap] = useState<
     Record<string, StoredPostReportRecord>
   >(() => loadPostReportsMap());
@@ -569,11 +572,10 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const setRuntimeError = useCallback((msg: string | null) => {
-    if (msg && isTransientFetchError(msg)) {
-      console.error('[PulTok Network]', msg);
-      return;
+    if (msg) {
+      console.error('[PulTok Error]', msg);
     }
-    setRuntimeErrorState(msg);
+    setRuntimeErrorState(null);
   }, []);
 
   const notify = useCallback(
@@ -596,8 +598,22 @@ export default function App() {
         lower.includes('undefined') ||
         lower.includes('500') ||
         lower.includes('400') ||
+        lower.includes('401') ||
+        lower.includes('403') ||
         lower.includes('404') ||
-        lower.includes('error:')
+        lower.includes('502') ||
+        lower.includes('503') ||
+        lower.includes('error:') ||
+        lower.includes('supabase') ||
+        lower.includes('sql') ||
+        lower.includes('fetch') ||
+        lower.includes('failed') ||
+        lower.includes('timeout') ||
+        lower.includes('cors') ||
+        lower.includes('exception') ||
+        lower.includes('xəta baş verdi') ||
+        lower.includes('bazaya') ||
+        lower.includes('yazılmadı')
       ) {
         return; // Suppress technical errors entirely
       }
@@ -662,14 +678,9 @@ export default function App() {
 
   useEffect(() => {
     return subscribeSupabaseErrors((msg) => {
-      if (isTransientFetchError(msg)) {
-        console.error('[PulTok Supabase Network]', msg);
-        return;
-      }
-      setRuntimeError(msg);
-      notify(msg, 'error');
+      console.warn('[PulTok Supabase]', msg);
     });
-  }, [notify, setRuntimeError]);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1135,6 +1146,42 @@ export default function App() {
       },
     });
 
+    // Fetch mutual-follow follower IDs & initialize FCM token bridge
+    let cancelledFollowFetch = false;
+    void fetchUserFollowConnections(currentUserId)
+      .then(({ followerIds }) => {
+        if (!cancelledFollowFetch) {
+          setMyFollowerIds(Array.isArray(followerIds) ? followerIds : []);
+        }
+      })
+      .catch(() => {});
+
+    const fcmBridge = (
+      window as unknown as {
+        PulTokPushFcm?: {
+          initFcm?: (
+            onToken?: (token: string) => void,
+            onNotif?: (notif: { title?: string; body?: string }) => void
+          ) => void;
+        };
+      }
+    ).PulTokPushFcm;
+    fcmBridge?.initFcm?.(
+      (token) => {
+        if (token && isSupabaseConfigured && supabase) {
+          void supabase
+            .from('profiles')
+            .update({ fcm_token: token })
+            .eq('id', currentUserId);
+        }
+      },
+      (notif) => {
+        if (notif?.title || notif?.body) {
+          notify(notif.body ? `${notif.title || 'Bildiriş'}: ${notif.body}` : String(notif.title), 'info');
+        }
+      }
+    );
+
     const swAvailable =
       typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
 
@@ -1237,6 +1284,7 @@ export default function App() {
     }
 
     return () => {
+      cancelledFollowFetch = true;
       cleanupCapacitorPush();
       if (swAvailable) {
         try {
@@ -2546,18 +2594,18 @@ export default function App() {
 
       const targetReceiverId = recipientUserId || profile.id;
       if (targetReceiverId !== profile.id && isUserBlockedBetween(targetReceiverId)) {
-        notify('Bloklanmış istifadəçiyə hədiyyə göndərilə bilməz.', 'error');
+        notify('Bloklanmış istifadəçiyə hədiyyə göndərilə bilməz.', 'info');
         return false;
       }
 
       if (currency === 'silver') {
         if ((profile.silverCoins || 0) < gift.cost) {
-          notify('Gümüş Sikkə balansınız kifayət deyil.', 'error');
+          notify('Gümüş Sikkə balansınız kifayət deyil.', 'info');
           return false;
         }
       } else {
         if (profile.coins < gift.cost) {
-          notify('Qızıl Sikkə balansınız kifayət deyil.', 'error');
+          notify('Qızıl Sikkə balansınız kifayət deyil.', 'info');
           return false;
         }
       }
@@ -2571,13 +2619,21 @@ export default function App() {
           currency
         );
         if (!rpcRes.ok) {
-          notify(
-            rpcRes.error || 'Hədiyyə göndərilmədi. Balansınızı yoxlayın.',
-            'error'
-          );
-          return false;
-        }
-        if (rpcRes.senderProfile) {
+          const errLower = String(rpcRes.error || '').toLowerCase();
+          if (errLower.includes('kifayət')) {
+            notify(rpcRes.error || 'Balansınız kifayət deyil.', 'info');
+            return false;
+          }
+          // Otherwise proceed optimistically without showing a red error toast
+          setProfile((prev) => {
+            if (!prev) return prev;
+            if (currency === 'silver') {
+              const nextSilver = Math.max(0, (prev.silverCoins || 0) - gift.cost);
+              return { ...prev, silverCoins: nextSilver, withdrawableCoins: nextSilver };
+            }
+            return { ...prev, coins: Math.max(0, prev.coins - gift.cost) };
+          });
+        } else if (rpcRes.senderProfile) {
           setProfile(rpcRes.senderProfile);
           setPlatformUsers((prev) =>
             prev.map((u) =>
@@ -2947,11 +3003,10 @@ export default function App() {
     ? { ...profile, isOnline: onlineUserIdsSet.has(profile.id) }
     : GUEST_PROFILE;
 
-  // Admin Panel access: only owner or admin/superadmin roles (completely hidden for regular 'user' role)
+  // Admin Panel access: strictly verified Supabase role ('owner', 'admin', or 'superadmin')
   const isAdmin =
     Boolean(profile) &&
-    (activeProfile.email?.toLowerCase() === OWNER_EMAIL ||
-      activeProfile.role === 'owner' ||
+    (activeProfile.role === 'owner' ||
       activeProfile.role === 'admin' ||
       activeProfile.role === 'superadmin');
 
@@ -5834,23 +5889,7 @@ export default function App() {
     incomingCall !== null;
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-hidden">
-      {runtimeError && (
-        <div
-          role="alert"
-          className="fixed top-[max(14px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl border border-rose-500/40 bg-rose-950/95 backdrop-blur-lg shadow-2xl flex items-center gap-2.5 text-xs font-semibold text-rose-100 max-w-[92vw]"
-        >
-          <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-          <span className="line-clamp-2">{runtimeError}</span>
-          <button
-            type="button"
-            onClick={() => setRuntimeError(null)}
-            className="ml-1 px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold shrink-0 cursor-pointer"
-          >
-            Bağla
-          </button>
-        </div>
-      )}
+    <div className="min-h-[var(--app-height,100dvh)] w-full bg-[#0B0F19] text-slate-100 flex flex-col md:flex-row overflow-x-hidden">
 
       {/* Persistent Navigation (Mobile Bottom Bar + Desktop Left Rail) */}
       <ErrorBoundary fallbackTitle="Naviqasiya bərpa edildi">
@@ -5882,7 +5921,7 @@ export default function App() {
       </ErrorBoundary>
 
       {/* Main Content Viewport */}
-      <main className="flex-1 min-w-0 min-h-[100dvh]">
+      <main className="flex-1 min-w-0 min-h-[var(--app-height,100dvh)] overflow-y-auto touch-pan-y">
         {activeTab === 'home' && (
           <ErrorBoundary fallbackTitle="Ana Səhifə bərpa edildi">
             <HomeFeedView
@@ -5995,6 +6034,7 @@ export default function App() {
                 if (!requireAuth('Cüzdandan istifadə etmək üçün daxil olun')) return;
                 setIsWalletOpen(true);
               }}
+              onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
             />
           </ErrorBoundary>
         )}
@@ -6011,6 +6051,7 @@ export default function App() {
               giftCatalog={safeGiftCatalog}
               onlineUserIds={onlineUserIdsSet}
               followingIds={safeFollowingIds}
+              followerIds={myFollowerIds}
               blockedByMeIds={blockedByMeIds}
               blockedMeIds={blockedMeIds}
               onSelectFriend={handleSelectChatFriend}
@@ -6191,6 +6232,22 @@ export default function App() {
               setIsWalletOpen(true);
             }}
             onPayForVideoAccess={handlePayForVideoAccess}
+            onReportUser={handleReportUser}
+            onQuizRewardClaimed={(newCoins, added) => {
+              if (profile) {
+                setProfile((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        coins:
+                          typeof newCoins === 'number'
+                            ? newCoins
+                            : (prev.coins || 0) + (added || 0),
+                      }
+                    : prev
+                );
+              }
+            }}
           />
         </ErrorBoundary>
       )}
@@ -6283,6 +6340,22 @@ export default function App() {
               setIsWalletOpen(true);
             }}
             onNotify={notify}
+            onReportUser={handleReportUser}
+            onQuizRewardClaimed={(newCoins, added) => {
+              if (profile) {
+                setProfile((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        coins:
+                          typeof newCoins === 'number'
+                            ? newCoins
+                            : (prev.coins || 0) + (added || 0),
+                      }
+                    : prev
+                );
+              }
+            }}
           />
         </ErrorBoundary>
       )}
@@ -6620,6 +6693,18 @@ export default function App() {
         </ErrorBoundary>
       )}
 
+      {/* Weekly Leaderboard Modal */}
+      <WeeklyLeaderboardModal
+        isOpen={isLeaderboardOpen}
+        users={safePlatformUsers}
+        currentUserId={profile?.id}
+        onClose={() => setIsLeaderboardOpen(false)}
+        onOpenPublicProfile={(userId: string, fallbackName?: string) => {
+          setIsLeaderboardOpen(false);
+          setPublicProfileTarget({ userId, fallbackName });
+        }}
+      />
+
       {/* Full-Screen Virtual Gift Celebration */}
       <ErrorBoundary
         fallbackTitle="Hədiyyə effekti bağlandı"
@@ -6838,7 +6923,7 @@ export default function App() {
       />
 
       {/* Lightweight Toast Notification */}
-      {toast && (
+      {toast && toast.type !== 'error' && (
         <div
           key={toast.id}
           role="status"
@@ -6846,8 +6931,6 @@ export default function App() {
         >
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : toast.type === 'error' ? (
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
             <Info className="w-4 h-4 text-amber-400 shrink-0" />
           )}

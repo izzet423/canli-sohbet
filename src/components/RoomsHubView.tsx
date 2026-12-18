@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, Mic, Plus, Radio, Users, Video } from 'lucide-react';
+import { Eye, Mic, Plus, Radio, Trophy, Users, Video } from 'lucide-react';
 import type { LiveStreamRoom, VoiceRoom } from '../types/pultok';
 
 interface RoomsHubViewProps {
@@ -14,6 +14,7 @@ interface RoomsHubViewProps {
   onOpenCreateVoiceRoom: () => void;
   onOpenCreateLiveStream: () => void;
   onOpenWallet: () => void;
+  onOpenLeaderboard?: () => void;
 }
 
 export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
@@ -28,6 +29,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   onOpenCreateVoiceRoom,
   onOpenCreateLiveStream,
   onOpenWallet,
+  onOpenLeaderboard,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'voice' | 'live'>('voice');
   const safeVoiceRooms = Array.isArray(voiceRooms) ? voiceRooms : [];
@@ -38,12 +40,23 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
       {/* Sticky Compact Header + 2-Tab Segmented Switch */}
       <header className="sticky top-0 z-20 bg-[#0B0F19]/92 backdrop-blur-lg border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
         <div className="max-w-5xl mx-auto space-y-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
             <h1 className="font-display text-xl font-extrabold text-white tracking-tight">
               Otaqlar
             </h1>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+              {onOpenLeaderboard && (
+                <button
+                  type="button"
+                  onClick={onOpenLeaderboard}
+                  className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-gradient-to-r from-amber-500/20 to-purple-500/20 border border-amber-400/40 text-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110 transition whitespace-nowrap"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Liderlər</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={

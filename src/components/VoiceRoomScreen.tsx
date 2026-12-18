@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   Ban,
   Camera,
   CameraOff,
@@ -10,7 +11,9 @@ import {
   Dices,
   Flag,
   Flame,
+  Gamepad2,
   Gift,
+  Globe,
   Mic,
   MicOff,
   Music2,
@@ -57,6 +60,8 @@ import { GiftDrawerSheet, type GiftCurrencyType, type GiftRecipientOption } from
 import { LuxuryGiftIcon3D } from './LuxuryGiftIcon3D';
 import { PkArenaHud, type PkComboBannerState } from './PkArenaHud';
 import { PkResultModal, type PkResultBannerState } from './PkResultModal';
+import { ReportUserModal } from './ReportUserModal';
+import { GameHubModal, QuizModal } from './RoomExtrasModals';
 import { SimulatedCameraFeed } from './SimulatedCameraFeed';
 
 interface ThemePaletteConfig {
@@ -329,6 +334,14 @@ interface VoiceRoomScreenProps {
   }) => void;
   onOpenWallet: () => void;
   onPayForVideoAccess?: (cost?: number) => Promise<boolean> | boolean;
+  onReportUser?: (payload: {
+    reportedUserId: string;
+    reportedUserName: string;
+    reportedUserUsername?: string;
+    reason: string;
+    details?: string;
+  }) => void;
+  onQuizRewardClaimed?: (newCoins?: number, added?: number) => void;
 }
 
 export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
@@ -355,6 +368,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   onRemoteGiftReceived,
   onOpenWallet,
   onPayForVideoAccess,
+  onReportUser,
+  onQuizRewardClaimed,
 }) => {
   const [chatInput, setChatInput] = useState('');
   const [isEmojiOpen, setIsEmojiOpen] = useState(false);
@@ -427,6 +442,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   const [chestSeconds, setChestSeconds] = useState(0);
   const [chestJustClaimed, setChestJustClaimed] = useState(false);
 
+  const [isGameHubOpen, setIsGameHubOpen] = useState(false);
+  const [isQuizOpen, setIsQuizOpen] = useState(false);
+  const [isReportRoomOpen, setIsReportRoomOpen] = useState(false);
+  const [translatedRoomMsgs, setTranslatedRoomMsgs] = useState<Record<string, string>>({});
+  const [translateLang, setTranslateLang] = useState<'az' | 'tr' | 'en' | 'ru'>('az');
+
+  const chatContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasScrolledInitRef = useRef(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const stardustCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -686,15 +709,24 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         ? seat2Label
         : 'Bərabərlik!';
     const endedAt = Date.now();
-    const endedPk: PkBattleState = {
-      ...pkState,
-      active: false,
-      seat1Score: s1,
-      seat2Score: s2,
-      winnerSide,
-      winnerName,
-      endedAtMs: endedAt,
-    };
+    const pkApi = (
+      window as unknown as {
+        PulTokPkControl?: {
+          endPk?: (roomId: string, state: PkBattleState, scores?: { s1: number; s2: number }) => PkBattleState;
+        };
+      }
+    ).PulTokPkControl;
+    const endedPk: PkBattleState = pkApi?.endPk
+      ? pkApi.endPk(room.id, pkState, { s1, s2 })
+      : {
+          ...pkState,
+          active: false,
+          seat1Score: s1,
+          seat2Score: s2,
+          winnerSide,
+          winnerName,
+          endedAtMs: endedAt,
+        };
 
     setPkState(endedPk);
     setPkComboBanner(null);
@@ -1153,7 +1185,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
   }, [room?.messages, dbRoomMessages]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = chatContainerRef.current;
+    if (!container) return;
+    const dist = container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (!hasScrolledInitRef.current || dist <= 120) {
+      hasScrolledInitRef.current = true;
+      window.requestAnimationFrame(() => {
+        if (chatContainerRef.current) {
+          chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+        }
+      });
+    }
   }, [combinedMessages.length]);
 
   // 20s Free Seat Camera Countdown Timer (turns off camera and shows paywall when expired)
@@ -1314,18 +1356,39 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       isCameraOn || Boolean(seat1?.isCameraOn || seat2?.isCameraOn);
     const mode: 'voice' | 'video' = hasVideoParticipant ? 'video' : 'voice';
 
-    const nextPk: PkBattleState = {
-      active: true,
-      mode,
-      startedAtMs: startMs,
-      durationSec: PK_DURATION_SEC,
-      seat1Score: 0,
-      seat2Score: 0,
-      leftName: seat1?.occupantName || room.ownerName || '1-ci Yer',
-      rightName: seat2?.occupantName || '2-ci Yer',
-      leftAvatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
-      rightAvatar: seat2?.occupantAvatarUrl || '',
-    };
+    const pkApi = (
+      window as unknown as {
+        PulTokPkControl?: {
+          startPk?: (
+            roomId: string,
+            opts: Record<string, unknown>
+          ) => PkBattleState;
+        };
+      }
+    ).PulTokPkControl;
+
+    const nextPk: PkBattleState = pkApi?.startPk
+      ? pkApi.startPk(room.id, {
+          mode,
+          startedAtMs: startMs,
+          durationSec: PK_DURATION_SEC,
+          leftName: seat1?.occupantName || room.ownerName || '1-ci Yer',
+          rightName: seat2?.occupantName || '2-ci Yer',
+          leftAvatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+          rightAvatar: seat2?.occupantAvatarUrl || '',
+        })
+      : {
+          active: true,
+          mode,
+          startedAtMs: startMs,
+          durationSec: PK_DURATION_SEC,
+          seat1Score: 0,
+          seat2Score: 0,
+          leftName: seat1?.occupantName || room.ownerName || '1-ci Yer',
+          rightName: seat2?.occupantName || '2-ci Yer',
+          leftAvatar: seat1?.occupantAvatarUrl || room.ownerAvatarUrl,
+          rightAvatar: seat2?.occupantAvatarUrl || '',
+        };
 
     setPkState(nextPk);
     setSelectedGiftTargetId('red');
@@ -1769,7 +1832,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
       onClick={() => {
         if (audioBlocked) unlockRemoteAudio();
       }}
-      className="fixed inset-0 z-50 h-[100dvh] w-full bg-[#06040C] text-white flex flex-col overflow-hidden select-none"
+      className="fixed inset-0 z-50 h-[var(--app-height,100dvh)] w-full bg-[#06040C] palace-stage-bg text-white flex flex-col overflow-hidden select-none"
     >
       {/* Hidden 24/7 Online Music Audio Element */}
       <audio
@@ -1970,6 +2033,36 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
               >
                 <Swords className="w-3.5 h-3.5" />
                 <span>PK Başlat</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsGameHubOpen(true)}
+              className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-violet-500/25 hover:bg-violet-500/40 border border-violet-300/35 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Gamepad2 className="w-3.5 h-3.5" />
+              <span>Oyun</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsQuizOpen(true)}
+              className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/40 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Viktorina</span>
+            </button>
+
+            {onReportUser && (
+              <button
+                type="button"
+                onClick={() => setIsReportRoomOpen(true)}
+                aria-label="Şikayət et"
+                className="min-h-[32px] sm:min-h-[36px] px-2.5 rounded-full bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/35 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>Şikayət et</span>
               </button>
             )}
 
@@ -2845,9 +2938,29 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 
         {/* RIGHT / BOTTOM SECTION: Transparent Glass Chat + Emoji Panel + Controls */}
         <div className="lg:col-span-5 flex-1 min-h-0 flex flex-col lg:rounded-3xl lg:border lg:border-white/12 lg:bg-black/25 lg:backdrop-blur-xl overflow-hidden">
+          <div className="px-3.5 lg:px-4 pt-1.5 flex items-center justify-between text-[10px] text-amber-200/80 shrink-0">
+            <span>Otaq Söhbəti</span>
+            <label className="inline-flex items-center gap-1">
+              <Globe className="w-3 h-3 text-amber-300" />
+              <select
+                value={translateLang}
+                onChange={(e) => setTranslateLang(e.target.value as 'az' | 'tr' | 'en' | 'ru')}
+                aria-label="Otaq tərcümə dili"
+                className="bg-black/50 border border-white/15 rounded px-1 py-0.5 text-[10px] text-white focus:outline-none cursor-pointer"
+              >
+                <option value="az">AZ</option>
+                <option value="tr">TR</option>
+                <option value="en">EN</option>
+                <option value="ru">RU</option>
+              </select>
+            </label>
+          </div>
           {/* Open Transparent Glass Live Chat */}
-          <section className="flex-1 min-h-0 px-3.5 lg:px-4 pt-2 pb-2 flex flex-col overflow-hidden">
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1 no-scrollbar">
+          <section className="flex-1 min-h-0 px-3.5 lg:px-4 pt-1.5 pb-2 flex flex-col overflow-hidden">
+            <div
+              ref={chatContainerRef}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2 pr-1 no-scrollbar"
+            >
               {combinedMessages.map((msg) => (
                 <div
                   key={msg.id}
@@ -2867,15 +2980,44 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                       <span>{msg.text}</span>
                     </p>
                   ) : (
-                    <p className="leading-relaxed">
-                      <span className="font-bold text-amber-300 mr-1.5">
-                        {msg.senderName}:
-                      </span>
-                      <span>
-                        {msg.giftEmoji ? `${msg.giftEmoji} ` : ''}
-                        {msg.text}
-                      </span>
-                    </p>
+                    <div className="space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="leading-relaxed">
+                          <span className="font-bold text-amber-300 mr-1.5">
+                            {msg.senderName}:
+                          </span>
+                          <span>
+                            {msg.giftEmoji ? `${msg.giftEmoji} ` : ''}
+                            {msg.text}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const lt = (
+                              window as unknown as {
+                                PulTokLiveTools?: {
+                                  translateText?: (t: string, l: string) => Promise<string>;
+                                };
+                              }
+                            ).PulTokLiveTools;
+                            if (!lt?.translateText) return;
+                            const tr = await lt.translateText(msg.text, translateLang);
+                            setTranslatedRoomMsgs((prev) => ({ ...prev, [msg.id]: tr }));
+                          }}
+                          title="Tərcümə et"
+                          aria-label="Mesajı tərcümə et"
+                          className="shrink-0 p-1 rounded-md hover:bg-white/10 text-sky-300/80 hover:text-sky-200 cursor-pointer"
+                        >
+                          <Globe className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {translatedRoomMsgs[msg.id] && (
+                        <p className="text-[11px] text-amber-200/90 italic border-t border-white/10 pt-1">
+                          🌐 {translatedRoomMsgs[msg.id]}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -3388,6 +3530,43 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Circular PiP Camera Overlay when Camera is Active */}
+      {isSeated && isCameraOn && localCameraStream && (
+        <div className="palace-pip-camera fixed right-4 bottom-24 z-40 pointer-events-auto">
+          <SeatCircularVideo
+            stream={localCameraStream}
+            label="Mənim Kameram"
+            mirrored={cameraFacing === 'user'}
+            shape="circle"
+          />
+        </div>
+      )}
+
+      <GameHubModal
+        isOpen={isGameHubOpen}
+        roomId={room.id}
+        currentUserName={currentUser.fullName}
+        onClose={() => setIsGameHubOpen(false)}
+        onSyncRoomMessage={(txt) => onSendMessage(room.id, txt)}
+      />
+
+      <QuizModal
+        isOpen={isQuizOpen}
+        userId={currentUser.id}
+        onClose={() => setIsQuizOpen(false)}
+        onRewardClaimed={onQuizRewardClaimed}
+      />
+
+      {onReportUser && (
+        <ReportUserModal
+          isOpen={isReportRoomOpen}
+          targetUserId={room.ownerId}
+          targetUserName={room.ownerName}
+          onClose={() => setIsReportRoomOpen(false)}
+          onSubmitReport={onReportUser}
+        />
       )}
     </div>
   );

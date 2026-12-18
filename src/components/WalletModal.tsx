@@ -88,7 +88,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       ? coinPackages
       : COIN_PACKAGES;
   const [activeTab, setActiveTab] = useState<'buy' | 'withdraw'>(initialTab);
-  const [buyMethod, setBuyMethod] = useState<'card_to_card' | 'm10'>('card_to_card');
+  const [buyMethod, setBuyMethod] = useState<'card_to_card' | 'm10' | 'global'>('card_to_card');
+  const [rewardedBusy, setRewardedBusy] = useState(false);
   const [selectedPackageId, setSelectedPackageId] = useState<string>(
     (activePackages[1] || activePackages[0]).id
   );
@@ -259,9 +260,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       return;
     }
 
-    const activeMethod: PaymentMethod = buyMethod === 'm10' ? 'm10' : 'bank_card';
+    const activeMethod: PaymentMethod =
+      buyMethod === 'm10'
+        ? 'm10'
+        : buyMethod === 'global'
+        ? 'binance'
+        : 'bank_card';
     const activeChannel: PaymentChannel =
-      buyMethod === 'm10' ? 'm10' : 'card_to_card';
+      buyMethod === 'm10'
+        ? 'm10'
+        : buyMethod === 'global'
+        ? 'usdt_crypto'
+        : 'card_to_card';
 
     const combinedNote = [rawFullName, senderNote.trim()]
       .filter(Boolean)
@@ -271,7 +281,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       packageItem: selectedPackage,
       method: activeMethod,
       paymentChannel: activeChannel,
-      region: 'az',
+      region: buyMethod === 'global' ? 'global' : 'az',
       transactionId: rawProof,
       receiptUrl: receiptUrl.trim(),
       senderNote: combinedNote,
@@ -578,12 +588,64 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </div>
               </div>
 
-              {/* 2. ONLY TWO SECURE METHODS: Kartdan-Karta Köçürmə & m10 ilə Ödəniş */}
+              {/* APK AdMob Rewarded Ad (only visible inside Android APK / WebView) */}
+              {typeof window !== 'undefined' &&
+                Boolean(
+                  (
+                    window as unknown as {
+                      __PULTOK_IN_APP__?: boolean;
+                      PulTokMonetization?: { isApkEnvironment?: () => boolean };
+                    }
+                  ).__PULTOK_IN_APP__ ||
+                    (
+                      window as unknown as {
+                        PulTokMonetization?: { isApkEnvironment?: () => boolean };
+                      }
+                    ).PulTokMonetization?.isApkEnvironment?.()
+                ) && (
+                  <div className="rounded-2xl border border-violet-400/35 bg-gradient-to-r from-violet-950/60 to-amber-950/40 p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-amber-200">
+                        🎬 Reklam İzlə &amp; Bonus Qazan (APK AdMob)
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        Mükafatlı video reklamı tamamlayın (təsdiq server tərəfindən edilir).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rewardedBusy}
+                      onClick={async () => {
+                        setRewardedBusy(true);
+                        try {
+                          const mon = (
+                            window as unknown as {
+                              PulTokMonetization?: {
+                                showRewardedAd?: () => Promise<{ ok: boolean }>;
+                              };
+                            }
+                          ).PulTokMonetization;
+                          const r = await mon?.showRewardedAd?.();
+                          if (r?.ok) {
+                            onNotify('Mükafatlı reklam tamamlandı! Sorğunuz göndərildi.', 'success');
+                          }
+                        } finally {
+                          setRewardedBusy(false);
+                        }
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold shrink-0 cursor-pointer"
+                    >
+                      {rewardedBusy ? 'Açılır...' : 'İzlə'}
+                    </button>
+                  </div>
+                )}
+
+              {/* 2. SECURE METHODS: Kartdan-Karta, m10, Qlobal (Lemon Squeezy / Kripto) */}
               <div className="space-y-2.5">
                 <h3 className="text-xs sm:text-sm font-bold text-white">
                   2. Ödəniş Üsulunu Seçin
                 </h3>
-                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-[#0A0F1D] border border-white/10">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#0A0F1D] border border-white/10">
                   <button
                     type="button"
                     onClick={() => {
@@ -592,14 +654,14 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       setBuyError('');
                       setBuySuccessMsg('');
                     }}
-                    className={`min-h-[44px] py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    className={`min-h-[44px] py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                       buyMethod === 'card_to_card'
                         ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-md'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <CreditCard className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Kartdan-Karta Köçürmə</span>
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Kart</span>
                   </button>
                   <button
                     type="button"
@@ -609,14 +671,31 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       setBuyError('');
                       setBuySuccessMsg('');
                     }}
-                    className={`min-h-[44px] py-2 px-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    className={`min-h-[44px] py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                       buyMethod === 'm10'
                         ? 'bg-emerald-400 text-slate-950 shadow-md'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <Smartphone className="w-4 h-4 shrink-0" />
-                    <span className="truncate">m10 ilə Ödəniş</span>
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">m10</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBuyMethod('global');
+                      setSenderProofInput('');
+                      setBuyError('');
+                      setBuySuccessMsg('');
+                    }}
+                    className={`min-h-[44px] py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                      buyMethod === 'global'
+                        ? 'bg-sky-400 text-slate-950 shadow-md'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Qlobal USD</span>
                   </button>
                 </div>
               </div>
@@ -663,7 +742,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       aşağıya daxil edin.
                     </p>
                   </div>
-                ) : (
+                ) : buyMethod === 'm10' ? (
                   <div className="rounded-2xl border border-emerald-400/35 bg-gradient-to-br from-emerald-950/45 via-[#0E1826] to-[#0A0F1D] p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -697,6 +776,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       </strong>{' '}
                       köçürün, daha sonra telefon nömrənizi və ya qəbz kodunu aşağıya
                       yazın.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-sky-400/35 bg-gradient-to-br from-sky-950/45 via-[#0E1826] to-[#0A0F1D] p-4 space-y-2.5">
+                    <p className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span>Qlobal Ödəniş (Lemon Squeezy / USD / USDT)</span>
+                    </p>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Beynəlxalq kart və ya USDT (TRC20) ilə{' '}
+                      <strong className="text-sky-300">
+                        ${(selectedPackage.aznPrice / 1.7).toFixed(2)} USD
+                      </strong>{' '}
+                      ödəniş çeki yükləyin. Balans yalnız server / Admin təsdiqindən sonra artırılır.
                     </p>
                   </div>
                 )}

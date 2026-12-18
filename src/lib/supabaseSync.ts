@@ -2627,9 +2627,59 @@ export async function syncSendGiftSecureRpc(
 
   const selectedCurrency: 'gold' | 'silver' = coinType === 'silver' ? 'silver' : 'gold';
 
-  // Fetch sender and receiver profiles directly from Supabase profiles table
+  // Primary: Tamper-proof Supabase RPC `send_gift` (60% platform, 40% receiver share)
+  try {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('send_gift', {
+      p_sender_id: cleanSenderId,
+      p_receiver_id: cleanReceiverId,
+      p_amount: cleanAmount,
+      p_coin_type: selectedCurrency,
+      p_gift_name: cleanGiftName,
+    });
+
+    if (!rpcErr && rpcData && typeof rpcData === 'object') {
+      const resObj = rpcData as Record<string, unknown>;
+      if (resObj.ok === false) {
+        return {
+          ok: false,
+          error: String(resObj.error || 'Balansınızda kifayət qədər sikkə yoxdur.'),
+        };
+      }
+      if (resObj.ok === true && selectedCurrency === 'gold') {
+        const ids =
+          cleanSenderId === cleanReceiverId
+            ? [cleanSenderId]
+            : [cleanSenderId, cleanReceiverId];
+        const { data: refreshedAfterRpc } = await supabase
+          .from('profiles')
+          .select('*')
+          .in('id', ids);
+
+        let senderProfile: UserProfile | undefined;
+        let receiverProfile: UserProfile | undefined;
+        if (Array.isArray(refreshedAfterRpc)) {
+          for (const r of refreshedAfterRpc) {
+            const mapped = mapProfileFromRow(r as Record<string, unknown>);
+            if (mapped.id === cleanSenderId) senderProfile = mapped;
+            if (mapped.id === cleanReceiverId) receiverProfile = mapped;
+          }
+        }
+        return { ok: true, senderProfile, receiverProfile };
+      }
+    }
+  } catch (rpcCatch) {
+    console.warn('[Supabase:rpc.send_gift fallback]', rpcCatch);
+  }
+
+  // Fallback: Fetch sender and receiver profiles directly from Supabase profiles table (check both id and user_id)
   let senderRow: Record<string, unknown> | undefined;
   let receiverRow: Record<string, unknown> | undefined;
+
+  const findMatchingProfileRow = (rows: unknown[], targetId: string) =>
+    rows.find((row) => {
+      const rec = row as Record<string, unknown>;
+      return String(rec?.id ?? '') === targetId || String(rec?.user_id ?? '') === targetId;
+    }) as Record<string, unknown> | undefined;
 
   try {
     const { data: profilesRows } = await supabase
@@ -2638,8 +2688,20 @@ export async function syncSendGiftSecureRpc(
       .in('id', [cleanSenderId, cleanReceiverId]);
 
     if (Array.isArray(profilesRows)) {
-      senderRow = profilesRows.find((p) => String(p.id) === cleanSenderId) as Record<string, unknown> | undefined;
-      receiverRow = profilesRows.find((p) => String(p.id) === cleanReceiverId) as Record<string, unknown> | undefined;
+      senderRow = findMatchingProfileRow(profilesRows, cleanSenderId);
+      receiverRow = findMatchingProfileRow(profilesRows, cleanReceiverId);
+    }
+
+    if (!senderRow || !receiverRow) {
+      const { data: userIdRows } = await supabase
+        .from('profiles')
+        .select('*')
+        .in('user_id', [cleanSenderId, cleanReceiverId]);
+
+      if (Array.isArray(userIdRows)) {
+        if (!senderRow) senderRow = findMatchingProfileRow(userIdRows, cleanSenderId);
+        if (!receiverRow) receiverRow = findMatchingProfileRow(userIdRows, cleanReceiverId);
+      }
     }
   } catch (err) {
     console.warn('[Supabase:profiles.fetch in syncSendGiftSecureRpc]', err);
@@ -2657,8 +2719,8 @@ export async function syncSendGiftSecureRpc(
     return { ok: false, error: 'Balansınızda kifayət qədər Gümüş Sikkə yoxdur.' };
   }
 
-  // Calculate receiver earnings (60% share)
-  const receiverShare = Math.round(cleanAmount * 0.6 * 100) / 100;
+  // Calculate receiver earnings (60% platform share, 40% receiver share)
+  const receiverShare = Math.round(cleanAmount * 0.4 * 100) / 100;
 
   // Calculate sender next balance
   const nextSenderCoins =
@@ -2666,44 +2728,55 @@ export async function syncSendGiftSecureRpc(
   const nextSenderSilver =
     selectedCurrency === 'silver' ? Math.max(0, currentSenderSilver - cleanAmount) : currentSenderSilver;
 
-  writeProfileExtras(cleanSenderId, { silverCoins: nextSenderSilver });
+  if (senderRow) {
+    writeProfileExtras(cleanSenderId, { silverCoins: nextSenderSilver });
 
-  // Update sender balance: try update({ coins }), fallback to upsert on any obstacle
-  try {
-    const { error: senderUpdateErr } = await supabase
-      .from('profiles')
-      .update({
+    // Update sender balance: try .eq('id', id), fallback to .eq('user_id', id), fallback to upsert
+    try {
+      const updatePayload = {
         coins: nextSenderCoins,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', cleanSenderId);
+      };
+      const { data: updatedById, error: errById } = await supabase
+        .from('profiles')
+        .update(updatePayload)
+        .eq('id', cleanSenderId)
+        .select('id');
 
-    if (senderUpdateErr) {
-      console.warn('[Supabase:profiles.update sender fallback to upsert]', senderUpdateErr.message);
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: cleanSenderId,
-          coins: nextSenderCoins,
-          updated_at: new Date().toISOString(),
-        });
-    }
-  } catch (err) {
-    console.warn('[Supabase:profiles.update sender catch]', err);
-    try {
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: cleanSenderId,
-          coins: nextSenderCoins,
-          updated_at: new Date().toISOString(),
-        });
-    } catch {
-      // Ignored
+      if (errById || !Array.isArray(updatedById) || updatedById.length === 0) {
+        const { data: updatedByUserId, error: errByUserId } = await supabase
+          .from('profiles')
+          .update(updatePayload)
+          .eq('user_id', cleanSenderId)
+          .select('id');
+
+        if (errByUserId || !Array.isArray(updatedByUserId) || updatedByUserId.length === 0) {
+          await supabase
+            .from('profiles')
+            .upsert({
+              id: cleanSenderId,
+              coins: nextSenderCoins,
+              updated_at: new Date().toISOString(),
+            });
+        }
+      }
+    } catch (err) {
+      console.warn('[Supabase:profiles.update sender catch]', err);
+      try {
+        await supabase
+          .from('profiles')
+          .upsert({
+            id: cleanSenderId,
+            coins: nextSenderCoins,
+            updated_at: new Date().toISOString(),
+          });
+      } catch {
+        // Ignored silently
+      }
     }
   }
 
-  // Update receiver balance if receiver exists, with fallback to upsert
+  // Update receiver balance if receiver exists, checking both id and user_id
   const currentReceiverCoins = Number(receiverRow?.coins ?? 0);
   const currentReceiverSilver = Number(
     receiverRow?.silver_coins ?? readProfileExtrasMap()[cleanReceiverId]?.silverCoins ?? 0
@@ -2714,38 +2787,50 @@ export async function syncSendGiftSecureRpc(
   const nextReceiverSilver =
     selectedCurrency === 'silver' ? currentReceiverSilver + receiverShare : currentReceiverSilver;
 
-  writeProfileExtras(cleanReceiverId, { silverCoins: nextReceiverSilver });
+  if (receiverRow) {
+    writeProfileExtras(cleanReceiverId, { silverCoins: nextReceiverSilver });
 
-  try {
-    const { error: receiverUpdateErr } = await supabase
-      .from('profiles')
-      .update({
+    try {
+      const receiverPayload = {
         coins: nextReceiverCoins,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', cleanReceiverId);
+      };
+      const { data: updatedRecById, error: errRecById } = await supabase
+        .from('profiles')
+        .update(receiverPayload)
+        .eq('id', cleanReceiverId)
+        .select('id');
 
-    if (receiverUpdateErr) {
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: cleanReceiverId,
-          coins: nextReceiverCoins,
-          updated_at: new Date().toISOString(),
-        });
-    }
-  } catch (err) {
-    console.warn('[Supabase:profiles.update receiver catch]', err);
-    try {
-      await supabase
-        .from('profiles')
-        .upsert({
-          id: cleanReceiverId,
-          coins: nextReceiverCoins,
-          updated_at: new Date().toISOString(),
-        });
-    } catch {
-      // Ignored
+      if (errRecById || !Array.isArray(updatedRecById) || updatedRecById.length === 0) {
+        const { data: updatedRecByUserId, error: errRecByUserId } = await supabase
+          .from('profiles')
+          .update(receiverPayload)
+          .eq('user_id', cleanReceiverId)
+          .select('id');
+
+        if (errRecByUserId || !Array.isArray(updatedRecByUserId) || updatedRecByUserId.length === 0) {
+          await supabase
+            .from('profiles')
+            .upsert({
+              id: cleanReceiverId,
+              coins: nextReceiverCoins,
+              updated_at: new Date().toISOString(),
+            });
+        }
+      }
+    } catch (err) {
+      console.warn('[Supabase:profiles.update receiver catch]', err);
+      try {
+        await supabase
+          .from('profiles')
+          .upsert({
+            id: cleanReceiverId,
+            coins: nextReceiverCoins,
+            updated_at: new Date().toISOString(),
+          });
+      } catch {
+        // Ignored silently
+      }
     }
   }
 
@@ -2766,9 +2851,30 @@ export async function syncSendGiftSecureRpc(
     if (Array.isArray(refreshedRows)) {
       for (const r of refreshedRows) {
         const mapped = mapProfileFromRow(r as Record<string, unknown>);
-        if (mapped.id === cleanSenderId) senderProfile = mapped;
-        if (mapped.id === cleanReceiverId) receiverProfile = mapped;
+        const rawUserId = String((r as Record<string, unknown>)?.user_id ?? '');
+        if (mapped.id === cleanSenderId || rawUserId === cleanSenderId) senderProfile = mapped;
+        if (mapped.id === cleanReceiverId || rawUserId === cleanReceiverId) receiverProfile = mapped;
         writeProfileExtras(mapped.id, { silverCoins: mapped.silverCoins });
+      }
+    }
+
+    if (!senderProfile || !receiverProfile) {
+      const { data: refreshedByUserId } = await supabase
+        .from('profiles')
+        .select('*')
+        .in('user_id', ids);
+
+      if (Array.isArray(refreshedByUserId)) {
+        for (const r of refreshedByUserId) {
+          const mapped = mapProfileFromRow(r as Record<string, unknown>);
+          const rawUserId = String((r as Record<string, unknown>)?.user_id ?? '');
+          if (!senderProfile && (mapped.id === cleanSenderId || rawUserId === cleanSenderId)) {
+            senderProfile = mapped;
+          }
+          if (!receiverProfile && (mapped.id === cleanReceiverId || rawUserId === cleanReceiverId)) {
+            receiverProfile = mapped;
+          }
+        }
       }
     }
   } catch (err) {
@@ -2792,6 +2898,38 @@ export async function syncSendGiftSecureRpc(
   }
 
   return { ok: true, senderProfile, receiverProfile };
+}
+
+// Quiz Reward via Supabase RPC only (claim_quiz_reward — never direct client balance update)
+export async function syncClaimQuizRewardRpc(
+  userId: string,
+  points: number,
+  coins: number
+): Promise<{ ok: boolean; coins?: number; added?: number; error?: string }> {
+  if (!supabase || !userId) {
+    return { ok: false, error: 'Supabase bağlantısı aktiv deyil.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('claim_quiz_reward', {
+      p_user_id: userId,
+      p_points: Math.max(0, Math.floor(points)),
+      p_coins: Math.max(0, Math.floor(coins)),
+    });
+    if (error || !data || typeof data !== 'object') {
+      return { ok: false, error: 'Viktorina mükafatı qeyd olunmadı.' };
+    }
+    const obj = data as Record<string, unknown>;
+    if (obj.ok !== true) {
+      return { ok: false, error: String(obj.error || 'Mükafat alınmadı.') };
+    }
+    return {
+      ok: true,
+      coins: Number(obj.coins || 0),
+      added: Number(obj.added || coins),
+    };
+  } catch {
+    return { ok: false, error: 'Viktorina RPC xətası.' };
+  }
 }
 
 // Tamper-Proof Admin Gold Coin Grant via Supabase RPC (admin_add_coins)
