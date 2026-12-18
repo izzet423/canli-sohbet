@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Home, MessageCircle, Plus, Radio, Search, ShieldCheck, User } from 'lucide-react';
+import { Bell, Gamepad2, Home, MessageCircle, Plus, Radio, Search, ShieldCheck, User } from 'lucide-react';
 import type { MainTab } from '../types/pultok';
 import { ApkDownloadButton } from './ApkDownloadButton';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -15,6 +15,7 @@ interface BottomNavBarProps {
   onSelectTab: (tab: MainTab) => void;
   onOpenCreateMenu: () => void;
   onOpenAdminPanel?: () => void;
+  onOpenGames?: () => void;
 }
 
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({
@@ -28,6 +29,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   onSelectTab,
   onOpenCreateMenu,
   onOpenAdminPanel,
+  onOpenGames,
 }) => {
   const isHome = activeTab === 'home';
   const resolvedSiteName = (siteName || 'PulTok').trim() || 'PulTok';
@@ -90,6 +92,17 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
               <Radio className="w-5 h-5 shrink-0" />
               <span className="whitespace-nowrap">Otaqlar</span>
             </button>
+
+            {onOpenGames && (
+              <button
+                type="button"
+                onClick={onOpenGames}
+                className="w-full min-h-[46px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-semibold transition-colors cursor-pointer text-emerald-300 hover:bg-emerald-500/15 hover:text-emerald-200"
+              >
+                <Gamepad2 className="w-5 h-5 shrink-0" />
+                <span className="whitespace-nowrap">Oyunlar</span>
+              </button>
+            )}
 
             <button
               type="button"

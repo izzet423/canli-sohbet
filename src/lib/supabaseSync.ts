@@ -398,6 +398,8 @@ export function mapVoiceRoomFromRow(row: Record<string, unknown>): VoiceRoom {
     musicUrl: musicUrl || undefined,
     musicTitle: row.music_title ? sanitizeText(String(row.music_title), 100) : undefined,
     pkState: parsePkStateFromRow(row),
+    isPrivate: Boolean(row.is_private || String(row.room_pin || '').trim()),
+    roomPin: row.room_pin ? String(row.room_pin).trim() : undefined,
     seats: Array.from({ length: 10 }, (_, idx) => {
       const existing = seats[idx];
       if (existing && typeof existing === 'object') {
@@ -438,6 +440,8 @@ export function mapVoiceRoomToRow(room: VoiceRoom) {
       text: sanitizeText(m.text, 500),
     })),
     updated_at: new Date().toISOString(),
+    is_private: Boolean(room.isPrivate || (room.roomPin && room.roomPin.trim())),
+    room_pin: room.roomPin ? String(room.roomPin).trim().slice(0, 6) : null,
   };
 }
 
@@ -993,10 +997,28 @@ export async function syncUpsertVoiceRoom(room: VoiceRoom) {
       error.code === '42703' ||
       error.code === 'PGRST204'
     ) {
-      const { error: fallbackError } = await supabase
+      const { error: retryNoIsLiveError } = await supabase
         .from('live_rooms')
         .upsert(row, { onConflict: 'id' });
-      if (fallbackError) reportSupabaseError(fallbackError, 'live_rooms.upsert');
+      if (retryNoIsLiveError) {
+        const retryMsg = String(retryNoIsLiveError.message || '').toLowerCase();
+        if (
+          retryMsg.includes('column') ||
+          retryMsg.includes('schema cache') ||
+          retryNoIsLiveError.code === '42703' ||
+          retryNoIsLiveError.code === 'PGRST204'
+        ) {
+          const { is_private: _ip, room_pin: _rp, ...baseRow } = row;
+          void _ip;
+          void _rp;
+          const { error: fallbackError } = await supabase
+            .from('live_rooms')
+            .upsert(baseRow, { onConflict: 'id' });
+          if (fallbackError) reportSupabaseError(fallbackError, 'live_rooms.upsert');
+          return;
+        }
+        reportSupabaseError(retryNoIsLiveError, 'live_rooms.upsert');
+      }
       return;
     }
     reportSupabaseError(error, 'live_rooms.upsert');
@@ -1600,7 +1622,7 @@ export async function fetchPaymentReceipts(): Promise<PaymentReceiptRequest[]> {
       .from('payment_receipts')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(60);
+      .limit(30);
 
     if (error || !Array.isArray(data)) {
       if (error && !isMissingTableError(error)) {
@@ -1824,14 +1846,14 @@ export async function fetchWithdrawalRequests(): Promise<WithdrawalRequest[]> {
       .from('withdraw_requests')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(30);
 
     if (res.error || !Array.isArray(res.data) || res.data.length === 0) {
       const fallbackRes = await supabase
         .from('withdrawal_requests')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(30);
       if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
         res = fallbackRes;
       }
@@ -2360,7 +2382,7 @@ export async function fetchRoomMessages(
     .select('id, room_id, sender_id, sender_name, sender_avatar, msg_type, gift_emoji, text, created_at')
     .eq('room_id', roomId)
     .order('created_at', { ascending: true })
-    .limit(80);
+    .limit(30);
   if (error) {
     reportSupabaseError(error, 'room_messages.select');
     return [];
@@ -2439,7 +2461,7 @@ export async function fetchUserNotifications(
     .select('id, user_id, actor_id, actor_name, actor_avatar, type, title, body, post_id, is_read, created_at')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
-    .limit(40);
+    .limit(30);
   if (error) {
     reportSupabaseError(error, 'notifications.select');
     return [];
@@ -2546,7 +2568,7 @@ export async function fetchUserReceivedGiftNotifications(
       .eq('user_id', userId)
       .eq('type', 'gift')
       .order('created_at', { ascending: false })
-      .limit(40);
+      .limit(30);
     if (error || !Array.isArray(data)) return [];
     return data.map((r) => ({
       id: String(r.id || ''),
@@ -3381,7 +3403,7 @@ export async function fetchUserReports(): Promise<UserReportItem[]> {
       .from('user_reports')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(30);
     if (error || !Array.isArray(data)) {
       return localItems;
     }
@@ -3568,7 +3590,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
         .select('*')
         .gte('created_at', storyCutoffIso)
         .order('created_at', { ascending: false })
-        .limit(50),
+        .limit(30),
       supabase
         .from('live_rooms')
         .select('*')
@@ -3603,7 +3625,7 @@ export async function fetchAllSupabaseCollections(currentUserId: string | null) 
             .select('*')
             .eq('user_id', currentUserId)
             .order('created_at', { ascending: false })
-            .limit(40),
+            .limit(30),
           supabase
             .from('follows')
             .select('following_id')

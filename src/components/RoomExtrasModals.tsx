@@ -601,7 +601,7 @@ export const GameHubModal: React.FC<GameHubModalProps> = ({
             .from('game_results')
             .select('user_id,user_name,country_flag,points,won')
             .order('created_at', { ascending: false })
-            .limit(100);
+            .limit(30);
           if (!error && Array.isArray(data)) {
             for (const row of data) {
               const id = String(row.user_id || row.user_name || '');

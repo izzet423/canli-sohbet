@@ -52,7 +52,7 @@ export const WeeklyLeaderboardModal: React.FC<WeeklyLeaderboardModalProps> = ({
             .from('game_results')
             .select('user_id,user_name,country_flag,points,won')
             .order('created_at', { ascending: false })
-            .limit(150);
+            .limit(30);
           if (Array.isArray(data)) {
             for (const row of data) {
               const id = String(row.user_id || row.user_name || '');
@@ -98,7 +98,7 @@ export const WeeklyLeaderboardModal: React.FC<WeeklyLeaderboardModalProps> = ({
             .from('quiz_results')
             .select('user_id,user_name,country_flag,correct_answers,points')
             .order('created_at', { ascending: false })
-            .limit(150);
+            .limit(30);
           if (Array.isArray(data)) {
             for (const row of data) {
               const id = String(row.user_id || row.user_name || '');

@@ -9,6 +9,7 @@ import {
   Disc3,
   Download,
   Flag,
+  Gamepad2,
   Heart,
   Loader2,
   LogIn,
@@ -94,6 +95,7 @@ interface HomeFeedViewProps {
   onOpenPublicProfile?: (userId: string, fallbackName?: string) => void;
   onOpenCreatorChat: (authorId: string) => void;
   onUseOriginalSound?: (sound: OriginalSoundPreset) => void;
+  onOpenGames?: () => void;
 }
 
 function formatCompactCount(num: number): string {
@@ -134,6 +136,7 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
   onOpenPublicProfile,
   onOpenCreatorChat,
   onUseOriginalSound,
+  onOpenGames,
 }) => {
   const [feedFilter, setFeedFilter] = useState<'for_you' | 'following'>('for_you');
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(null);
@@ -908,6 +911,17 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
               )}
             </button>
+
+            {onOpenGames && (
+              <button
+                type="button"
+                onClick={onOpenGames}
+                className="min-h-[26px] px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 shadow-sm active:scale-95 transition-transform"
+              >
+                <Gamepad2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>Oyunlar</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -948,6 +962,17 @@ export const HomeFeedView: React.FC<HomeFeedViewProps> = ({
                 <span className="absolute bottom-0 left-1/2 -translate-x-1/2 w-6 h-0.5 rounded-full bg-amber-400" />
               )}
             </button>
+
+            {onOpenGames && (
+              <button
+                type="button"
+                onClick={onOpenGames}
+                className="min-h-[30px] px-3 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/45 text-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Gamepad2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>Oyunlar</span>
+              </button>
+            )}
           </div>
 
           {/* Right: Wallet / Login + Notification Bell */}

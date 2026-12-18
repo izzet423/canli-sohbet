@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ImagePlus, Loader2, Mic, Radio, Video, X } from 'lucide-react';
+import { ImagePlus, Loader2, Lock, Mic, Radio, Video, X } from 'lucide-react';
 import { ASSETS } from '../data/seedData';
 import { inspectMediaFileForNsfw } from '../lib/security';
 import { uploadImageToPultokServer } from '../lib/supabaseSync';
@@ -16,6 +16,8 @@ interface CreateRoomModalProps {
     countryName: string;
     category: string;
     coverUrl: string;
+    isPrivate?: boolean;
+    roomPin?: string;
   }) => void;
   onStartLiveStream: (payload: {
     title: string;
@@ -43,6 +45,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
   const [roomCountryIdx, setRoomCountryIdx] = useState(0);
   const [roomCategory, setRoomCategory] = useState('Söhbət');
   const [roomCoverUrl, setRoomCoverUrl] = useState('');
+  const [roomPin, setRoomPin] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
   const [liveTitle, setLiveTitle] = useState('Canlı Yayım · Xoş Gəlmisiniz ✨');
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -80,6 +83,11 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     if (onValidateText && !onValidateText(roomTitle.trim(), 'Səsli otaq adı')) {
       return;
     }
+    const cleanPin = roomPin.replace(/\D/g, '').slice(0, 6);
+    if (cleanPin.length > 0 && cleanPin.length < 4) {
+      setErrorText('Şəxsi kod 4–6 rəqəm olmalıdır (və ya boş buraxın).');
+      return;
+    }
     const country = ROOM_COUNTRIES[roomCountryIdx] || ROOM_COUNTRIES[0];
     onCreateVoiceRoom({
       title: roomTitle.trim(),
@@ -87,7 +95,10 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       countryName: country.name,
       category: roomCategory,
       coverUrl: roomCoverUrl || country.cover,
+      isPrivate: cleanPin.length >= 4,
+      roomPin: cleanPin.length >= 4 ? cleanPin : undefined,
     });
+    setRoomPin('');
     onClose();
   };
 
@@ -235,6 +246,34 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="pultok-room-pin-input"
+                className="flex items-center gap-1.5 text-xs font-bold text-slate-300 mb-1.5"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                <span>Şəxsi kod qoy (4–6 rəqəm)</span>
+                <span className="text-[11px] font-medium text-slate-500">
+                  (İstəyə bağlı)
+                </span>
+              </label>
+              <input
+                id="pultok-room-pin-input"
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={6}
+                value={roomPin}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                  setRoomPin(digits);
+                  if (errorText) setErrorText(null);
+                }}
+                placeholder="Məs: 1234"
+                className="w-full min-h-[46px] rounded-xl border border-white/15 bg-black/50 px-3.5 text-sm text-white tracking-[0.25em] placeholder:tracking-normal focus:border-amber-400 focus:outline-none"
+              />
             </div>
 
             <button

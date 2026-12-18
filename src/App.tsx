@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel, User as SupabaseAuthUser } from '@supabase/supabase-js';
-import { Check, CheckCircle2, Info, Loader2, ShieldAlert, Swords, X } from 'lucide-react';
+import { Check, CheckCircle2, Info, Loader2, Lock, ShieldAlert, Swords, X } from 'lucide-react';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
@@ -27,6 +27,7 @@ import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 import { VoiceRoomScreen, type SpinWheelPrize } from './components/VoiceRoomScreen';
 import { WalletModal } from './components/WalletModal';
 import { WeeklyLeaderboardModal } from './components/WeeklyLeaderboardModal';
+import { GameHubModal } from './components/RoomExtrasModals';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { DmVideoCallModal } from './components/DmVideoCallModal';
 import { buildOneOnOneCallRoomId } from './lib/zegocloud';
@@ -504,6 +505,10 @@ export default function App() {
   const [isResetPasswordOpen, setIsResetPasswordOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
+  const [isGlobalGameHubOpen, setIsGlobalGameHubOpen] = useState(false);
+  const [pinPromptRoom, setPinPromptRoom] = useState<VoiceRoom | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
   const [myFollowerIds, setMyFollowerIds] = useState<string[]>([]);
   const [postReportsMap, setPostReportsMap] = useState<
     Record<string, StoredPostReportRecord>
@@ -4972,12 +4977,55 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleRequestJoinVoiceRoom = (roomId: string) => {
+    const target = safeVoiceRooms.find((r) => r.id === roomId);
+    const isLocked = Boolean(
+      target && (target.isPrivate || (target.roomPin && target.roomPin.trim()))
+    );
+    const isOwnerOrAdmin = Boolean(
+      target && ((profile && target.ownerId === profile.id) || isAdmin)
+    );
+    if (target && isLocked && !isOwnerOrAdmin) {
+      setPinPromptRoom(target);
+      setPinInput('');
+      setPinError(null);
+      return;
+    }
+    setActiveVoiceRoomId(roomId);
+  };
+
+  const handleConfirmRoomPin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinPromptRoom) return;
+    const expected = String(pinPromptRoom.roomPin || '').trim();
+    const entered = pinInput.trim();
+    if (!entered) {
+      setPinError('Zəhmət olmasa şəxsi kodu daxil edin.');
+      return;
+    }
+    if (expected && entered !== expected) {
+      setPinError('Kod yanlışdır. Yenidən cəhd edin.');
+      return;
+    }
+    if (!expected) {
+      setPinError('Bu otağın kodu təsdiqlənmədi.');
+      return;
+    }
+    const roomId = pinPromptRoom.id;
+    setPinPromptRoom(null);
+    setPinInput('');
+    setPinError(null);
+    setActiveVoiceRoomId(roomId);
+  };
+
   const handleCreateVoiceRoom = (payload: {
     title: string;
     countryFlag: string;
     countryName: string;
     category: string;
     coverUrl: string;
+    isPrivate?: boolean;
+    roomPin?: string;
   }) => {
     if (!requireAuth('Səsli otaq açmaq üçün daxil olun') || !profile) return;
 
@@ -4985,6 +5033,10 @@ export default function App() {
     const existingOwnRooms = voiceRooms.filter((r) => r.ownerId === profile.id);
     const roomId = `voice_${Date.now()}`;
     void syncCloseUserActiveRooms(profile.id, roomId);
+    const cleanPin = payload.roomPin
+      ? String(payload.roomPin).replace(/\D/g, '').slice(0, 6)
+      : '';
+    const isPrivate = Boolean(payload.isPrivate && cleanPin.length >= 4);
     const newRoom: VoiceRoom = {
       id: roomId,
       title: sanitizeText(payload.title, 100) || 'Yeni Səsli Otaq',
@@ -4996,6 +5048,8 @@ export default function App() {
       ownerName: profile.fullName,
       ownerAvatarUrl: profile.avatarUrl,
       participantCount: 1,
+      isPrivate,
+      roomPin: isPrivate ? cleanPin : undefined,
       seats: Array.from({ length: 10 }, (_, idx) =>
         idx === 0
           ? {
@@ -5917,6 +5971,7 @@ export default function App() {
             setIsCreateOpen(true);
           }}
           onOpenAdminPanel={() => setIsAdminOpen(true)}
+          onOpenGames={() => setIsGlobalGameHubOpen(true)}
         />
       </ErrorBoundary>
 
@@ -5981,6 +6036,7 @@ export default function App() {
                   handleSelectChatFriend(matchFriend.id);
                 }
               }}
+              onOpenGames={() => setIsGlobalGameHubOpen(true)}
             />
           </ErrorBoundary>
         )}
@@ -6005,7 +6061,7 @@ export default function App() {
                 setPublicProfileTarget({ userId, fallbackName })
               }
               onToggleFollow={handleToggleFollow}
-              onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
+              onJoinVoiceRoom={handleRequestJoinVoiceRoom}
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
             />
           </ErrorBoundary>
@@ -6020,7 +6076,7 @@ export default function App() {
               silverCoins={activeProfile.silverCoins ?? 0}
               adSenseClientId={integrationsConfig?.adSenseClientId || ''}
               hideAds={isApkMode}
-              onJoinVoiceRoom={(roomId) => setActiveVoiceRoomId(roomId)}
+              onJoinVoiceRoom={handleRequestJoinVoiceRoom}
               onJoinLiveStream={(streamId) => setActiveLiveStreamId(streamId)}
               onOpenCreateVoiceRoom={() => {
                 if (!requireAuth('Səsli otaq açmaq üçün daxil olun')) return;
@@ -6035,6 +6091,7 @@ export default function App() {
                 setIsWalletOpen(true);
               }}
               onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
+              onOpenGames={() => setIsGlobalGameHubOpen(true)}
             />
           </ErrorBoundary>
         )}
@@ -6704,6 +6761,102 @@ export default function App() {
           setPublicProfileTarget({ userId, fallbackName });
         }}
       />
+
+      {/* Standalone Global Game Hub Modal (accessible from Home & Rooms without entering a room) */}
+      <ErrorBoundary
+        fallbackTitle="Oyun mərkəzi bağlandı"
+        onReset={() => setIsGlobalGameHubOpen(false)}
+      >
+        <GameHubModal
+          isOpen={isGlobalGameHubOpen}
+          roomId="global_hub"
+          currentUserName={activeProfile.fullName}
+          currentUserId={profile?.id || 'guest'}
+          currentUserFlag={activeProfile.countryFlag || '🇦🇿'}
+          currentUserAvatarUrl={activeProfile.avatarUrl || ''}
+          onClose={() => setIsGlobalGameHubOpen(false)}
+        />
+      </ErrorBoundary>
+
+      {/* Private Voice Room PIN Prompt Modal */}
+      {pinPromptRoom && (
+        <div
+          className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleConfirmRoomPin}
+            className="w-full max-w-sm rounded-3xl bg-[#0F0B1E] border border-amber-400/40 shadow-2xl p-5 space-y-4 text-white"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold truncate">Şəxsi Otaq Kodu</h3>
+                  <p className="text-[11px] text-slate-400 truncate">
+                    🔒 {pinPromptRoom.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Bağla"
+                onClick={() => {
+                  setPinPromptRoom(null);
+                  setPinInput('');
+                  setPinError(null);
+                }}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={6}
+              value={pinInput}
+              onChange={(e) => {
+                setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                if (pinError) setPinError(null);
+              }}
+              placeholder="4–6 rəqəmli kod"
+              className="w-full min-h-[48px] rounded-xl border border-white/15 bg-black/50 px-4 text-center text-base font-extrabold tracking-[0.35em] text-white placeholder:text-xs placeholder:tracking-normal placeholder:font-medium focus:border-amber-400 focus:outline-none"
+            />
+
+            {pinError && (
+              <p role="alert" className="text-xs font-bold text-rose-300 text-center">
+                {pinError}
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPinPromptRoom(null);
+                  setPinInput('');
+                  setPinError(null);
+                }}
+                className="min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Ləğv et
+              </button>
+              <button
+                type="submit"
+                className="min-h-[44px] rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-black cursor-pointer"
+              >
+                Otağa Gir
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Full-Screen Virtual Gift Celebration */}
       <ErrorBoundary

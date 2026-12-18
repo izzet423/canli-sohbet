@@ -164,6 +164,8 @@ export interface VoiceRoom {
   musicTitle?: string;
   musicLang?: 'az' | 'tr' | 'ru' | 'custom';
   pkState?: PkBattleState;
+  isPrivate?: boolean;
+  roomPin?: string;
 }
 
 export interface LiveStreamRoom {

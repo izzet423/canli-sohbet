@@ -694,6 +694,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       </div>
                       <div className="flex-1 min-w-0 space-y-0.5">
                         <p className="text-sm font-bold text-white truncate">
+                          {(room.isPrivate || Boolean(room.roomPin)) && (
+                            <span className="mr-1" aria-label="Şifrəli otaq">🔒</span>
+                          )}
                           {room.title}
                         </p>
                         <p className="text-xs text-slate-400 truncate">

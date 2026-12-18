@@ -699,3 +699,8 @@ begin
 exception when duplicate_object then null;
 end $$;
 
+-- Private PIN code columns for voice rooms (idempotent; existing RPCs untouched)
+alter table public.live_rooms add column if not exists is_private boolean default false;
+alter table public.live_rooms add column if not exists room_pin text;
+
+

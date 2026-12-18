@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Eye, Mic, Plus, Radio, Trophy, Users, Video } from 'lucide-react';
+import { Eye, Gamepad2, Lock, Mic, Plus, Radio, Trophy, Users, Video } from 'lucide-react';
 import type { LiveStreamRoom, VoiceRoom } from '../types/pultok';
 
 interface RoomsHubViewProps {
@@ -15,6 +15,7 @@ interface RoomsHubViewProps {
   onOpenCreateLiveStream: () => void;
   onOpenWallet: () => void;
   onOpenLeaderboard?: () => void;
+  onOpenGames?: () => void;
 }
 
 export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
@@ -30,6 +31,7 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
   onOpenCreateLiveStream,
   onOpenWallet,
   onOpenLeaderboard,
+  onOpenGames,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'voice' | 'live'>('voice');
   const safeVoiceRooms = Array.isArray(voiceRooms) ? voiceRooms : [];
@@ -46,6 +48,17 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
             </h1>
 
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
+              {onOpenGames && (
+                <button
+                  type="button"
+                  onClick={onOpenGames}
+                  className="min-h-[38px] px-2.5 sm:px-3 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:brightness-110 transition whitespace-nowrap"
+                >
+                  <Gamepad2 className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Oyunlar</span>
+                </button>
+              )}
+
               {onOpenLeaderboard && (
                 <button
                   type="button"
@@ -173,10 +186,21 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                             <span>{room.countryName}</span>
                           </span>
 
-                          <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-amber-300 inline-flex items-center gap-1 tabular-nums">
-                            <Users className="w-3.5 h-3.5" />
-                            <span>{room.participantCount}</span>
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {(room.isPrivate || Boolean(room.roomPin)) && (
+                              <span
+                                title="Şəxsi kodla qorunur"
+                                className="px-1.5 py-0.5 rounded-lg bg-amber-500/90 text-slate-950 text-[11px] font-black inline-flex items-center gap-0.5 shadow"
+                              >
+                                <Lock className="w-3 h-3" />
+                                <span aria-hidden="true">🔒</span>
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded-lg bg-black/60 backdrop-blur-md text-xs font-bold text-amber-300 inline-flex items-center gap-1 tabular-nums">
+                              <Users className="w-3.5 h-3.5" />
+                              <span>{room.participantCount}</span>
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -184,6 +208,9 @@ export const RoomsHubView: React.FC<RoomsHubViewProps> = ({
                       <div className="p-3.5 -mt-4 relative z-10 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
                           <h2 className="font-display text-sm sm:text-base font-bold text-white line-clamp-1">
+                            {(room.isPrivate || Boolean(room.roomPin)) && (
+                              <span className="mr-1" aria-label="Şifrəli otaq">🔒</span>
+                            )}
                             {room.title}
                           </h2>
                         </div>
