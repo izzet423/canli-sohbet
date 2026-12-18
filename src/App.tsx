@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel, User as SupabaseAuthUser } from '@supabase/supabase-js';
 import { Check, CheckCircle2, Info, Loader2, Lock, ShieldAlert, Swords, X } from 'lucide-react';
-import { AdminPanelModal, parseIsAdminRpcResult } from './components/AdminPanelModal';
+import { AdminPanelModal } from './components/AdminPanelModal';
 import { ActivityNotificationsView } from './components/ActivityNotificationsView';
 import { AuthGateScreen } from './components/AuthGateScreen';
 import { BottomNavBar } from './components/BottomNavBar';
@@ -3025,38 +3025,46 @@ export default function App() {
     }, 4000);
   };
 
+  const showAdminAlert = (reason: string) => {
+    const msg = `Admin yoxlaması: ${reason}`;
+    showAdminToast(msg, 'error');
+    try {
+      window.alert(msg);
+    } catch {
+      // toast remains visible if modal dialogs are blocked
+    }
+  };
+
   const handleOpenAdminPanel = async () => {
     if (!isSupabaseConfigured || !supabase) {
-      showAdminToast('Admin yoxlaması aktiv deyil (baza bağlantısı yoxdur).', 'error');
+      showAdminAlert('baza bağlantısı aktiv deyil');
       return;
     }
     try {
-      const { data, error } = await supabase.rpc('is_admin');
-      if (error) {
-        showAdminToast(
-          error.message
-            ? `Admin icazəsi yoxlanılmadı: ${error.message}`
-            : 'Admin icazəsi yoxlanılarkən problem yarandı.',
-          'error'
-        );
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) {
+        showAdminAlert(`RPC xətası - sessiya (${sessionError.message})`);
         return;
       }
-      if (parseIsAdminRpcResult(data)) {
+      if (!sessionData?.session) {
+        showAdminAlert('sessiya yoxdur');
+        return;
+      }
+      const { data, error } = await supabase.rpc('is_admin');
+      if (error) {
+        showAdminAlert(`RPC xətası - ${error.message || 'naməlum xəta'}`);
+        return;
+      }
+      if (data === true) {
         setIsAdminOpen(true);
       } else {
-        showAdminToast(
-          'Admin icazəsi təsdiqlənmədi (public.is_admin() false qaytardı).',
-          'error'
+        showAdminAlert(
+          data === false ? 'false' : `false (${String(data)})`
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      showAdminToast(
-        msg
-          ? `Admin yoxlaması alınmadı: ${msg}`
-          : 'Admin yoxlaması zamanı gözlənilməz problem oldu.',
-        'error'
-      );
+      const msg = err instanceof Error ? err.message : 'naməlum xəta';
+      showAdminAlert(`RPC xətası - ${msg}`);
     }
   };
 

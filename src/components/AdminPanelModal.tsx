@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Ban,
   Check,
@@ -320,39 +321,64 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         if (!isSupabaseConfigured || !supabase) {
           if (!cancelled) {
             setIsAdminVerified(false);
-            setAdminVerifyError('Baza bağlantısı aktiv deyil.');
+            setAdminVerifyError('Admin yoxlaması: baza bağlantısı aktiv deyil.');
+          }
+          return;
+        }
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (cancelled) return;
+        if (sessionError || !sessionData?.session) {
+          const reason = sessionError
+            ? `Admin yoxlaması: RPC xətası - sessiya (${sessionError.message})`
+            : 'Admin yoxlaması: sessiya yoxdur';
+          setIsAdminVerified(false);
+          setAdminVerifyError(reason);
+          try {
+            window.alert(reason);
+          } catch {
+            // alert fallback UI shown below
           }
           return;
         }
         const { data, error } = await supabase.rpc('is_admin');
         if (cancelled) return;
         if (error) {
+          const reason = `Admin yoxlaması: RPC xətası - ${error.message || 'naməlum xəta'}`;
           setIsAdminVerified(false);
-          setAdminVerifyError(
-            error.message
-              ? `Admin icazəsi yoxlanılmadı: ${error.message}`
-              : 'Admin icazəsi yoxlanılarkən problem yarandı.'
-          );
+          setAdminVerifyError(reason);
+          try {
+            window.alert(reason);
+          } catch {
+            // alert fallback UI shown below
+          }
           return;
         }
-        if (parseIsAdminRpcResult(data)) {
+        if (data === true) {
           setIsAdminVerified(true);
           setAdminVerifyError(null);
         } else {
+          const reason = `Admin yoxlaması: ${
+            data === false ? 'false' : `false (${String(data)})`
+          }`;
           setIsAdminVerified(false);
-          setAdminVerifyError(
-            'Admin icazəsi təsdiqlənmədi (public.is_admin() false qaytardı).'
-          );
+          setAdminVerifyError(reason);
+          try {
+            window.alert(reason);
+          } catch {
+            // alert fallback UI shown below
+          }
         }
       } catch (err) {
         if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'naməlum xəta';
+          const reason = `Admin yoxlaması: RPC xətası - ${msg}`;
           setIsAdminVerified(false);
-          const msg = err instanceof Error ? err.message : '';
-          setAdminVerifyError(
-            msg
-              ? `Admin yoxlaması alınmadı: ${msg}`
-              : 'Admin yoxlaması zamanı gözlənilməz problem oldu.'
-          );
+          setAdminVerifyError(reason);
+          try {
+            window.alert(reason);
+          } catch {
+            // alert fallback UI shown below
+          }
         }
       }
     };
@@ -778,13 +804,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   // Strictly block admin panel content unless public.is_admin() returned true
   if (isAdminVerified === null) {
-    return (
+    return createPortal(
       <div
-        style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+        style={{ position: 'fixed', inset: 0, zIndex: 2147483647, overflowY: 'auto' }}
         className="bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
         onClick={onClose}
       >
@@ -795,14 +821,15 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           <RefreshCw className="w-6 h-6 text-amber-300 animate-spin mx-auto" />
           <p className="text-sm font-bold text-white">Admin icazəsi yoxlanılır...</p>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
   if (isAdminVerified === false) {
-    return (
+    return createPortal(
       <div
-        style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+        style={{ position: 'fixed', inset: 0, zIndex: 2147483647, overflowY: 'auto' }}
         className="bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
         onClick={onClose}
       >
@@ -816,7 +843,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             <div className="min-w-0 space-y-1">
               <h3 className="text-sm font-extrabold text-white">Admin paneli açılmadı</h3>
               <p className="text-xs text-rose-200 break-words">
-                {adminVerifyError || 'Admin icazəsi təsdiqlənmədi.'}
+                {adminVerifyError || 'Admin yoxlaması: false'}
               </p>
             </div>
           </div>
@@ -828,7 +855,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
             Bağla
           </button>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
@@ -906,9 +934,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     { id: 'audit', label: 'Tarixçə', icon: <History className="w-3.5 h-3.5" /> },
   ];
 
-  return (
+  return createPortal(
     <div
-      style={{ position: 'fixed', inset: 0, zIndex: 99990, overflowY: 'auto' }}
+      style={{ position: 'fixed', inset: 0, zIndex: 2147483647, overflowY: 'auto' }}
       className="bg-black/80 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4"
       onClick={onClose}
     >
@@ -1482,7 +1510,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       {/* Fullscreen Receipt Lightbox */}
       {lightboxUrl && (
         <div
-          style={{ position: 'fixed', inset: 0, zIndex: 99995 }}
+          style={{ position: 'fixed', inset: 0, zIndex: 2147483647 }}
           className="bg-black/92 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setLightboxUrl(null)}
         >
@@ -1502,6 +1530,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           />
         </div>
       )}
-    </div>
+    </div>,
+    document.body
   );
 };
