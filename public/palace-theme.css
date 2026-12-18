@@ -25,13 +25,11 @@
 }
 
 .palace-pip-camera {
-  border-radius: 9999px;
-  border: 2.5px solid rgba(251, 191, 36, 0.85);
-  background: radial-gradient(circle, rgba(88, 28, 135, 0.7), rgba(10, 6, 20, 0.92));
-  box-shadow:
-    0 10px 30px rgba(0, 0, 0, 0.68),
-    0 0 24px rgba(251, 191, 36, 0.45),
-    0 0 40px rgba(168, 85, 247, 0.35);
+  display: none !important;
+  pointer-events: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  overflow: hidden !important;
 }
 
 /* 6-Person (2x3) Glass Video Group Cards */

@@ -1770,6 +1770,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           key={localCameraStream.id}
           stream={localCameraStream}
           label={seat.occupantName || 'Sən'}
+          avatarUrl={seat.occupantAvatarUrl || currentUser.avatarUrl}
           mirrored={cameraFacing === 'user'}
           muted={true}
           shape={shape}
@@ -1782,6 +1783,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
           key={remoteStream.id}
           stream={remoteStream}
           label={seat.occupantName || 'İştirakçı'}
+          avatarUrl={seat.occupantAvatarUrl}
           mirrored={false}
           muted={true}
           shape={shape}
@@ -2737,6 +2739,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                                   key={localCameraStream.id}
                                   stream={localCameraStream}
                                   label={room.ownerName}
+                                  avatarUrl={room.ownerAvatarUrl}
                                   mirrored={cameraFacing === 'user'}
                                   muted={true}
                                   shape="circle"
@@ -2749,6 +2752,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                                   key={ownerRemoteStream.id}
                                   stream={ownerRemoteStream}
                                   label={room.ownerName}
+                                  avatarUrl={room.ownerAvatarUrl}
                                   mirrored={false}
                                   muted={true}
                                   shape="circle"
@@ -3578,6 +3582,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
         isOpen={isGameHubOpen}
         roomId={room.id}
         currentUserName={currentUser.fullName}
+        currentUserId={currentUser.id}
+        currentUserFlag={currentUser.countryFlag || '🇦🇿'}
+        currentUserAvatarUrl={currentUser.avatarUrl || ''}
         onClose={() => setIsGameHubOpen(false)}
         onSyncRoomMessage={(txt) => onSendMessage(room.id, txt)}
       />
@@ -3605,13 +3612,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
 const SeatCircularVideo: React.FC<{
   stream: MediaStream;
   label: string;
+  avatarUrl?: string;
   mirrored?: boolean;
   muted?: boolean;
   shape?: 'circle' | 'rect';
-}> = ({ stream, label, mirrored = false, muted = true, shape = 'circle' }) => {
+}> = ({ stream, label, avatarUrl, mirrored = false, muted = true, shape = 'circle' }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
 
   useEffect(() => {
+    setHasFrame(false);
     const el = videoRef.current;
     if (!el) return;
     el.srcObject = stream;
@@ -3619,26 +3629,51 @@ const SeatCircularVideo: React.FC<{
   }, [stream]);
 
   return (
-    <video
-      ref={videoRef}
-      autoPlay
-      playsInline
-      muted={muted}
-      onLoadedMetadata={(e) => {
-        void e.currentTarget.play().catch(() => {});
-      }}
-      aria-label={label}
-      style={{
-        width: '100%',
-        height: '100%',
-        objectFit: 'cover',
-        borderRadius: shape === 'circle' ? '9999px' : undefined,
-        transform: mirrored ? 'scaleX(-1)' : undefined,
-      }}
-      className={`w-full h-full object-cover ${
+    <div
+      className={`relative w-full h-full overflow-hidden ${
         shape === 'circle' ? 'rounded-full border-2 border-[#0B0613]' : ''
-      } ${mirrored ? 'scale-x-[-1]' : ''}`}
-    />
+      }`}
+      style={{
+        borderRadius: shape === 'circle' ? '9999px' : undefined,
+      }}
+    >
+      {avatarUrl ? (
+        <img
+          src={avatarUrl}
+          alt={label}
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      ) : (
+        <div className="absolute inset-0 w-full h-full bg-gradient-to-br from-amber-500/35 to-purple-800/70 flex items-center justify-center font-display font-bold text-white text-sm">
+          {(label || 'P').slice(0, 1).toUpperCase()}
+        </div>
+      )}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        onLoadedMetadata={(e) => {
+          void e.currentTarget.play().catch(() => {});
+        }}
+        onLoadedData={(e) => {
+          if (e.currentTarget.videoWidth > 0) setHasFrame(true);
+        }}
+        onPlaying={() => setHasFrame(true)}
+        aria-label={label}
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          borderRadius: shape === 'circle' ? '9999px' : undefined,
+          transform: mirrored ? 'scaleX(-1)' : undefined,
+          opacity: hasFrame ? 1 : 0,
+          transition: 'opacity 0.2s ease',
+        }}
+      />
+    </div>
   );
 };
 

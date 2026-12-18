@@ -232,9 +232,21 @@ const PeerVideoStream: React.FC<{
   className?: string;
   muted?: boolean;
   style?: React.CSSProperties;
-}> = ({ stream, className = 'w-full h-full object-cover', muted = false, style }) => {
+  fallbackAvatarUrl?: string;
+  fallbackAlt?: string;
+}> = ({
+  stream,
+  className = 'w-full h-full object-cover',
+  muted = false,
+  style,
+  fallbackAvatarUrl,
+  fallbackAlt = '',
+}) => {
   const elRef = useRef<HTMLVideoElement | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+
   useEffect(() => {
+    setHasFrame(false);
     const el = elRef.current;
     if (!el || !stream) return;
     if (el.srcObject !== stream) {
@@ -242,6 +254,31 @@ const PeerVideoStream: React.FC<{
     }
     void el.play().catch(() => {});
   }, [stream]);
+
+  if (fallbackAvatarUrl) {
+    return (
+      <div className="relative w-full h-full rounded-full overflow-hidden">
+        <img
+          src={fallbackAvatarUrl}
+          alt={fallbackAlt}
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <video
+          ref={elRef}
+          autoPlay
+          playsInline
+          muted={muted}
+          onLoadedData={(e) => {
+            if (e.currentTarget.videoWidth > 0) setHasFrame(true);
+          }}
+          onPlaying={() => setHasFrame(true)}
+          style={{ ...style, position: 'relative', opacity: hasFrame ? 1 : 0, transition: 'opacity 0.2s ease' }}
+          className={className}
+        />
+      </div>
+    );
+  }
 
   return (
     <video
@@ -2441,6 +2478,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                             <PeerVideoStream
                               stream={selfStream}
                               muted={true}
+                              fallbackAvatarUrl={s.occupantAvatarUrl}
+                              fallbackAlt={s.occupantName || `${s.seatNumber}-ci yer`}
                               style={{
                                 width: '100%',
                                 height: '100%',
@@ -2457,6 +2496,8 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                             <PeerVideoStream
                               stream={remotePeerStream}
                               muted={true}
+                              fallbackAvatarUrl={s.occupantAvatarUrl}
+                              fallbackAlt={s.occupantName || `${s.seatNumber}-ci yer`}
                               style={{
                                 width: '100%',
                                 height: '100%',
@@ -3037,6 +3078,9 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
         isOpen={isGameHubOpen}
         roomId={stream.id}
         currentUserName={currentUser.fullName}
+        currentUserId={currentUser.id}
+        currentUserFlag={currentUser.countryFlag || '🇦🇿'}
+        currentUserAvatarUrl={currentUser.avatarUrl || ''}
         onClose={() => setIsGameHubOpen(false)}
         onSyncRoomMessage={(txt) => onSendMessage(stream.id, txt)}
       />
