@@ -21,6 +21,32 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Gradle keşi qur
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Maven güzgüsü əlavə et
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
+          allprojects {
+            repositories {
+              maven { url "https://googleapis.com" }
+              google()
+              mavenCentral()
+            }
+          }
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                maven { url "https://googleapis.com" }
+                google()
+                gradlePluginPortal()
+                mavenCentral()
+              }
+            }
+          }
+          EOF
+
       - name: Paketləri yüklə və saytı yığ
         run: |
           npm install --legacy-peer-deps --fetch-retries=5
@@ -40,7 +66,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon -Dorg.gradle.workers.max=2
 
       - name: Hazır APK-nı yükləməyə çıxar
         uses: actions/upload-artifact@v4
