@@ -23,11 +23,14 @@ jobs:
 
       - name: Paketləri yüklə və saytı yığ
         run: |
-          npm install
+          npm install --legacy-peer-deps --fetch-retries=5
           npm run build
 
       - name: Capacitor Android yenilə
         run: |
+          if [ ! -d "node_modules/@capacitor/core" ]; then
+            npm install --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -35,7 +38,9 @@ jobs:
 
       - name: APK faylını yığ
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Hazır APK-nı yükləməyə çıxar
         uses: actions/upload-artifact@v4
