@@ -3026,7 +3026,9 @@ export default function App() {
   };
 
   const showAdminAlert = (reason: string) => {
-    const msg = `Admin yoxlaması: ${reason}`;
+    const sbUrl =
+      (supabase as unknown as { supabaseUrl?: string } | null)?.supabaseUrl || '';
+    const msg = `Admin yoxlaması: ${reason} | URL: ${sbUrl}`;
     showAdminToast(msg, 'error');
     try {
       window.alert(msg);
