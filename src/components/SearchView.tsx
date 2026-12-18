@@ -113,9 +113,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
     };
   }, []);
 
-  // Debounced live Supabase search as user types
-  useEffect(() => {
-    const trimmed = query.trim();
+  const executeSearch = async (rawTerm?: string) => {
+    const trimmed = String(rawTerm !== undefined ? rawTerm : query).trim();
     if (!trimmed) {
       searchSeqRef.current += 1;
       setIsSearching(false);
@@ -127,18 +126,12 @@ export const SearchView: React.FC<SearchViewProps> = ({
     }
 
     const requestId = ++searchSeqRef.current;
-    if (isSupabaseConfigured) {
-      setIsSearching(true);
+    if (!isSupabaseConfigured) {
+      setIsSearching(false);
+      return;
     }
-
-    const timer = window.setTimeout(async () => {
-      if (!isSupabaseConfigured) {
-        if (searchSeqRef.current === requestId) {
-          setIsSearching(false);
-        }
-        return;
-      }
-
+    setIsSearching(true);
+    try {
       const res = await searchPlatformLive(trimmed, currentUserId);
       if (searchSeqRef.current !== requestId) return;
 
@@ -153,13 +146,23 @@ export const SearchView: React.FC<SearchViewProps> = ({
         setRemoteVoiceRooms(null);
         setRemoteLiveStreams(null);
       }
-      setIsSearching(false);
-    }, 260);
+    } finally {
+      if (searchSeqRef.current === requestId) {
+        setIsSearching(false);
+      }
+    }
+  };
 
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [query, currentUserId]);
+  useEffect(() => {
+    if (!query.trim()) {
+      searchSeqRef.current += 1;
+      setIsSearching(false);
+      setRemoteUsers(null);
+      setRemotePosts(null);
+      setRemoteVoiceRooms(null);
+      setRemoteLiveStreams(null);
+    }
+  }, [query]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const hasQuery = normalizedQuery.length > 0;
@@ -406,7 +409,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
       {/* Sticky Search Bar + 4 Category Tabs */}
       <header className="sticky top-0 z-20 bg-[#0B0F19]/95 backdrop-blur-lg border-b border-white/10 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3">
         <div className="max-w-4xl mx-auto space-y-3">
-          <div className="flex items-center gap-2.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void executeSearch(query);
+            }}
+            className="flex items-center gap-2"
+          >
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-amber-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -432,10 +441,18 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 </button>
               )}
             </div>
-            {isSearching && (
-              <Loader2 className="w-5 h-5 text-amber-400 animate-spin shrink-0" />
-            )}
-          </div>
+            <button
+              type="submit"
+              disabled={isSearching}
+              className="min-h-[44px] px-4 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60"
+            >
+              {isSearching ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <span>Axtar</span>
+              )}
+            </button>
+          </form>
 
           {/* 4 Category Tabs */}
           <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl bg-[#131928] border border-white/10">
@@ -492,7 +509,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   <button
                     key={tag}
                     type="button"
-                    onClick={() => setQuery(tag)}
+                    onClick={() => {
+                      setQuery(tag);
+                      void executeSearch(tag);
+                    }}
                     className="min-h-[36px] px-3.5 rounded-full bg-[#131928] hover:bg-amber-400/15 border border-white/12 hover:border-amber-400/45 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Hash className="w-3.5 h-3.5 text-amber-400" />

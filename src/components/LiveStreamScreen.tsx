@@ -2632,18 +2632,31 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                       type="button"
                       onClick={async () => {
                         try {
-                          const lt = (
-                            window as unknown as {
-                              PulTokLiveTools?: {
-                                translateText?: (t: string, l: string) => Promise<string>;
-                              };
-                            }
-                          ).PulTokLiveTools;
-                          if (!lt?.translateText) return;
-                          const tr = await lt.translateText(m.text, translateLang);
-                          setTranslatedLiveMsgs((prev) => ({ ...prev, [m.id]: tr }));
+                          const w = window as unknown as {
+                            pultokTranslate?: (t: string, l?: string) => Promise<string>;
+                            PulTokLiveTools?: {
+                              translateText?: (t: string, l: string) => Promise<string>;
+                            };
+                          };
+                          const fn = w.pultokTranslate || w.PulTokLiveTools?.translateText;
+                          if (!fn) {
+                            setTranslatedLiveMsgs((prev) => ({
+                              ...prev,
+                              [m.id]: 'Tərcümə xidməti əlçatan deyil.',
+                            }));
+                            return;
+                          }
+                          const tr = await fn(m.text, translateLang);
+                          const tag = translateLang.toUpperCase();
+                          setTranslatedLiveMsgs((prev) => ({
+                            ...prev,
+                            [m.id]: `[${tag}] ${tr}`,
+                          }));
                         } catch {
-                          // ignore network errors silently
+                          setTranslatedLiveMsgs((prev) => ({
+                            ...prev,
+                            [m.id]: 'Tərcümə alınmadı. Yenidən cəhd edin.',
+                          }));
                         }
                       }}
                       title="Tərcümə et"
@@ -2656,7 +2669,7 @@ export const LiveStreamScreen: React.FC<LiveStreamScreenProps> = ({
                   </div>
                   {translatedLiveMsgs[m.id] && (
                     <p className="text-[11px] text-amber-200/90 italic">
-                      🌐 {translatedLiveMsgs[m.id]}
+                      {translatedLiveMsgs[m.id]}
                     </p>
                   )}
                 </div>

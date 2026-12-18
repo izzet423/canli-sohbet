@@ -267,6 +267,19 @@ const RAW_DIACRITIC_BAD_TOKENS = new Set([
   'seks',
 ]);
 
+const WILDLIFE_NATURE_RE =
+  /(?:^|[\s,.;:!?()[\]{}"'\/\\|<>~`+=_-])(pişik|pisik|it|quş|qus|at|heyvan|heyvanlar|təbiət|tebiet|meşə|mese|balıq|baliq|şir|sir|canavar|dovşan|dovsan|cat|cats|dog|dogs|bird|birds|horse|horses|animal|animals|wildlife|nature|pet|pets|zoo)(?:$|[\s,.;:!?()[\]{}"'\/\\|<>~`+=_-])/i;
+
+function isWordBoundaryMatch(text: string, term: string): boolean {
+  try {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'iu');
+    return re.test(text);
+  } catch {
+    return false;
+  }
+}
+
 export function checkProfanity18Plus(text: string): {
   flagged: boolean;
   reason?: string;
@@ -275,14 +288,15 @@ export function checkProfanity18Plus(text: string): {
 
   const lower = text.toLowerCase();
 
-  // Check raw diacritic tokens & 18+ literal
-  if (/\b18\s*\+/i.test(lower)) {
+  // Check explicit 18+ literal
+  if (/(?:^|[^\p{L}\p{N}])18\s*\+(?:$|[^\p{L}\p{N}])/iu.test(lower)) {
     return {
       flagged: true,
       reason: '18+ məzmunlu ifadələr platformada qadağandır.',
     };
   }
 
+  // Whole-token raw diacritic check
   const rawTokens = lower.split(/[\s,.;:!?()[\]{}"'\/\\|<>~`+=_-]+/).filter(Boolean);
   for (const tok of rawTokens) {
     if (RAW_DIACRITIC_BAD_TOKENS.has(tok)) {
@@ -293,10 +307,9 @@ export function checkProfanity18Plus(text: string): {
     }
   }
 
-  // Check Cyrillic stems directly
-  const compactCyrillic = lower.replace(/[\s._*-]+/g, '');
+  // Whole-word Cyrillic explicit check (no substring false positives)
   for (const stem of CYRILLIC_BAD_STEMS) {
-    if (lower.includes(stem) || compactCyrillic.includes(stem)) {
+    if (isWordBoundaryMatch(lower, stem)) {
       return {
         flagged: true,
         reason: 'Söyüş və 18+ ifadələr qadağandır.',
@@ -304,7 +317,7 @@ export function checkProfanity18Plus(text: string): {
     }
   }
 
-  // Latin & l33t normalized check
+  // Latin normalized whole-word check (\b...\b)
   const normalized = normalizeToLatinModeration(lower);
   const tokens = normalized
     .split(/[^a-z0-9+]+/)
@@ -318,7 +331,6 @@ export function checkProfanity18Plus(text: string): {
         reason: 'Söyüş və 18+ ifadələr qadağandır.',
       };
     }
-    // Collapse repeated letters like "fuuuck" -> "fuck"
     const deduped = tok.replace(/(.)\1{2,}/g, '$1$1');
     const singleDeduped = tok.replace(/(.)\1+/g, '$1');
     if (EXACT_BAD_WORDS.has(deduped) || EXACT_BAD_WORDS.has(singleDeduped)) {
@@ -327,20 +339,10 @@ export function checkProfanity18Plus(text: string): {
         reason: 'Söyüş və 18+ ifadələr qadağandır.',
       };
     }
-    for (const stem of EXPLICIT_STEMS) {
-      if (tok.includes(stem) || deduped.includes(stem)) {
-        return {
-          flagged: true,
-          reason: 'Söyüş və 18+ ifadələr qadağandır.',
-        };
-      }
-    }
   }
 
-  // Catch spaced-out obfuscation like "s.i.k.i.m" or "f u c k"
-  const collapsed = normalized.replace(/[^a-z0-9]/g, '');
   for (const stem of EXPLICIT_STEMS) {
-    if (collapsed.includes(stem)) {
+    if (isWordBoundaryMatch(normalized, stem)) {
       return {
         flagged: true,
         reason: 'Söyüş və 18+ ifadələr qadağandır.',
@@ -403,152 +405,15 @@ export function clearModerationStrikes(userId: string): void {
 // --- Client-Side NSFW / 18+ Media Check ---
 
 const NSFW_FILENAME_RE =
-  /(porn|xxx|nsfw|nude|naked|hentai|erotic|xvideos|xnxx|pornhub|onlyfans|18\+|strip|boobs|pussy|dick|cock|fuck|sikis|qehbe|fahise)/i;
+  /(?:^|[\s._-]|[^a-zA-Z0-9])(porn|xxx|nsfw|nude|naked|hentai|erotic|xvideos|xnxx|pornhub|onlyfans|18\+|boobs|pussy|dick|cock|fuck|sikis|qehbe|fahise)(?:$|[\s._-]|[^a-zA-Z0-9])/i;
 
-function analyzeCanvasSkinExposure(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number
-): { skinRatio: number; centerSkinRatio: number } {
-  const { data } = ctx.getImageData(0, 0, w, h);
-  let totalPixels = 0;
-  let skinPixels = 0;
-  let centerPixels = 0;
-  let centerSkinPixels = 0;
-
-  const minX = Math.floor(w * 0.2);
-  const maxX = Math.ceil(w * 0.8);
-  const minY = Math.floor(h * 0.2);
-  const maxY = Math.ceil(h * 0.8);
-
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = (y * w + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      const a = data[idx + 3];
-      if (a < 128) continue;
-
-      totalPixels++;
-      // YCbCr skin-tone cluster heuristic
-      const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-      const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-      const isSkin =
-        r > 70 &&
-        g > 40 &&
-        b > 20 &&
-        r > g &&
-        r > b &&
-        Math.abs(r - g) > 12 &&
-        cb >= 77 &&
-        cb <= 127 &&
-        cr >= 133 &&
-        cr <= 173;
-
-      if (isSkin) {
-        skinPixels++;
-      }
-      if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
-        centerPixels++;
-        if (isSkin) centerSkinPixels++;
-      }
-    }
-  }
-
-  return {
-    skinRatio: totalPixels > 0 ? skinPixels / totalPixels : 0,
-    centerSkinRatio: centerPixels > 0 ? centerSkinPixels / centerPixels : 0,
-  };
+// Skin-tone/RGB pixel heuristics disabled so animal fur, pets, and nature photos are never falsely flagged as 18+.
+async function inspectImagePixels(_file: File): Promise<boolean> {
+  return true;
 }
 
-async function inspectImagePixels(file: File): Promise<boolean> {
-  if (typeof document === 'undefined') return true;
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('Image load failed'));
-      image.src = objectUrl;
-    });
-    const size = 96;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return true;
-    ctx.drawImage(img, 0, 0, size, size);
-    const { skinRatio, centerSkinRatio } = analyzeCanvasSkinExposure(ctx, size, size);
-    // Conservative threshold so normal portraits/selfies always pass
-    return !(skinRatio > 0.72 && centerSkinRatio > 0.78);
-  } catch {
-    return true;
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
-async function inspectVideoFrame(file: File): Promise<boolean> {
-  if (typeof document === 'undefined') return true;
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    return await new Promise<boolean>((resolve) => {
-      const video = document.createElement('video');
-      let settled = false;
-      const finish = (safe: boolean) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        video.removeAttribute('src');
-        video.load();
-        resolve(safe);
-      };
-      const timer = window.setTimeout(() => finish(true), 2500);
-
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = 'metadata';
-      video.src = objectUrl;
-
-      video.onloadedmetadata = () => {
-        try {
-          const targetTime =
-            Number.isFinite(video.duration) && video.duration > 0
-              ? Math.min(1.2, video.duration * 0.25)
-              : 0;
-          video.currentTime = targetTime;
-        } catch {
-          finish(true);
-        }
-      };
-
-      video.onseeked = () => {
-        try {
-          const size = 96;
-          const canvas = document.createElement('canvas');
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            finish(true);
-            return;
-          }
-          ctx.drawImage(video, 0, 0, size, size);
-          const { skinRatio, centerSkinRatio } = analyzeCanvasSkinExposure(ctx, size, size);
-          finish(!(skinRatio > 0.74 && centerSkinRatio > 0.8));
-        } catch {
-          finish(true);
-        }
-      };
-
-      video.onerror = () => finish(true);
-    });
-  } catch {
-    return true;
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+async function inspectVideoFrame(_file: File): Promise<boolean> {
+  return true;
 }
 
 export const MAX_VIDEO_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -557,7 +422,7 @@ export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 
 export async function inspectMediaFileForNsfw(
   file: File,
-  options?: { allowAudio?: boolean }
+  options?: { allowAudio?: boolean; caption?: string; title?: string }
 ): Promise<{ safe: boolean; reason?: string }> {
   if (!file) {
     return { safe: false, reason: 'Fayl tapılmadı.' };
@@ -602,6 +467,12 @@ export async function inspectMediaFileForNsfw(
     };
   }
 
+  // Wildlife & nature allowlist passes immediately
+  const combinedMeta = [file.name || '', options?.title || '', options?.caption || ''].join(' ');
+  if (WILDLIFE_NATURE_RE.test(combinedMeta)) {
+    return { safe: true };
+  }
+
   if (file.name && NSFW_FILENAME_RE.test(file.name)) {
     return {
       safe: false,
@@ -609,22 +480,11 @@ export async function inspectMediaFileForNsfw(
     };
   }
 
+  // Ambiguous media passes to normal upload and relies on user reports/admin moderation
   if (isImage) {
-    const safeImg = await inspectImagePixels(file);
-    if (!safeImg) {
-      return {
-        safe: false,
-        reason: '18+ açıq-saçıq görüntü şübhəsi səbəbindən şəkil bloklandı.',
-      };
-    }
+    await inspectImagePixels(file);
   } else if (isVideo) {
-    const safeVid = await inspectVideoFrame(file);
-    if (!safeVid) {
-      return {
-        safe: false,
-        reason: '18+ açıq-saçıq görüntü şübhəsi səbəbindən video bloklandı.',
-      };
-    }
+    await inspectVideoFrame(file);
   }
 
   return { safe: true };

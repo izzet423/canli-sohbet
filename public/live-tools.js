@@ -96,46 +96,74 @@
     }
   }
 
-  function translateText(text, targetLang) {
+  async function pultokTranslate(text, target) {
+    var clean = String(text || '').trim();
+    var lang = String(target || 'az').trim().toLowerCase() || 'az';
+    if (!clean) return '';
+
+    // 1. Primary: Google Translate GTX endpoint
     try {
-      var clean = String(text || '').trim();
-      var lang = String(targetLang || 'az').toLowerCase();
-      if (!clean) return Promise.resolve('');
-      var url =
+      var gUrl =
+        'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+        encodeURIComponent(lang) +
+        '&dt=t&q=' +
+        encodeURIComponent(clean);
+      var gRes = await fetch(gUrl);
+      if (gRes && gRes.ok) {
+        var gData = await gRes.json();
+        if (Array.isArray(gData && gData[0])) {
+          var gJoined = gData[0]
+            .map(function (part) {
+              return part && part[0] ? String(part[0]) : '';
+            })
+            .join('')
+            .trim();
+          if (gJoined) return gJoined;
+        }
+      }
+    } catch (e) {
+      // Fallback to MyMemory below
+    }
+
+    // 2. Fallback: MyMemory API
+    try {
+      var mUrl =
         'https://api.mymemory.translated.net/get?q=' +
         encodeURIComponent(clean) +
         '&langpair=autodetect|' +
         encodeURIComponent(lang);
-
-      return fetch(url)
-        .then(function (r) {
-          return r.json();
-        })
-        .then(function (data) {
-          var translated =
-            data &&
-            data.responseData &&
-            typeof data.responseData.translatedText === 'string'
-              ? data.responseData.translatedText
-              : '';
-          if (translated && translated.toUpperCase().indexOf('MYMEMORY WARNING') === -1) {
-            return translated;
-          }
-          return clean;
-        })
-        .catch(function () {
-          return clean;
-        });
+      var mRes = await fetch(mUrl);
+      if (mRes && mRes.ok) {
+        var mData = await mRes.json();
+        var translated =
+          mData &&
+          mData.responseData &&
+          typeof mData.responseData.translatedText === 'string'
+            ? mData.responseData.translatedText.trim()
+            : '';
+        if (translated && translated.toUpperCase().indexOf('MYMEMORY WARNING') === -1) {
+          return translated;
+        }
+      }
     } catch (e) {
-      return Promise.resolve(String(text || '').trim());
+      // Throw below so UI displays a clear error message
     }
+
+    throw new Error('Tərcümə xidmətinə qoşulmaq alınmadı.');
   }
+
+  function translateText(text, targetLang) {
+    return pultokTranslate(text, targetLang);
+  }
+
+  window.pultokTranslate = pultokTranslate;
 
   window.PulTokLiveTools = {
     countries: COUNTRIES,
     languages: LANGUAGES,
     getCountryFlag: getCountryFlag,
     translateText: translateText,
+    pultokTranslate: pultokTranslate,
     quizQuestions: QUIZ_QUESTIONS,
   };
 })();

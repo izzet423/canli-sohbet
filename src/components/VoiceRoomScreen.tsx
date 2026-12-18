@@ -3036,18 +3036,31 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                           type="button"
                           onClick={async () => {
                             try {
-                              const lt = (
-                                window as unknown as {
-                                  PulTokLiveTools?: {
-                                    translateText?: (t: string, l: string) => Promise<string>;
-                                  };
-                                }
-                              ).PulTokLiveTools;
-                              if (!lt?.translateText) return;
-                              const tr = await lt.translateText(msg.text, translateLang);
-                              setTranslatedRoomMsgs((prev) => ({ ...prev, [msg.id]: tr }));
+                              const w = window as unknown as {
+                                pultokTranslate?: (t: string, l?: string) => Promise<string>;
+                                PulTokLiveTools?: {
+                                  translateText?: (t: string, l: string) => Promise<string>;
+                                };
+                              };
+                              const fn = w.pultokTranslate || w.PulTokLiveTools?.translateText;
+                              if (!fn) {
+                                setTranslatedRoomMsgs((prev) => ({
+                                  ...prev,
+                                  [msg.id]: 'Tərcümə xidməti əlçatan deyil.',
+                                }));
+                                return;
+                              }
+                              const tr = await fn(msg.text, translateLang);
+                              const tag = translateLang.toUpperCase();
+                              setTranslatedRoomMsgs((prev) => ({
+                                ...prev,
+                                [msg.id]: `[${tag}] ${tr}`,
+                              }));
                             } catch {
-                              // ignore network errors silently
+                              setTranslatedRoomMsgs((prev) => ({
+                                ...prev,
+                                [msg.id]: 'Tərcümə alınmadı. Yenidən cəhd edin.',
+                              }));
                             }
                           }}
                           title="Tərcümə et"
@@ -3060,7 +3073,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomScreenProps> = ({
                       </div>
                       {translatedRoomMsgs[msg.id] && (
                         <p className="text-[11px] text-amber-200/90 italic border-t border-white/10 pt-1">
-                          🌐 {translatedRoomMsgs[msg.id]}
+                          {translatedRoomMsgs[msg.id]}
                         </p>
                       )}
                     </div>

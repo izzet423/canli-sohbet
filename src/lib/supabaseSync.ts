@@ -3914,7 +3914,7 @@ export async function searchPlatformLive(
         .select('*')
         .or(`username.ilike.${pattern},full_name.ilike.${pattern}`)
         .order('followers_count', { ascending: false })
-        .limit(24),
+        .limit(20),
       supabase
         .from('posts')
         .select('*')
@@ -3922,7 +3922,7 @@ export async function searchPlatformLive(
           `caption.ilike.${pattern},audio_title.ilike.${pattern},author_username.ilike.${pattern},author_name.ilike.${pattern}`
         )
         .order('created_at', { ascending: false })
-        .limit(30),
+        .limit(20),
       supabase
         .from('live_rooms')
         .select('*')
@@ -3930,7 +3930,7 @@ export async function searchPlatformLive(
           `title.ilike.${pattern},category.ilike.${pattern},owner_name.ilike.${pattern}`
         )
         .order('participant_count', { ascending: false })
-        .limit(24),
+        .limit(20),
     ]);
 
     const users = Array.isArray(profilesRes.data)

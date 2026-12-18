@@ -1,37 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Ban,
-  BarChart3,
-  Bell,
   Check,
   CheckCircle2,
   Coins,
-  CreditCard,
   Crown,
-  Edit3,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  FileText,
   Flag,
-  Gift,
-  Megaphone,
-  MessageSquare,
-  Plus,
+  History,
+  LayoutDashboard,
+  Lock,
   Radio,
+  Receipt,
   RefreshCw,
-  Save,
-  Settings,
-  ShieldAlert,
+  Search,
   ShieldCheck,
-  Sparkles,
-  Trash2,
   Users,
-  Wallet,
   X,
   XCircle,
 } from 'lucide-react';
-import { ASSETS, OWNER_EMAIL } from '../data/seedData';
+import { ASSETS } from '../data/seedData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AffiliateProductItem,
@@ -143,7 +130,90 @@ interface AdminPanelModalProps {
   onUpdateSiteSettings: (updates: SiteSettings) => void;
 }
 
-type AdminTab = 'users' | 'orders' | 'content' | 'reports' | 'pricing' | 'settings';
+type AdminTab = 'overview' | 'receipts' | 'reports' | 'users' | 'audit';
+type ReceiptFilter = 'pending' | 'approved' | 'rejected';
+type ReportFilter = 'open' | 'resolved';
+
+interface RemoteReceiptRow {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  packageCoins: number;
+  amountAzn: number;
+  method: string;
+  transactionId: string;
+  receiptUrl: string;
+  status: ReceiptFilter;
+  reason: string;
+  createdAt: string;
+}
+
+interface RemoteReportRow {
+  id: string;
+  reportedUserId: string;
+  reportedUserName: string;
+  reportedUserUsername: string;
+  reporterName: string;
+  reason: string;
+  details: string;
+  status: ReportFilter;
+  rawStatus: string;
+  createdAt: string;
+}
+
+interface RemoteUserRow {
+  id: string;
+  fullName: string;
+  username: string;
+  avatarUrl: string;
+  countryFlag: string;
+  coins: number;
+  silverCoins: number;
+  diamonds: number;
+  isBanned: boolean;
+  role: string;
+}
+
+interface AuditLogRow {
+  id: string;
+  action: string;
+  targetId: string;
+  note: string;
+  createdAt: string;
+}
+
+function formatDateShort(raw: unknown): string {
+  try {
+    if (!raw) return '—';
+    const d = new Date(String(raw));
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toLocaleString('az-AZ', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '—';
+  }
+}
+
+function normalizeReceiptStatus(raw: unknown): ReceiptFilter {
+  const s = String(raw || '').toLowerCase();
+  if (s === 'approved' || s === 'təsdiqləndi' || s === 'tesdiqlendi') return 'approved';
+  if (s === 'rejected' || s === 'rədd edildi' || s === 'redd edildi') return 'rejected';
+  return 'pending';
+}
+
+function normalizeReportStatus(raw: unknown): ReportFilter {
+  const s = String(raw || '').toLowerCase();
+  if (s === 'resolved' || s === 'dismissed' || s === 'həll edildi' || s === 'hell edildi') {
+    return 'resolved';
+  }
+  return 'open';
+}
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   isOpen,
@@ -151,156 +221,104 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   users: rawUsers,
   voiceRooms: rawVoiceRooms,
   liveStreams: rawLiveStreams,
-  posts: rawPosts,
-  giftCatalog: rawGiftCatalog,
-  coinPackages: rawCoinPackages,
-  siteSettings,
-  paymentSettings,
   paymentRequests: rawPaymentRequests,
-  withdrawalRequests: rawWithdrawalRequests,
-  giftLogs: rawGiftLogs,
-  postReports: rawPostReports,
   userReports: rawUserReports = [],
-  supportMessages: rawSupportMessages,
-  youtubeTasks: rawYoutubeTasks,
-  affiliateProducts: rawAffiliateProducts,
-  integrationsConfig,
   totalGiftCoinsVolume,
   totalGiftsSentCount,
   onClose,
-  onGiveCoins,
-  onUpdateUser,
   onToggleBan,
-  onToggleAdminRole,
-  onDeleteUser,
   onApprovePaymentOrder,
   onRejectPaymentOrder,
-  onUpdateWithdrawalStatus,
-  onUpdatePaymentSettings,
-  onUpdateVoiceRoom,
-  onCloseVoiceRoom,
-  onUpdateLiveStream,
-  onCloseLiveStream,
-  onCreatePost,
-  onUpdatePost,
-  onDeletePost,
-  onResolvePostReport,
   onBanReportedUser,
   onResolveUserReport,
-  onReplySupportMessage,
-  onAddYouTubeTask,
-  onDeleteYouTubeTask,
-  onAddAffiliateProduct,
-  onDeleteAffiliateProduct,
-  onUpdateIntegrationsConfig,
-  onSendAnnouncement,
-  onUpdateGift,
-  onAddGift,
-  onUpdateCoinPackage,
-  onUpdateSiteSettings,
 }) => {
   const users = Array.isArray(rawUsers) ? rawUsers : [];
   const voiceRooms = Array.isArray(rawVoiceRooms) ? rawVoiceRooms : [];
   const liveStreams = Array.isArray(rawLiveStreams) ? rawLiveStreams : [];
-  const posts = Array.isArray(rawPosts) ? rawPosts : [];
-  const giftCatalog = Array.isArray(rawGiftCatalog) ? rawGiftCatalog : [];
-  const coinPackages = Array.isArray(rawCoinPackages) ? rawCoinPackages : [];
-  const paymentRequests = Array.isArray(rawPaymentRequests)
-    ? rawPaymentRequests
-    : [];
-  const withdrawalRequests = Array.isArray(rawWithdrawalRequests)
-    ? rawWithdrawalRequests
-    : [];
-  const giftLogs = Array.isArray(rawGiftLogs) ? rawGiftLogs : [];
-  const postReports = Array.isArray(rawPostReports) ? rawPostReports : [];
+  const paymentRequests = Array.isArray(rawPaymentRequests) ? rawPaymentRequests : [];
   const userReports = Array.isArray(rawUserReports) ? rawUserReports : [];
-  const supportMessages = Array.isArray(rawSupportMessages)
-    ? rawSupportMessages
-    : [];
-  const youtubeTasks = Array.isArray(rawYoutubeTasks) ? rawYoutubeTasks : [];
-  const affiliateProducts = Array.isArray(rawAffiliateProducts)
-    ? rawAffiliateProducts
-    : [];
 
-  const [tab, setTab] = useState<AdminTab>('users');
-  const [coinGrantAmount, setCoinGrantAmount] = useState<number>(500);
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [isAdminVerified, setIsAdminVerified] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{
+    text: string;
+    tone: 'ok' | 'err';
+  } | null>(null);
 
-  // User inline edit state
-  const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [userDraft, setUserDraft] = useState<{
-    fullName: string;
-    bio: string;
-    coins: string;
-  }>({ fullName: '', bio: '', coins: '0' });
-
-  // Payment settings draft
-  const [payDraft, setPayDraft] = useState<PaymentSettingsConfig>(paymentSettings);
-  const [showBotToken, setShowBotToken] = useState(false);
-  const [previewReceiptUrl, setPreviewReceiptUrl] = useState<string | null>(null);
-
-  // Content (Rooms & Posts) edit/create states
-  const [newPostCaption, setNewPostCaption] = useState('');
-  const [newPostImage, setNewPostImage] = useState(ASSETS.coverBaku);
-  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
-  const [roomDraft, setRoomDraft] = useState<{ title: string; category: string }>({
-    title: '',
-    category: '',
-  });
-  const [editingStreamId, setEditingStreamId] = useState<string | null>(null);
-  const [streamTitleDraft, setStreamTitleDraft] = useState('');
-  const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [postCaptionDraft, setPostCaptionDraft] = useState('');
-
-  // Gifts & Coin Packages edit/add states
-  const [editingGiftId, setEditingGiftId] = useState<string | null>(null);
-  const [giftDraft, setGiftDraft] = useState<{
-    emoji: string;
-    name: string;
-    cost: string;
-  }>({ emoji: '🎁', name: '', cost: '100' });
-  const [newGiftEmoji, setNewGiftEmoji] = useState('💎');
-  const [newGiftName, setNewGiftName] = useState('');
-  const [newGiftCost, setNewGiftCost] = useState('300');
-  const [newGiftCategory, setNewGiftCategory] = useState<GiftCategory>('luxury');
-
-  const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
-  const [pkgDraft, setPkgDraft] = useState<{ coins: string; aznPrice: string }>({
-    coins: '100',
-    aznPrice: '2',
-  });
-
-  // Site Settings, Announcement, Tasks & Integrations drafts
-  const [siteDraft, setSiteDraft] = useState<SiteSettings>(siteSettings);
-  const [announcementText, setAnnouncementText] = useState('');
-  const [ytTitle, setYtTitle] = useState('');
-  const [ytUrl, setYtUrl] = useState('https://www.youtube.com/@zenfluxai');
-  const [ytChannel, setYtChannel] = useState('@zenfluxai');
-  const [ytCoins, setYtCoins] = useState('100');
-  const [affTitle, setAffTitle] = useState('');
-  const [affUrl, setAffUrl] = useState('https://');
-  const [affCommission, setAffCommission] = useState('10% Komissiya');
-  const [intDraft, setIntDraft] =
-    useState<PlatformIntegrationsConfig>(integrationsConfig);
-  const [rpcStats, setRpcStats] = useState<{
+  // Overview KPI stats
+  const [kpi, setKpi] = useState<{
     totalUsers: number | null;
     pendingReceipts: number | null;
     openReports: number | null;
-  }>({ totalUsers: null, pendingReceipts: null, openReports: null });
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [rpcStatusNote, setRpcStatusNote] = useState<string | null>(null);
-  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+    activeRooms: number | null;
+  }>({
+    totalUsers: null,
+    pendingReceipts: null,
+    openReports: null,
+    activeRooms: null,
+  });
 
-  const hasAdminRole =
-    currentUser.role === 'owner' ||
-    currentUser.role === 'admin' ||
-    currentUser.role === 'superadmin' ||
-    currentUser.email?.toLowerCase() === OWNER_EMAIL;
+  // Receipts state
+  const [receiptFilter, setReceiptFilter] = useState<ReceiptFilter>('pending');
+  const [remoteReceipts, setRemoteReceipts] = useState<RemoteReceiptRow[]>([]);
+  const [receiptsLoaded, setReceiptsLoaded] = useState(false);
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
-  const refreshAdminCounters = async () => {
-    if (!isSupabaseConfigured || !supabase || !hasAdminRole) return;
-    setStatsLoading(true);
+  // Reports state
+  const [reportFilter, setReportFilter] = useState<ReportFilter>('open');
+  const [remoteReports, setRemoteReports] = useState<RemoteReportRow[]>([]);
+  const [reportsLoaded, setReportsLoaded] = useState(false);
+
+  // Users search state (only queries on explicit "Axtar" button click)
+  const [userSearchInput, setUserSearchInput] = useState('');
+  const [searchedUsers, setSearchedUsers] = useState<RemoteUserRow[]>([]);
+  const [usersSearchExecuted, setUsersSearchExecuted] = useState(false);
+
+  // Audit logs state
+  const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+  const [auditLoaded, setAuditLoaded] = useState(false);
+
+  const showNote = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setStatusMessage({ text, tone });
+  }, []);
+
+  // Verify admin strictly via public.is_admin() RPC (no hardcoded passwords, emails, or UIDs)
+  useEffect(() => {
+    if (!isOpen) {
+      setIsAdminVerified(null);
+      setStatusMessage(null);
+      setLightboxUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const verify = async () => {
+      try {
+        if (!isSupabaseConfigured || !supabase) {
+          if (!cancelled) setIsAdminVerified(false);
+          return;
+        }
+        const { data, error } = await supabase.rpc('is_admin');
+        if (!cancelled) {
+          setIsAdminVerified(!error && data === true);
+        }
+      } catch {
+        if (!cancelled) setIsAdminVerified(false);
+      }
+    };
+    void verify();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, currentUser?.id]);
+
+  const fetchOverview = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+    setLoading(true);
     try {
-      const [usersRes, receiptsRes, reportsRes] = await Promise.all([
+      const [uRes, rRes, repRes, roomsRes] = await Promise.all([
         supabase.from('profiles').select('id', { count: 'exact' }).limit(20),
         supabase
           .from('payment_receipts')
@@ -312,166 +330,482 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           .select('id,status', { count: 'exact' })
           .eq('status', 'open')
           .limit(20),
+        supabase
+          .from('live_rooms')
+          .select('id', { count: 'exact' })
+          .limit(20),
       ]);
-      setRpcStats({
+
+      setKpi({
         totalUsers:
-          !usersRes.error && typeof usersRes.count === 'number'
-            ? usersRes.count
-            : !usersRes.error && Array.isArray(usersRes.data)
-            ? usersRes.data.length
+          !uRes.error && typeof uRes.count === 'number'
+            ? uRes.count
+            : !uRes.error && Array.isArray(uRes.data)
+            ? uRes.data.length
             : null,
         pendingReceipts:
-          !receiptsRes.error && typeof receiptsRes.count === 'number'
-            ? receiptsRes.count
-            : !receiptsRes.error && Array.isArray(receiptsRes.data)
-            ? receiptsRes.data.length
+          !rRes.error && typeof rRes.count === 'number'
+            ? rRes.count
+            : !rRes.error && Array.isArray(rRes.data)
+            ? rRes.data.length
             : null,
         openReports:
-          !reportsRes.error && typeof reportsRes.count === 'number'
-            ? reportsRes.count
-            : !reportsRes.error && Array.isArray(reportsRes.data)
-            ? reportsRes.data.length
+          !repRes.error && typeof repRes.count === 'number'
+            ? repRes.count
+            : !repRes.error && Array.isArray(repRes.data)
+            ? repRes.data.length
+            : null,
+        activeRooms:
+          !roomsRes.error && typeof roomsRes.count === 'number'
+            ? roomsRes.count
+            : !roomsRes.error && Array.isArray(roomsRes.data)
+            ? roomsRes.data.length
             : null,
       });
     } catch {
-      // Səssiz fallback: props sayğacları göstərilir
+      showNote('İcmal məlumatları yüklənərkən xəta oldu.', 'err');
     } finally {
-      setStatsLoading(false);
+      setLoading(false);
+    }
+  }, [showNote]);
+
+  const fetchReceipts = useCallback(
+    async (status: ReceiptFilter) => {
+      if (!isSupabaseConfigured || !supabase) {
+        setReceiptsLoaded(true);
+        return;
+      }
+      setLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('payment_receipts')
+          .select('*')
+          .eq('status', status)
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (error) {
+          setRemoteReceipts([]);
+        } else if (Array.isArray(data)) {
+          setRemoteReceipts(
+            data.map((row: Record<string, unknown>) => ({
+              id: String(row.id || ''),
+              userId: String(row.user_id || ''),
+              userName: String(row.user_name || row.full_name || 'İstifadəçi'),
+              userUsername: String(row.user_username || row.username || ''),
+              packageCoins: Number(row.package_coins || row.coins || 0),
+              amountAzn: Number(row.amount_azn || row.amount || 0),
+              method: String(row.method || 'Kartdan-Karta'),
+              transactionId: String(row.transaction_id || row.reference || '—'),
+              receiptUrl: String(row.receipt_url || row.image_url || ''),
+              status: normalizeReceiptStatus(row.status),
+              reason: String(row.reject_reason || row.reason || row.sender_note || ''),
+              createdAt: formatDateShort(row.created_at),
+            }))
+          );
+        }
+        setReceiptsLoaded(true);
+      } catch {
+        setRemoteReceipts([]);
+        setReceiptsLoaded(true);
+        showNote('Çeklər yüklənərkən xəta oldu.', 'err');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showNote]
+  );
+
+  const fetchReports = useCallback(
+    async (status: ReportFilter) => {
+      if (!isSupabaseConfigured || !supabase) {
+        setReportsLoaded(true);
+        return;
+      }
+      setLoading(true);
+      try {
+        let query = supabase
+          .from('user_reports')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (status === 'open') {
+          query = query.eq('status', 'open');
+        } else {
+          query = query.in('status', ['resolved', 'dismissed']);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          setRemoteReports([]);
+        } else if (Array.isArray(data)) {
+          setRemoteReports(
+            data.map((row: Record<string, unknown>) => ({
+              id: String(row.id || ''),
+              reportedUserId: String(row.reported_user_id || ''),
+              reportedUserName: String(row.reported_user_name || 'İstifadəçi'),
+              reportedUserUsername: String(row.reported_user_username || ''),
+              reporterName: String(row.reporter_name || 'İstifadəçi'),
+              reason: String(row.reason || 'Digər'),
+              details: String(row.details || ''),
+              status: normalizeReportStatus(row.status),
+              rawStatus: String(row.status || status),
+              createdAt: formatDateShort(row.created_at),
+            }))
+          );
+        }
+        setReportsLoaded(true);
+      } catch {
+        setRemoteReports([]);
+        setReportsLoaded(true);
+        showNote('Şikayətlər yüklənərkən xəta oldu.', 'err');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [showNote]
+  );
+
+  const handleSearchUsers = useCallback(async () => {
+    const q = userSearchInput.trim();
+    if (!q) {
+      setSearchedUsers([]);
+      setUsersSearchExecuted(true);
+      return;
+    }
+    setLoading(true);
+    setUsersSearchExecuted(true);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const clean = q.replace(/[%_,()]/g, '');
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('id,full_name,username,avatar_url,country_flag,coins,silver_coins,diamonds,is_banned,role')
+          .or(`full_name.ilike.%${clean}%,username.ilike.%${clean}%,id.eq.${clean}`)
+          .limit(20);
+
+        if (!error && Array.isArray(data)) {
+          setSearchedUsers(
+            data.map((row: Record<string, unknown>) => ({
+              id: String(row.id || ''),
+              fullName: String(row.full_name || 'İstifadəçi'),
+              username: String(row.username || ''),
+              avatarUrl: String(row.avatar_url || ASSETS.vipAvatar),
+              countryFlag: String(row.country_flag || '🇦🇿'),
+              coins: Number(row.coins || 0),
+              silverCoins: Number(row.silver_coins || 0),
+              diamonds: Number(row.diamonds || 0),
+              isBanned: Boolean(row.is_banned),
+              role: String(row.role || 'user'),
+            }))
+          );
+          return;
+        }
+      }
+
+      const lower = q.toLowerCase();
+      setSearchedUsers(
+        users
+          .filter(
+            (u) =>
+              u.id.toLowerCase().includes(lower) ||
+              u.fullName.toLowerCase().includes(lower) ||
+              u.username.toLowerCase().includes(lower)
+          )
+          .slice(0, 20)
+          .map((u) => ({
+            id: u.id,
+            fullName: u.fullName,
+            username: u.username,
+            avatarUrl: u.avatarUrl || ASSETS.vipAvatar,
+            countryFlag: u.countryFlag || '🇦🇿',
+            coins: u.coins || 0,
+            silverCoins: u.silverCoins || 0,
+            diamonds: u.diamonds || 0,
+            isBanned: Boolean(u.isBanned),
+            role: u.role || 'user',
+          }))
+      );
+    } catch {
+      setSearchedUsers([]);
+      showNote('İstifadəçi axtarışında xəta oldu.', 'err');
+    } finally {
+      setLoading(false);
+    }
+  }, [userSearchInput, users, showNote]);
+
+  const fetchAuditLogs = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuditLoaded(true);
+      return;
+    }
+    setLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('admin_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      if (error) {
+        setAuditLogs([]);
+      } else if (Array.isArray(data)) {
+        setAuditLogs(
+          data.map((row: Record<string, unknown>) => ({
+            id: String(row.id || ''),
+            action: String(row.action || row.event_type || 'Əməliyyat'),
+            targetId: String(row.target_id || row.entity_id || '—'),
+            note: String(row.note || row.reason || row.details || ''),
+            createdAt: formatDateShort(row.created_at),
+          }))
+        );
+      }
+      setAuditLoaded(true);
+    } catch {
+      setAuditLogs([]);
+      setAuditLoaded(true);
+      showNote('Tarixçə yüklənərkən xəta oldu.', 'err');
+    } finally {
+      setLoading(false);
+    }
+  }, [showNote]);
+
+  // Fetch strictly when panel is verified open and tab/filter changes (NO setInterval!)
+  useEffect(() => {
+    if (!isOpen || isAdminVerified !== true) return;
+    if (tab === 'overview') {
+      void fetchOverview();
+    } else if (tab === 'receipts') {
+      void fetchReceipts(receiptFilter);
+    } else if (tab === 'reports') {
+      void fetchReports(reportFilter);
+    } else if (tab === 'audit') {
+      void fetchAuditLogs();
+    }
+  }, [
+    isOpen,
+    isAdminVerified,
+    tab,
+    receiptFilter,
+    reportFilter,
+    fetchOverview,
+    fetchReceipts,
+    fetchReports,
+    fetchAuditLogs,
+  ]);
+
+  const handleManualRefresh = () => {
+    setStatusMessage(null);
+    if (tab === 'overview') {
+      void fetchOverview();
+    } else if (tab === 'receipts') {
+      void fetchReceipts(receiptFilter);
+    } else if (tab === 'reports') {
+      void fetchReports(reportFilter);
+    } else if (tab === 'users') {
+      if (userSearchInput.trim()) void handleSearchUsers();
+    } else if (tab === 'audit') {
+      void fetchAuditLogs();
     }
   };
 
-  useEffect(() => {
-    if (isOpen) {
-      setSiteDraft(siteSettings);
-      setPayDraft(paymentSettings);
-      setIntDraft(integrationsConfig);
+  const handleApproveReceipt = async (receiptId: string) => {
+    setBusyId(`approve_${receiptId}`);
+    setStatusMessage(null);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.rpc('approve_payment_receipt', {
+          p_receipt_id: receiptId,
+        });
+        if (error) {
+          showNote(error.message || 'Çek təsdiqlənmədi.', 'err');
+        } else {
+          showNote('Çek təsdiqləndi və sikkələr yükləndi.');
+        }
+      }
+      onApprovePaymentOrder(receiptId);
+      void fetchReceipts(receiptFilter);
+      void fetchOverview();
+    } catch {
+      showNote('Çek təsdiqlənərkən xəta oldu.', 'err');
+    } finally {
+      setBusyId(null);
     }
-  }, [isOpen, siteSettings, paymentSettings, integrationsConfig]);
+  };
 
-  useEffect(() => {
-    if (isOpen && hasAdminRole) {
-      void refreshAdminCounters();
-    }
-  }, [isOpen, hasAdminRole]);
-
-  const handleRejectReceiptRpc = async (receiptId: string) => {
-    setBusyActionId(receiptId);
-    setRpcStatusNote(null);
+  const handleRejectReceipt = async (receiptId: string) => {
+    const reason = (rejectReasons[receiptId] || '').trim() || 'Admin tərəfindən rədd edildi';
+    setBusyId(`reject_${receiptId}`);
+    setStatusMessage(null);
     try {
       if (isSupabaseConfigured && supabase) {
         const { error } = await supabase.rpc('reject_payment_receipt', {
           p_receipt_id: receiptId,
-          p_reason: 'Admin tərəfindən rədd edildi',
+          p_reason: reason,
         });
-        if (!error) {
-          setRpcStatusNote('Çek rədd edildi.');
+        if (error) {
+          showNote(error.message || 'Çek rədd edilmədi.', 'err');
+        } else {
+          showNote('Çek rədd edildi.');
         }
       }
-    } catch {
-      // RPC əlçatmaz olduqda lokal callback yeniləyir
-    } finally {
-      setBusyActionId(null);
       onRejectPaymentOrder(receiptId);
-      void refreshAdminCounters();
+      setRejectReasons((prev) => {
+        const next = { ...prev };
+        delete next[receiptId];
+        return next;
+      });
+      void fetchReceipts(receiptFilter);
+      void fetchOverview();
+    } catch {
+      showNote('Çek rədd edilərkən xəta oldu.', 'err');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleResolveReportRpc = async (reportId: string) => {
-    setBusyActionId(reportId);
-    setRpcStatusNote(null);
+  const handleResolveReport = async (
+    reportId: string,
+    nextStatus: 'resolved' | 'dismissed'
+  ) => {
+    setBusyId(`rep_${reportId}`);
+    setStatusMessage(null);
     try {
       if (isSupabaseConfigured && supabase) {
         const { error } = await supabase.rpc('resolve_report', {
           p_report_id: reportId,
-          p_status: 'resolved',
+          p_status: nextStatus,
         });
-        if (!error) {
-          setRpcStatusNote('Şikayət həll edildi.');
+        if (error) {
+          showNote(error.message || 'Şikayət yenilənmədi.', 'err');
+        } else {
+          showNote(
+            nextStatus === 'resolved'
+              ? 'Şikayət həll edildi.'
+              : 'Şikayət əsassız kimi bağlandı.'
+          );
         }
       }
-    } catch {
-      // RPC xətasında səssiz fallback
-    } finally {
-      setBusyActionId(null);
       onResolveUserReport?.(reportId);
-      void refreshAdminCounters();
+      void fetchReports(reportFilter);
+      void fetchOverview();
+    } catch {
+      showNote('Şikayət yenilənərkən xəta oldu.', 'err');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleToggleBanRpc = async (
+  const handleToggleBanUser = async (
     targetUserId: string,
-    reportId: string,
-    isCurrentlyBanned: boolean
+    currentlyBanned: boolean,
+    reportId?: string
   ) => {
-    setBusyActionId(`ban_${reportId}`);
-    setRpcStatusNote(null);
+    setBusyId(`ban_${targetUserId}`);
+    setStatusMessage(null);
     try {
       if (isSupabaseConfigured && supabase) {
         const { error } = await supabase.rpc('toggle_user_ban', {
           p_user_id: targetUserId,
         });
-        if (!error) {
-          setRpcStatusNote(isCurrentlyBanned ? 'İstifadəçinin banı açıldı.' : 'İstifadəçi banlandı.');
+        if (error) {
+          showNote(error.message || 'Ban əməliyyatı alınmadı.', 'err');
+        } else {
+          showNote(currentlyBanned ? 'İstifadəçinin banı açıldı.' : 'İstifadəçi banlandı.');
         }
       }
-    } catch {
-      // RPC xətasında səssiz fallback
-    } finally {
-      setBusyActionId(null);
-      if (!isCurrentlyBanned && onBanReportedUser) {
+      setSearchedUsers((prev) =>
+        prev.map((u) => (u.id === targetUserId ? { ...u, isBanned: !currentlyBanned } : u))
+      );
+      if (!currentlyBanned && reportId && onBanReportedUser) {
         onBanReportedUser(targetUserId, reportId);
       } else {
         onToggleBan(targetUserId);
       }
-      void refreshAdminCounters();
+    } catch {
+      showNote('Ban əməliyyatı zamanı xəta oldu.', 'err');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  if (!isOpen || !hasAdminRole) return null;
+  // Strictly block rendering unless public.is_admin() returned true
+  if (!isOpen || isAdminVerified !== true) return null;
 
-  const totalWalletCoins = users.reduce((sum, u) => sum + (u.coins || 0), 0);
-  const totalDiamonds = users.reduce((sum, u) => sum + (u.diamonds || 0), 0);
-  const pendingOrdersCount = paymentRequests.filter(
-    (r) => r.status === 'Gözləmədə'
-  ).length;
-  const openReportsCount =
-    userReports.filter((r) => r.status === 'Açıq').length +
-    postReports.filter((r) => r.status === 'Açıq').length;
+  const fallbackReceipts: RemoteReceiptRow[] = paymentRequests
+    .map((o) => ({
+      id: o.id,
+      userId: o.userId || '',
+      userName: o.userName || 'İstifadəçi',
+      userUsername: o.userUsername || '',
+      packageCoins: o.packageCoins || 0,
+      amountAzn: o.amountAzn || 0,
+      method: o.method === 'm10' ? 'm10' : 'Kartdan-Karta',
+      transactionId: o.transactionId || '—',
+      receiptUrl: o.receiptUrl || '',
+      status: normalizeReceiptStatus(o.status),
+      reason: o.senderNote || '',
+      createdAt: o.createdAt || '—',
+    }))
+    .filter((r) => r.status === receiptFilter)
+    .slice(0, 20);
 
-  const handleCreateAdminPost = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPostCaption.trim()) return;
-    onCreatePost({
-      caption: newPostCaption.trim(),
-      mediaType: 'image',
-      mediaUrl: newPostImage.trim() || ASSETS.coverBaku,
-      audioTitle: `${siteSettings.siteName || 'PulTok'} Rəsmi Elan`,
-    });
-    setNewPostCaption('');
-  };
+  const visibleReceipts = receiptsLoaded
+    ? remoteReceipts.length > 0
+      ? remoteReceipts
+      : fallbackReceipts
+    : fallbackReceipts;
 
-  const handleAddNewGift = (e: React.FormEvent) => {
-    e.preventDefault();
-    const costNum = Math.max(1, Math.floor(Number(newGiftCost) || 0));
-    if (!newGiftName.trim() || costNum <= 0) return;
-    onAddGift({
-      emoji: newGiftEmoji.trim() || '🎁',
-      name: newGiftName.trim(),
-      cost: costNum,
-      category: newGiftCategory,
-    });
-    setNewGiftName('');
-    setNewGiftCost('300');
-  };
+  const fallbackReports: RemoteReportRow[] = userReports
+    .map((r) => ({
+      id: r.id,
+      reportedUserId: r.reportedUserId,
+      reportedUserName: r.reportedUserName,
+      reportedUserUsername: r.reportedUserUsername || '',
+      reporterName: r.reporterName,
+      reason: r.reason,
+      details: r.details || '',
+      status: normalizeReportStatus(r.status),
+      rawStatus: r.status,
+      createdAt: r.createdAt,
+    }))
+    .filter((r) => r.status === reportFilter)
+    .slice(0, 20);
 
-  const roleBadgeLabel =
-    currentUser.role === 'owner'
-      ? 'Owner'
-      : currentUser.role === 'superadmin'
-      ? 'Superadmin'
-      : currentUser.role === 'admin'
-      ? 'Admin'
-      : 'Preview Test';
+  const visibleReports = reportsLoaded
+    ? remoteReports.length > 0
+      ? remoteReports
+      : fallbackReports
+    : fallbackReports;
+
+  const totalUsersDisplay = kpi.totalUsers ?? users.length;
+  const pendingReceiptsDisplay =
+    kpi.pendingReceipts ?? paymentRequests.filter((r) => r.status === 'Gözləmədə').length;
+  const openReportsDisplay =
+    kpi.openReports ?? userReports.filter((r) => r.status === 'Açıq').length;
+  const activeRoomsDisplay = kpi.activeRooms ?? voiceRooms.length + liveStreams.length;
+
+  const platformShareCoins = Math.round((totalGiftCoinsVolume || 0) * 0.6);
+  const creatorShareCoins = Math.max(0, (totalGiftCoinsVolume || 0) - platformShareCoins);
+
+  const tabs: Array<{ id: AdminTab; label: string; icon: React.ReactNode; badge?: number }> = [
+    { id: 'overview', label: 'İcmal', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+    {
+      id: 'receipts',
+      label: 'Çeklər',
+      icon: <Receipt className="w-3.5 h-3.5" />,
+      badge: pendingReceiptsDisplay > 0 ? pendingReceiptsDisplay : undefined,
+    },
+    {
+      id: 'reports',
+      label: 'Şikayətlər',
+      icon: <Flag className="w-3.5 h-3.5" />,
+      badge: openReportsDisplay > 0 ? openReportsDisplay : undefined,
+    },
+    { id: 'users', label: 'İstifadəçilər', icon: <Users className="w-3.5 h-3.5" /> },
+    { id: 'audit', label: 'Tarixçə', icon: <History className="w-3.5 h-3.5" /> },
+  ];
 
   return (
     <div
@@ -480,20 +814,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full md:max-w-3xl h-[92dvh] md:h-[88dvh] rounded-t-3xl md:rounded-3xl border border-amber-400/25 bg-[#101626] flex flex-col overflow-hidden shadow-2xl animate-sheet-up"
+        className="w-full md:max-w-3xl h-[92dvh] md:h-[88dvh] rounded-t-3xl md:rounded-3xl border border-amber-400/35 bg-gradient-to-b from-[#1A0F33]/96 via-[#100A22]/96 to-[#090612]/98 backdrop-blur-xl flex flex-col overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
       >
         {/* Header */}
-        <div className="px-4 py-3.5 border-b border-white/10 bg-[#0B0F19] flex items-center justify-between gap-2 shrink-0">
+        <header className="px-4 py-3.5 border-b border-amber-400/20 bg-white/[0.03] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-300 to-amber-500 text-slate-950 flex items-center justify-center shrink-0 shadow">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-300 via-yellow-400 to-purple-600 text-slate-950 flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20">
               <Crown className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-base sm:text-lg font-extrabold text-white truncate">
-                Admin Paneli
-              </h2>
-              <p className="text-[11px] text-amber-300 font-semibold truncate">
-                Rol: {roleBadgeLabel} · @{currentUser.username}
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display text-sm sm:text-base font-extrabold text-white truncate">
+                  PulTok İdarəetmə Mərkəzi
+                </h2>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/40 text-amber-200 text-[10px] font-extrabold shrink-0">
+                  <Lock className="w-2.5 h-2.5" />
+                  <span>Gizli Admin</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-purple-200/75 font-semibold truncate">
+                <ShieldCheck className="w-3 h-3 inline mr-1 text-emerald-400" />
+                public.is_admin() təsdiqləndi
               </p>
             </div>
           </div>
@@ -501,1824 +842,563 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => void refreshAdminCounters()}
-              disabled={statsLoading}
-              className="min-h-[38px] px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              onClick={handleManualRefresh}
+              disabled={loading}
+              className="min-h-[38px] px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-amber-400/30 text-xs font-bold text-amber-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55 transition"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${statsLoading ? 'animate-spin' : ''}`} />
-              <span>Yenilə</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Yenilə</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Bağla"
-              className="min-w-[42px] min-h-[42px] rounded-xl text-slate-400 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              className="min-w-[38px] min-h-[38px] rounded-xl text-purple-200/70 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* 3 Compact Summary Counter Cards */}
-        <div className="px-3 sm:px-4 pt-2.5 pb-1 bg-[#0D1322] shrink-0">
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl border border-white/10 bg-[#090D18] px-3 py-2">
-              <p className="text-[10px] font-bold text-slate-400 truncate">İstifadəçi</p>
-              <p className="text-base font-extrabold text-white font-mono-num">
-                {rpcStats.totalUsers ?? users.length}
-              </p>
-            </div>
-            <div className="rounded-xl border border-amber-400/25 bg-amber-400/8 px-3 py-2">
-              <p className="text-[10px] font-bold text-amber-300 truncate">Gözləyən çek</p>
-              <p className="text-base font-extrabold text-amber-200 font-mono-num">
-                {rpcStats.pendingReceipts ?? pendingOrdersCount}
-              </p>
-            </div>
-            <div className="rounded-xl border border-rose-400/25 bg-rose-500/8 px-3 py-2">
-              <p className="text-[10px] font-bold text-rose-300 truncate">Açıq şikayət</p>
-              <p className="text-base font-extrabold text-rose-200 font-mono-num">
-                {rpcStats.openReports ?? openReportsCount}
-              </p>
-            </div>
+        {/* Scrollable 5-Tab Bar */}
+        <nav className="px-3 sm:px-4 py-2.5 border-b border-white/10 bg-black/25 shrink-0 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 min-w-max sm:grid sm:grid-cols-5 sm:min-w-0">
+            {tabs.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setStatusMessage(null);
+                    setTab(item.id);
+                  }}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition ${
+                    active
+                      ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-lg shadow-amber-500/20'
+                      : 'bg-white/[0.05] text-purple-100/80 hover:bg-white/[0.1] border border-white/10'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-black flex items-center justify-center tabular-nums ${
+                        active ? 'bg-slate-950 text-amber-300' : 'bg-rose-500 text-white'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-          {rpcStatusNote && (
-            <p className="mt-1.5 text-[11px] font-bold text-emerald-300 px-1">
-              {rpcStatusNote}
-            </p>
-          )}
-        </div>
+        </nav>
 
-        {/* 6 Admin Tabs */}
-        <div className="px-3 sm:px-4 pt-3 pb-2.5 border-b border-white/10 bg-[#0D1322] shrink-0 overflow-x-auto no-scrollbar">
-          <div className="grid grid-cols-6 min-w-[540px] sm:min-w-0 gap-1 p-1 rounded-2xl bg-[#090D18] border border-white/10">
-            <button
-              type="button"
-              onClick={() => setTab('users')}
-              className={`min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'users'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">İstifadəçilər</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('orders')}
-              className={`relative min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'orders'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Sifarişlər</span>
-              {pendingOrdersCount > 0 && (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
-                  {pendingOrdersCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('content')}
-              className={`min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'content'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Otaq &amp; Post</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('reports')}
-              className={`relative min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'reports'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Flag className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Şikayətlər</span>
-              {openReportsCount > 0 && (
-                <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums">
-                  {openReportsCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('pricing')}
-              className={`min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'pricing'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Gift className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Qiymətlər</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTab('settings')}
-              className={`min-h-[40px] px-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                tab === 'settings'
-                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Settings className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Sistem</span>
-            </button>
+        {/* Inline Status Banner */}
+        {statusMessage && (
+          <div
+            role="status"
+            className={`mx-4 mt-3 px-3.5 py-2 rounded-xl border text-xs font-bold shrink-0 ${
+              statusMessage.tone === 'ok'
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                : 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+            }`}
+          >
+            {statusMessage.text}
           </div>
-        </div>
+        )}
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 pb-[max(24px,env(safe-area-inset-bottom))] space-y-4">
-          {/* TAB 1: İstifadəçilər */}
-          {tab === 'users' && (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-300">
-                  Sürətli pulsuz Coin göndərişi:
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {[100, 500, 1000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setCoinGrantAmount(amt)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-mono-num font-bold cursor-pointer ${
-                        coinGrantAmount === amt
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-white/8 text-slate-300'
-                      }`}
-                    >
-                      +{amt}
-                    </button>
-                  ))}
+          {/* TAB 1: İcmal */}
+          {tab === 'overview' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-2xl border border-purple-300/20 bg-white/[0.05] backdrop-blur-md p-3.5 space-y-1">
+                  <div className="flex items-center justify-between text-purple-200/75 text-[11px] font-bold">
+                    <span>İstifadəçilər</span>
+                    <Users className="w-4 h-4 text-purple-300" />
+                  </div>
+                  <p className="text-2xl font-black text-white font-mono-num">
+                    {totalUsersDisplay}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-amber-400/30 bg-amber-400/[0.08] backdrop-blur-md p-3.5 space-y-1">
+                  <div className="flex items-center justify-between text-amber-200 text-[11px] font-bold">
+                    <span>Gözləyən çeklər</span>
+                    <Receipt className="w-4 h-4 text-amber-300" />
+                  </div>
+                  <p className="text-2xl font-black text-amber-200 font-mono-num">
+                    {pendingReceiptsDisplay}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-rose-400/30 bg-rose-500/[0.08] backdrop-blur-md p-3.5 space-y-1">
+                  <div className="flex items-center justify-between text-rose-200 text-[11px] font-bold">
+                    <span>Açıq şikayətlər</span>
+                    <Flag className="w-4 h-4 text-rose-300" />
+                  </div>
+                  <p className="text-2xl font-black text-rose-200 font-mono-num">
+                    {openReportsDisplay}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.08] backdrop-blur-md p-3.5 space-y-1">
+                  <div className="flex items-center justify-between text-emerald-200 text-[11px] font-bold">
+                    <span>Aktiv otaqlar</span>
+                    <Radio className="w-4 h-4 text-emerald-300" />
+                  </div>
+                  <p className="text-2xl font-black text-emerald-200 font-mono-num">
+                    {activeRoomsDisplay}
+                  </p>
                 </div>
               </div>
 
-              <div className="space-y-2.5">
-                {users.map((u) => {
-                  const isProtectedOwner =
-                    u.role === 'owner' ||
-                    u.role === 'superadmin' ||
-                    u.email?.toLowerCase() === OWNER_EMAIL;
-                  const isAdmin = u.role === 'admin';
-                  const isEditing = editingUserId === u.id;
+              {/* 60% / 40% Revenue Split Summary */}
+              <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-purple-900/40 via-[#140D2A]/80 to-amber-950/30 backdrop-blur-md p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-amber-200 flex items-center gap-1.5">
+                    <Coins className="w-4 h-4 text-amber-300" />
+                    <span>60% Platforma / 40% Yaradıcı Bölgüsü</span>
+                  </h3>
+                  <span className="text-[11px] font-bold text-purple-200/80 font-mono-num">
+                    {totalGiftsSentCount} hədiyyə · {totalGiftCoinsVolume} sikkə
+                  </span>
+                </div>
 
-                  return (
-                    <div
-                      key={u.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={u.avatarUrl}
-                            alt={u.fullName}
-                            referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="text-sm font-bold text-white truncate">
-                                {u.fullName}
-                              </p>
-                              {isProtectedOwner && (
-                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-extrabold">
-                                  OWNER
-                                </span>
-                              )}
-                              {isAdmin && (
-                                <span className="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-300 text-[9px] font-extrabold">
-                                  ADMIN
-                                </span>
-                              )}
-                              {u.isBanned && (
-                                <span className="px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300 text-[9px] font-extrabold">
-                                  BANLI
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              @{u.username} · {u.email} ·{' '}
-                              <span className="text-amber-300 font-mono-num font-bold">
-                                🪙 {u.coins} Qızıl
-                              </span>{' '}
-                              ·{' '}
-                              <span className="text-cyan-300 font-mono-num font-bold">
-                                🥈 {u.silverCoins ?? 0} Gümüş
-                              </span>
-                            </p>
-                            {u.bio && (
-                              <p className="text-[11px] text-slate-500 truncate max-w-md mt-0.5">
-                                {u.bio}
-                              </p>
-                            )}
-                          </div>
-                        </div>
+                <div className="h-3.5 w-full rounded-full overflow-hidden bg-black/50 border border-white/10 flex">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-400 to-yellow-300"
+                    style={{ width: '60%' }}
+                  />
+                  <div
+                    className="h-full bg-gradient-to-r from-purple-500 to-fuchsia-400"
+                    style={{ width: '40%' }}
+                  />
+                </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isEditing) {
-                              setEditingUserId(null);
-                            } else {
-                              setEditingUserId(u.id);
-                              setUserDraft({
-                                fullName: u.fullName,
-                                bio: u.bio || '',
-                                coins: String(u.coins),
-                              });
-                            }
-                          }}
-                          className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/10 text-xs font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                          <Edit3 className="w-3.5 h-3.5 text-amber-300" />
-                          <span>{isEditing ? 'Ləğv et' : 'Redaktə'}</span>
-                        </button>
-                      </div>
-
-                      {isEditing && (
-                        <div className="rounded-xl border border-amber-400/25 bg-[#121829] p-3 space-y-2.5">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div>
-                              <label className="block text-[11px] text-slate-400 mb-1">
-                                Ad Soyad
-                              </label>
-                              <input
-                                type="text"
-                                value={userDraft.fullName}
-                                onChange={(e) =>
-                                  setUserDraft((p) => ({ ...p, fullName: e.target.value }))
-                                }
-                                className="w-full min-h-[38px] rounded-lg bg-[#090D18] border border-white/15 px-3 text-xs text-white focus:border-amber-400 focus:outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] text-slate-400 mb-1">
-                                Sikkə Balansı
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                value={userDraft.coins}
-                                onChange={(e) =>
-                                  setUserDraft((p) => ({ ...p, coins: e.target.value }))
-                                }
-                                className="w-full min-h-[38px] rounded-lg bg-[#090D18] border border-white/15 px-3 text-xs text-white font-mono-num focus:border-amber-400 focus:outline-none"
-                              />
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">
-                              Bio
-                            </label>
-                            <input
-                              type="text"
-                              value={userDraft.bio}
-                              onChange={(e) =>
-                                setUserDraft((p) => ({ ...p, bio: e.target.value }))
-                              }
-                              className="w-full min-h-[38px] rounded-lg bg-[#090D18] border border-white/15 px-3 text-xs text-white focus:border-amber-400 focus:outline-none"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdateUser(u.id, {
-                                fullName: userDraft.fullName.trim() || u.fullName,
-                                bio: userDraft.bio.trim(),
-                                coins: Math.max(0, Math.floor(Number(userDraft.coins) || 0)),
-                              });
-                              setEditingUserId(null);
-                            }}
-                            className="min-h-[38px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Dəyişiklikləri Saxla</span>
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onGiveCoins(u.id, coinGrantAmount)}
-                          className="min-h-[36px] px-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>+{coinGrantAmount} Coin Bonus</span>
-                        </button>
-
-                        {isProtectedOwner ? (
-                          <span className="min-h-[36px] px-3 rounded-xl bg-white/5 border border-white/10 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1.5">
-                            <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Owner toxunulmazdır</span>
-                          </span>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onToggleAdminRole(u.id)}
-                              className={`min-h-[36px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
-                                isAdmin
-                                  ? 'bg-sky-500/20 border-sky-400/45 text-sky-200'
-                                  : 'bg-white/8 border-white/15 text-slate-200 hover:bg-white/12'
-                              }`}
-                            >
-                              <ShieldAlert className="w-3.5 h-3.5" />
-                              <span>
-                                {isAdmin ? 'Adminlikdən Çıxar' : 'Adminlik Ver'}
-                              </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => onToggleBan(u.id)}
-                              className={`min-h-[36px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
-                                u.isBanned
-                                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
-                                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
-                              }`}
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                              <span>{u.isBanned ? 'Banı Aç' : 'Ban Et'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => onDeleteUser(u.id)}
-                              className="min-h-[36px] px-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/45 text-rose-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Sil</span>
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl border border-amber-400/25 bg-black/30 p-3">
+                    <p className="text-[11px] font-bold text-amber-300">Platforma payı (60%)</p>
+                    <p className="text-lg font-black text-white font-mono-num mt-0.5">
+                      {platformShareCoins} <span className="text-xs text-amber-300">sikkə</span>
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-purple-400/25 bg-black/30 p-3">
+                    <p className="text-[11px] font-bold text-purple-300">Yaradıcı payı (40%)</p>
+                    <p className="text-lg font-black text-white font-mono-num mt-0.5">
+                      {creatorShareCoins} <span className="text-xs text-purple-300">sikkə</span>
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
-          {/* TAB 2: Coin Sifarişləri (Ödəniş Təsdiqi) & Ödəniş Kartı Ayarı */}
-          {tab === 'orders' && (
-            <div className="space-y-5">
-              {/* Coin Sifarişləri (Ödəniş Təsdiqi) */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <Coins className="w-4 h-4" />
-                  <span>Coin Sifarişləri — Ödəniş Təsdiqi ({paymentRequests.length})</span>
-                </h3>
-                {paymentRequests.length === 0 ? (
-                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-5 text-center text-xs text-slate-400">
-                    Hələ Cüzdandan göndərilmiş sikkə sifarişi yoxdur. İstifadəçi Cüzdandan ödəniş göndərdikdə burada görünəcək.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {paymentRequests.map((order) => (
-                      <div
-                        key={order.id}
-                        className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-3 min-w-0">
-                            {order.receiptUrl && (
-                              <button
-                                type="button"
-                                onClick={() => setPreviewReceiptUrl(order.receiptUrl || null)}
-                                className="shrink-0 rounded-xl overflow-hidden border border-amber-400/40 hover:border-amber-300 transition-colors cursor-pointer group relative"
-                                title="Ödəniş çekinə böyük bax"
-                              >
-                                <img
-                                  src={order.receiptUrl}
-                                  alt="Ödəniş çeki"
-                                  className="w-16 h-16 object-cover"
-                                />
-                                <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-[10px] font-bold text-white">
-                                  Bax
-                                </span>
-                              </button>
-                            )}
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-bold text-white truncate">
-                                {order.userName} (@{order.userUsername})
-                              </p>
-                              <p className="text-xs text-amber-300 font-mono-num font-bold mt-0.5">
-                                +{order.packageCoins} Sikkə · {order.amountAzn} AZN ·{' '}
-                                {order.method === 'm10' ? 'm10' : 'Kartdan-Karta'}
-                              </p>
-                              <p className="text-[11px] text-slate-400 font-mono-num mt-0.5 break-all">
-                                Qəbz / Kart: {order.transactionId} · {order.createdAt}
-                              </p>
-                              {order.receiptUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewReceiptUrl(order.receiptUrl || null)}
-                                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-sky-300 hover:text-sky-200 underline cursor-pointer"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                  <span>Çek Şəklini Aç</span>
-                                </button>
-                              )}
-                              {order.senderNote && (
-                                <p className="text-[11px] text-slate-300 mt-0.5">
-                                  Qeyd: {order.senderNote}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
-                              order.status === 'Təsdiqləndi'
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : order.status === 'Rədd edildi'
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : 'bg-amber-400/20 text-amber-300'
-                            }`}
-                          >
-                            {order.status}
-                          </span>
-                        </div>
+          {/* TAB 2: Çeklər */}
+          {tab === 'receipts' && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(['pending', 'approved', 'rejected'] as ReceiptFilter[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setReceiptFilter(st)}
+                    className={`min-h-[34px] px-3 rounded-xl text-xs font-bold cursor-pointer border transition ${
+                      receiptFilter === st
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-white/[0.05] text-purple-100/80 border-white/10 hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    {st === 'pending'
+                      ? 'Gözləyən (pending)'
+                      : st === 'approved'
+                      ? 'Təsdiqlənmiş (approved)'
+                      : 'Rədd edilmiş (rejected)'}
+                  </button>
+                ))}
+              </div>
 
-                        {order.status === 'Gözləmədə' && (
+              {visibleReceipts.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center space-y-1.5">
+                  <Receipt className="w-7 h-7 text-amber-300/60 mx-auto" />
+                  <p className="text-sm font-bold text-white">Bu filtrdə çek yoxdur</p>
+                  <p className="text-xs text-purple-200/65">
+                    Başqa status seçin və ya yuxarıdan «Yenilə» düyməsini basın.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleReceipts.map((order) => (
+                    <div
+                      key={order.id}
+                      className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-3.5 space-y-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        {order.receiptUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxUrl(order.receiptUrl)}
+                            className="shrink-0 rounded-xl overflow-hidden border border-amber-400/40 hover:border-amber-300 cursor-pointer"
+                            title="Tam ekran böyüt"
+                          >
+                            <img
+                              src={order.receiptUrl}
+                              alt="Ödəniş çeki"
+                              className="w-16 h-16 object-cover"
+                            />
+                          </button>
+                        )}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs sm:text-sm font-bold text-white truncate">
+                              {order.userName}
+                              {order.userUsername ? ` (@${order.userUsername})` : ''}
+                            </p>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                                order.status === 'approved'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : order.status === 'rejected'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : 'bg-amber-400/20 text-amber-200'
+                              }`}
+                            >
+                              {order.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-amber-300 font-bold font-mono-num">
+                            +{order.packageCoins} Sikkə · {order.amountAzn} AZN · {order.method}
+                          </p>
+                          <p className="text-[11px] text-purple-200/70 font-mono-num break-all">
+                            Ref: {order.transactionId} · {order.createdAt}
+                          </p>
+                          {order.reason && (
+                            <p className="text-[11px] text-purple-100/80 pt-0.5">
+                              Qeyd: {order.reason}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {order.status === 'pending' && (
+                        <div className="space-y-2 pt-1 border-t border-white/10">
+                          <input
+                            type="text"
+                            value={rejectReasons[order.id] || ''}
+                            onChange={(e) =>
+                              setRejectReasons((prev) => ({
+                                ...prev,
+                                [order.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Rədd etmə səbəbi (istəyə bağlı)..."
+                            className="w-full min-h-[36px] rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-purple-200/45 focus:border-amber-400 focus:outline-none"
+                          />
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => onApprovePaymentOrder(order.id)}
-                              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                              disabled={busyId === `approve_${order.id}`}
+                              onClick={() => void handleApproveReceipt(order.id)}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <CheckCircle2 className="w-4 h-4" />
-                              <span>Təsdiqlə (Coin Yüklə)</span>
+                              <span>Təsdiqlə</span>
                             </button>
                             <button
                               type="button"
-                              disabled={busyActionId === order.id}
-                              onClick={() => void handleRejectReceiptRpc(order.id)}
-                              className="min-h-[38px] px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-50 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              disabled={busyId === `reject_${order.id}`}
+                              onClick={() => void handleRejectReceipt(order.id)}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-50 border border-rose-400/45 text-rose-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <XCircle className="w-4 h-4" />
                               <span>Rədd et</span>
                             </button>
                           </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Çıxarış Sorğuları */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs sm:text-sm font-extrabold text-emerald-300 flex items-center gap-1.5">
-                  <Coins className="w-4 h-4" />
-                  <span>Çıxarış Sorğuları ({withdrawalRequests.length})</span>
-                </h3>
-                {withdrawalRequests.length === 0 ? (
-                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 text-center text-xs text-slate-400">
-                    Hələ istifadəçilərdən çıxarış sorğusu daxil olmayıb.
-                  </div>
-                ) : (
-                  withdrawalRequests.map((w) => (
-                    <div
-                      key={w.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white">
-                            {w.userName} (@{w.userUsername}) · {w.amountAzn.toFixed(2)} AZN ({w.amountCoins} sikkə)
-                          </p>
-                          <p className="text-[11px] text-slate-400 font-mono-num break-all">
-                            {w.method === 'm10' ? 'm10' : w.method === 'bank_card' ? 'Bank Kartı' : 'Binance'} · {w.destination} · {w.createdAt}
-                          </p>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
-                            w.status === 'Ödənildi'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : w.status === 'Rədd edildi'
-                              ? 'bg-rose-500/20 text-rose-300'
-                              : 'bg-amber-400/20 text-amber-300'
-                          }`}
-                        >
-                          {w.status}
-                        </span>
-                      </div>
-                      {w.status === 'Gözləmədə' && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateWithdrawalStatus(w.id, 'Ödənildi')}
-                            className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Ödənildi</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateWithdrawalStatus(w.id, 'Rədd edildi')}
-                            className="min-h-[36px] px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-bold cursor-pointer"
-                          >
-                            Rədd et
-                          </button>
                         </div>
                       )}
                     </div>
-                  ))
-                )}
-              </div>
-
-              {/* Sayt, Ödəniş Kartı & Telegram Ayarları (app_settings) */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onUpdatePaymentSettings(payDraft);
-                }}
-                className="rounded-2xl border border-amber-400/30 bg-[#0B0F19] p-4 space-y-3"
-              >
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4" />
-                  <span>Sayt, Ödəniş &amp; Telegram Ayarları (app_settings)</span>
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Admin Bank Kartı Nömrəsi
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.cardNumber || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, cardNumber: e.target.value }))
-                      }
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Kart Sahibi Adı
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.cardHolderName || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, cardHolderName: e.target.value }))
-                      }
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      m10 Mobil Nömrəsi
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.m10Number}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, m10Number: e.target.value }))
-                      }
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      WhatsApp Sürətli Alış Nömrəsi
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.whatsappNumber || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, whatsappNumber: e.target.value }))
-                      }
-                      placeholder="+994773771896"
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Telegram Admin İstifadəçi Adı
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.telegramUsername || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, telegramUsername: e.target.value }))
-                      }
-                      placeholder="PulTok_Admin"
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Telegram Rəsmi Kanalı
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.telegramChannel || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, telegramChannel: e.target.value }))
-                      }
-                      placeholder="pultok_official"
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Telegram Bot Token
-                    </label>
-                    <div className="relative flex items-center">
-                      <input
-                        type={showBotToken ? 'text' : 'password'}
-                        value={payDraft.telegramBotToken || ''}
-                        onChange={(e) =>
-                          setPayDraft((p) => ({
-                            ...p,
-                            telegramBotToken: e.target.value,
-                          }))
-                        }
-                        placeholder="Bot token..."
-                        className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 pl-3 pr-9 text-xs text-white font-mono-num"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowBotToken((s) => !s)}
-                        aria-label={showBotToken ? 'Gizlət' : 'Göstər'}
-                        className="absolute right-2 text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        {showBotToken ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Telegram Admin Chat ID
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.telegramAdminChatId || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({
-                          ...p,
-                          telegramAdminChatId: e.target.value,
-                        }))
-                      }
-                      placeholder="Chat ID"
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      Binance Pay ID
-                    </label>
-                    <input
-                      type="text"
-                      value={payDraft.binancePayId || ''}
-                      onChange={(e) =>
-                        setPayDraft((p) => ({ ...p, binancePayId: e.target.value }))
-                      }
-                      className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                    />
-                  </div>
+                  ))}
                 </div>
-                <button
-                  type="submit"
-                  className="min-h-[40px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>Ödəniş və Telegram Ayarlarını Saxla</span>
-                </button>
-              </form>
+              )}
             </div>
           )}
 
-          {/* TAB 3: Otaqlar, Postlar və Şikayətlər */}
-          {tab === 'content' && (
-            <div className="space-y-5">
-              {/* Create New Announcement / Post */}
-              <form
-                onSubmit={handleCreateAdminPost}
-                className="rounded-2xl border border-amber-400/30 bg-[#0B0F19] p-3.5 space-y-3"
-              >
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4" />
-                  <span>Yeni Elan / Post Yarat</span>
-                </h3>
-                <textarea
-                  rows={2}
-                  value={newPostCaption}
-                  onChange={(e) => setNewPostCaption(e.target.value)}
-                  placeholder="Ana səhifə üçün rəsmi elan və ya post mətni yazın..."
-                  className="w-full rounded-xl bg-[#121829] border border-white/15 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={newPostImage}
-                    onChange={(e) => setNewPostImage(e.target.value)}
-                    className="flex-1 min-w-[160px] min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value={ASSETS.coverBaku}>Bakı Gecəsi Fon</option>
-                    <option value={ASSETS.feedMusicStage}>Musiqi Səhnəsi</option>
-                    <option value={ASSETS.roomRoyalPalace}>VIP Saray</option>
-                    <option value={ASSETS.roomNeonParty}>Neon Parti</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={!newPostCaption.trim()}
-                    className="min-h-[38px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Paylaş</span>
-                  </button>
-                </div>
-              </form>
-
-              {/* Active Voice Rooms */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400">
-                  Səsli Otaqlar ({voiceRooms.length})
-                </h3>
-                {voiceRooms.map((r) => {
-                  const isEd = editingRoomId === r.id;
-                  return (
-                    <div
-                      key={r.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={r.coverUrl}
-                            alt={r.title}
-                            referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-xl object-cover shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-white truncate">
-                              {r.countryFlag} {r.title}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {r.ownerName} · {r.category} · {r.participantCount} nəfər
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEd) {
-                                setEditingRoomId(null);
-                              } else {
-                                setEditingRoomId(r.id);
-                                setRoomDraft({ title: r.title, category: r.category });
-                              }
-                            }}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-xs text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-amber-300" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onCloseVoiceRoom(r.id)}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Bağla</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {isEd && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={roomDraft.title}
-                            onChange={(e) =>
-                              setRoomDraft((p) => ({ ...p, title: e.target.value }))
-                            }
-                            className="flex-1 min-w-[160px] min-h-[36px] rounded-lg bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                          />
-                          <input
-                            type="text"
-                            value={roomDraft.category}
-                            onChange={(e) =>
-                              setRoomDraft((p) => ({ ...p, category: e.target.value }))
-                            }
-                            className="w-28 min-h-[36px] rounded-lg bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdateVoiceRoom(r.id, {
-                                title: roomDraft.title.trim() || r.title,
-                                category: roomDraft.category.trim() || r.category,
-                              });
-                              setEditingRoomId(null);
-                            }}
-                            className="min-h-[36px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-                          >
-                            Saxla
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Active Live Streams */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400">
-                  Canlı Yayımlar ({liveStreams.length})
-                </h3>
-                {liveStreams.map((s) => {
-                  const isEd = editingStreamId === s.id;
-                  return (
-                    <div
-                      key={s.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={s.coverUrl}
-                            alt={s.title}
-                            referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-xl object-cover shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-white truncate">
-                              {s.title}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {s.hostName} · {s.viewerCount} izləyici
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEd) {
-                                setEditingStreamId(null);
-                              } else {
-                                setEditingStreamId(s.id);
-                                setStreamTitleDraft(s.title);
-                              }
-                            }}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-xs text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-amber-300" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onCloseLiveStream(s.id)}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Bağla</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {isEd && (
-                        <div className="flex items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={streamTitleDraft}
-                            onChange={(e) => setStreamTitleDraft(e.target.value)}
-                            className="flex-1 min-h-[36px] rounded-lg bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdateLiveStream(s.id, {
-                                title: streamTitleDraft.trim() || s.title,
-                              });
-                              setEditingStreamId(null);
-                            }}
-                            className="min-h-[36px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-                          >
-                            Saxla
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Feed Posts */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400">
-                  Ana Səhifə Postları ({posts.length})
-                </h3>
-                {posts.map((p) => {
-                  const isEd = editingPostId === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={p.mediaUrl}
-                            alt={p.authorName}
-                            referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-xl object-cover shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-white truncate">
-                              @{p.authorUsername} · {p.authorName}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {p.caption}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEd) {
-                                setEditingPostId(null);
-                              } else {
-                                setEditingPostId(p.id);
-                                setPostCaptionDraft(p.caption);
-                              }
-                            }}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-white/8 hover:bg-white/15 text-xs text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-amber-300" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeletePost(p.id)}
-                            className="min-h-[34px] px-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Sil</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {isEd && (
-                        <div className="flex items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={postCaptionDraft}
-                            onChange={(e) => setPostCaptionDraft(e.target.value)}
-                            className="flex-1 min-h-[36px] rounded-lg bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onUpdatePost(p.id, {
-                                caption: postCaptionDraft.trim() || p.caption,
-                              });
-                              setEditingPostId(null);
-                            }}
-                            className="min-h-[36px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-                          >
-                            Saxla
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-            </div>
-          )}
-
-          {/* TAB 4: Şikayətlər (İstifadəçi və Post Şikayətləri) */}
+          {/* TAB 3: Şikayətlər */}
           {tab === 'reports' && (
-            <div className="space-y-5">
-              {/* İstifadəçi Şikayətləri (user_reports) */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-extrabold text-rose-300 flex items-center gap-1.5">
-                  <Flag className="w-4 h-4" />
-                  <span>İstifadəçi Şikayətləri ({userReports.length})</span>
-                </h3>
-                {userReports.length === 0 ? (
-                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-5 text-center text-xs text-slate-400">
-                    Hələ istifadəçilər barədə şikayət daxil olmayıb.
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {userReports.map((rep) => {
-                      const targetUser = users.find((u) => u.id === rep.reportedUserId);
-                      const isProtectedTarget =
-                        targetUser?.role === 'owner' ||
-                        targetUser?.role === 'superadmin' ||
-                        targetUser?.email?.toLowerCase() === OWNER_EMAIL;
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(['open', 'resolved'] as ReportFilter[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setReportFilter(st)}
+                    className={`min-h-[34px] px-3 rounded-xl text-xs font-bold cursor-pointer border transition ${
+                      reportFilter === st
+                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                        : 'bg-white/[0.05] text-purple-100/80 border-white/10 hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    {st === 'open' ? 'Açıq (open)' : 'Bağlanmış (resolved)'}
+                  </button>
+                ))}
+              </div>
 
-                      return (
-                        <div
-                          key={rep.id}
-                          className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5 text-xs"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <img
-                                src={targetUser?.avatarUrl || ASSETS.vipAvatar}
-                                alt={rep.reportedUserName}
-                                referrerPolicy="no-referrer"
-                                className="w-10 h-10 rounded-full object-cover border border-rose-400/35 shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <p className="font-bold text-white truncate">
-                                    {targetUser?.fullName || rep.reportedUserName}
-                                  </p>
-                                  <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-extrabold">
-                                    {rep.reason}
-                                  </span>
-                                  {targetUser?.isBanned && (
-                                    <span className="px-1.5 py-0.5 rounded bg-red-600/30 text-red-200 text-[10px] font-extrabold">
-                                      BANLI
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-[11px] text-slate-400 truncate">
-                                  @
-                                  {targetUser?.username ||
-                                    rep.reportedUserUsername ||
-                                    rep.reportedUserId.slice(0, 8)}{' '}
-                                  · Şikayətçi: {rep.reporterName} · {rep.createdAt}
-                                </p>
-                                {rep.details && (
-                                  <p className="text-[11px] text-slate-300 mt-1">
-                                    Qeyd: {rep.details}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                                rep.status === 'Həll edildi'
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-amber-400/20 text-amber-300'
-                              }`}
-                            >
-                              {rep.status}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            {!isProtectedTarget && (
-                              <button
-                                type="button"
-                                disabled={busyActionId === `ban_${rep.id}`}
-                                onClick={() =>
-                                  void handleToggleBanRpc(
-                                    rep.reportedUserId,
-                                    rep.id,
-                                    Boolean(targetUser?.isBanned)
-                                  )
-                                }
-                                className={`min-h-[36px] px-3.5 rounded-xl disabled:opacity-45 border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
-                                  targetUser?.isBanned
-                                    ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/45 text-emerald-200'
-                                    : 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-500/45 text-rose-200'
-                                }`}
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                                <span>
-                                  {targetUser?.isBanned ? 'Unban et' : 'Ban et'}
+              {visibleReports.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center space-y-1.5">
+                  <Flag className="w-7 h-7 text-rose-300/60 mx-auto" />
+                  <p className="text-sm font-bold text-white">Bu filtrdə şikayət yoxdur</p>
+                  <p className="text-xs text-purple-200/65">
+                    Hazırda baxılmalı qeyd tapılmadı.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {visibleReports.map((rep) => {
+                    const matched = users.find((u) => u.id === rep.reportedUserId);
+                    const isBanned = Boolean(matched?.isBanned);
+                    return (
+                      <div
+                        key={rep.id}
+                        className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-3.5 space-y-2.5 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-white">
+                                {matched?.fullName || rep.reportedUserName}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[10px] font-extrabold">
+                                {rep.reason}
+                              </span>
+                              {isBanned && (
+                                <span className="px-1.5 py-0.5 rounded bg-red-600/35 text-red-100 text-[10px] font-extrabold">
+                                  BANLI
                                 </span>
-                              </button>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-purple-200/70">
+                              ID: {rep.reportedUserId} · Şikayətçi: {rep.reporterName} ·{' '}
+                              {rep.createdAt}
+                            </p>
+                            {rep.details && (
+                              <p className="text-[11px] text-purple-100/85">{rep.details}</p>
                             )}
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                              rep.status === 'resolved'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-amber-400/20 text-amber-200'
+                            }`}
+                          >
+                            {rep.rawStatus}
+                          </span>
+                        </div>
 
-                            {rep.status === 'Açıq' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+                          {rep.status === 'open' && (
+                            <>
                               <button
                                 type="button"
-                                disabled={busyActionId === rep.id}
-                                onClick={() => void handleResolveReportRpc(rep.id)}
-                                className="min-h-[36px] px-3.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                                disabled={busyId === `rep_${rep.id}`}
+                                onClick={() => void handleResolveReport(rep.id, 'resolved')}
+                                className="min-h-[36px] px-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Həll edildi</span>
                               </button>
+                              <button
+                                type="button"
+                                disabled={busyId === `rep_${rep.id}`}
+                                onClick={() => void handleResolveReport(rep.id, 'dismissed')}
+                                className="min-h-[36px] px-3 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 border border-white/15 text-purple-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Əsassız</span>
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === `ban_${rep.reportedUserId}`}
+                            onClick={() =>
+                              void handleToggleBanUser(rep.reportedUserId, isBanned, rep.id)
+                            }
+                            className={`min-h-[36px] px-3 rounded-xl disabled:opacity-50 border text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                              isBanned
+                                ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/40 text-emerald-200'
+                                : 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-400/45 text-rose-200'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>{isBanned ? 'Unban' : 'Ban'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: İstifadəçilər (queries strictly on "Axtar" button click with .limit(20)) */}
+          {tab === 'users' && (
+            <div className="space-y-3">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSearchUsers();
+                }}
+                className="flex items-center gap-2"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-purple-300/60 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={userSearchInput}
+                    onChange={(e) => setUserSearchInput(e.target.value)}
+                    placeholder="Ad, username və ya ID yazın..."
+                    className="w-full min-h-[42px] rounded-xl border border-white/15 bg-black/40 pl-9 pr-3 text-xs sm:text-sm text-white placeholder:text-purple-200/45 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="min-h-[42px] px-4 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 text-xs font-black cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  Axtar
+                </button>
+              </form>
+
+              {!usersSearchExecuted ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center space-y-1.5">
+                  <Search className="w-7 h-7 text-amber-300/60 mx-auto" />
+                  <p className="text-sm font-bold text-white">İstifadəçi axtarışı</p>
+                  <p className="text-xs text-purple-200/65">
+                    Egress qoruması üçün sorğu yalnız «Axtar» düyməsinə basanda (.limit(20)) göndərilir.
+                  </p>
+                </div>
+              ) : searchedUsers.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center space-y-1.5">
+                  <Users className="w-7 h-7 text-purple-300/60 mx-auto" />
+                  <p className="text-sm font-bold text-white">İstifadəçi tapılmadı</p>
+                  <p className="text-xs text-purple-200/65">
+                    Ad və ya ID-ni dəqiqləşdirib yenidən axtarın.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {searchedUsers.map((u) => (
+                    <div
+                      key={u.id}
+                      className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={u.avatarUrl || ASSETS.vipAvatar}
+                          alt={u.fullName}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-full object-cover border border-amber-400/35 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm">{u.countryFlag}</span>
+                            <p className="text-xs sm:text-sm font-bold text-white truncate">
+                              {u.fullName}
+                            </p>
+                            {u.isBanned && (
+                              <span className="px-1.5 py-0.5 rounded bg-red-600/35 text-red-100 text-[10px] font-extrabold">
+                                BANLI
+                              </span>
                             )}
                           </div>
+                          <p className="text-[11px] text-purple-200/70 truncate font-mono-num">
+                            @{u.username || u.id.slice(0, 8)} · 🪙 {u.coins} · 🥈 {u.silverCoins} · 💎{' '}
+                            {u.diamonds}
+                          </p>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Post Şikayətləri */}
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-amber-300">
-                  Post Şikayətləri ({postReports.length})
-                </h3>
-                {postReports.length === 0 ? (
-                  <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 text-center text-xs text-slate-400">
-                    Post şikayəti yoxdur.
-                  </div>
-                ) : (
-                  postReports.map((rep) => (
-                    <div
-                      key={rep.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-white truncate">
-                          {rep.reason} · {rep.postCaption}
-                        </p>
-                        <p className="text-[11px] text-slate-400">
-                          Şikayətçi: {rep.reporterName} · {rep.createdAt}
-                        </p>
                       </div>
-                      {rep.status === 'Açıq' ? (
-                        <button
-                          type="button"
-                          onClick={() => onResolvePostReport(rep.id)}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-950 font-extrabold cursor-pointer shrink-0"
-                        >
-                          Həll edildi
-                        </button>
-                      ) : (
-                        <span className="text-emerald-400 font-bold shrink-0">Həll edildi</span>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
 
-          {/* TAB 4: Hədiyyə və Qiymətlər */}
-          {tab === 'pricing' && (
-            <div className="space-y-5">
-              <form
-                onSubmit={handleAddNewGift}
-                className="rounded-2xl border border-amber-400/30 bg-[#0B0F19] p-3.5 space-y-3"
-              >
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <Gift className="w-4 h-4" />
-                  <span>Yeni Hədiyyə Əlavə Et</span>
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    value={newGiftEmoji}
-                    onChange={(e) => setNewGiftEmoji(e.target.value)}
-                    placeholder="Emoji (💎)"
-                    className="min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={newGiftName}
-                    onChange={(e) => setNewGiftName(e.target.value)}
-                    placeholder="Hədiyyə adı"
-                    className="min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    value={newGiftCost}
-                    onChange={(e) => setNewGiftCost(e.target.value)}
-                    placeholder="Sikkə qiyməti"
-                    className="min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white font-mono-num"
-                  />
-                  <select
-                    value={newGiftCategory}
-                    onChange={(e) => setNewGiftCategory(e.target.value as GiftCategory)}
-                    className="min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                  >
-                    <option value="daily">Gündəlik</option>
-                    <option value="luxury">Lüks</option>
-                    <option value="legendary">Əfsanəvi</option>
-                  </select>
-                </div>
-                <button
-                  type="submit"
-                  disabled={!newGiftName.trim()}
-                  className="min-h-[38px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Hədiyyə Əlavə Et</span>
-                </button>
-              </form>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400">
-                  Hədiyyələr Kataloqu ({giftCatalog.length})
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {giftCatalog.map((g) => {
-                    const isEd = editingGiftId === g.id;
-                    return (
-                      <div
-                        key={g.id}
-                        className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 space-y-2"
+                      <button
+                        type="button"
+                        disabled={busyId === `ban_${u.id}`}
+                        onClick={() => void handleToggleBanUser(u.id, u.isBanned)}
+                        className={`min-h-[36px] px-3 rounded-xl disabled:opacity-50 border text-xs font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer ${
+                          u.isBanned
+                            ? 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-400/40 text-emerald-200'
+                            : 'bg-rose-500/20 hover:bg-rose-500/35 border-rose-400/45 text-rose-200'
+                        }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-2xl leading-none">{g.emoji}</span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-white truncate">
-                                {g.name}
-                              </p>
-                              <p className="text-[11px] text-amber-300 font-mono-num font-bold">
-                                {g.cost} Sikkə · {g.categoryLabel}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEd) {
-                                setEditingGiftId(null);
-                              } else {
-                                setEditingGiftId(g.id);
-                                setGiftDraft({
-                                  emoji: g.emoji,
-                                  name: g.name,
-                                  cost: String(g.cost),
-                                });
-                              }
-                            }}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs text-slate-200 cursor-pointer shrink-0"
-                          >
-                            {isEd ? 'Bağla' : 'Dəyiş'}
-                          </button>
-                        </div>
-
-                        {isEd && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <input
-                              type="text"
-                              value={giftDraft.emoji}
-                              onChange={(e) =>
-                                setGiftDraft((p) => ({ ...p, emoji: e.target.value }))
-                              }
-                              className="w-12 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2 text-center text-xs text-white"
-                            />
-                            <input
-                              type="text"
-                              value={giftDraft.name}
-                              onChange={(e) =>
-                                setGiftDraft((p) => ({ ...p, name: e.target.value }))
-                              }
-                              className="flex-1 min-w-[90px] min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                            />
-                            <input
-                              type="number"
-                              min={1}
-                              value={giftDraft.cost}
-                              onChange={(e) =>
-                                setGiftDraft((p) => ({ ...p, cost: e.target.value }))
-                              }
-                              className="w-20 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2 text-xs text-white font-mono-num"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onUpdateGift(g.id, {
-                                  emoji: giftDraft.emoji.trim() || g.emoji,
-                                  name: giftDraft.name.trim() || g.name,
-                                  cost: Math.max(1, Math.floor(Number(giftDraft.cost) || g.cost)),
-                                });
-                                setEditingGiftId(null);
-                              }}
-                              className="min-h-[34px] px-3 rounded-lg bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-                            >
-                              Saxla
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400">
-                  Sikkə Paketləri (Mağaza Qiymətləri)
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {coinPackages.map((pkg) => {
-                    const isEd = editingPkgId === pkg.id;
-                    return (
-                      <div
-                        key={pkg.id}
-                        className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <p className="text-xs font-bold text-white font-mono-num">
-                              {pkg.coins} Sikkə
-                            </p>
-                            <p className="text-[11px] text-emerald-300 font-mono-num font-bold">
-                              {pkg.aznPrice}.00 AZN
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isEd) {
-                                setEditingPkgId(null);
-                              } else {
-                                setEditingPkgId(pkg.id);
-                                setPkgDraft({
-                                  coins: String(pkg.coins),
-                                  aznPrice: String(pkg.aznPrice),
-                                });
-                              }
-                            }}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs text-slate-200 cursor-pointer"
-                          >
-                            {isEd ? 'Bağla' : 'Qiyməti Dəyiş'}
-                          </button>
-                        </div>
-
-                        {isEd && (
-                          <div className="flex items-center gap-1.5 pt-1">
-                            <input
-                              type="number"
-                              min={10}
-                              value={pkgDraft.coins}
-                              onChange={(e) =>
-                                setPkgDraft((p) => ({ ...p, coins: e.target.value }))
-                              }
-                              className="flex-1 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white font-mono-num"
-                            />
-                            <input
-                              type="number"
-                              min={1}
-                              value={pkgDraft.aznPrice}
-                              onChange={(e) =>
-                                setPkgDraft((p) => ({ ...p, aznPrice: e.target.value }))
-                              }
-                              className="w-20 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white font-mono-num"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onUpdateCoinPackage(pkg.id, {
-                                  coins: Math.max(10, Math.floor(Number(pkgDraft.coins) || pkg.coins)),
-                                  aznPrice: Math.max(
-                                    1,
-                                    Math.floor(Number(pkgDraft.aznPrice) || pkg.aznPrice)
-                                  ),
-                                });
-                                setEditingPkgId(null);
-                              }}
-                              className="min-h-[34px] px-3 rounded-lg bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
-                            >
-                              Saxla
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 5: Sistem, Statistika, Loglar, Tapşırıqlar & İnteqrasiyalar */}
-          {tab === 'settings' && (
-            <div className="space-y-5">
-              {/* Statistics */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-2xl border border-amber-400/25 bg-[#0B0F19] p-3">
-                  <p className="text-[11px] text-amber-300 font-semibold flex items-center gap-1">
-                    <BarChart3 className="w-3.5 h-3.5" />
-                    <span>Ümumi Sikkə</span>
-                  </p>
-                  <p className="font-mono-num text-lg font-extrabold text-white mt-0.5">
-                    {totalWalletCoins}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-rose-400/25 bg-[#0B0F19] p-3">
-                  <p className="text-[11px] text-rose-300 font-semibold">
-                    Hədiyyə Dövriyyəsi
-                  </p>
-                  <p className="font-mono-num text-lg font-extrabold text-white mt-0.5">
-                    {totalGiftCoinsVolume} ({totalGiftsSentCount})
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-cyan-400/25 bg-[#0B0F19] p-3">
-                  <p className="text-[11px] text-cyan-300 font-semibold">Toplam Almaz</p>
-                  <p className="font-mono-num text-lg font-extrabold text-white mt-0.5">
-                    {totalDiamonds}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-emerald-400/25 bg-[#0B0F19] p-3">
-                  <p className="text-[11px] text-emerald-300 font-semibold">
-                    Otaqlar &amp; Postlar
-                  </p>
-                  <p className="font-mono-num text-lg font-extrabold text-white mt-0.5">
-                    {voiceRooms.length + liveStreams.length} / {posts.length}
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick Announcement Broadcast (onSendAnnouncement) */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!announcementText.trim()) return;
-                  onSendAnnouncement(announcementText.trim());
-                  setAnnouncementText('');
-                }}
-                className="rounded-2xl border border-amber-400/25 bg-[#0B0F19] p-3.5 space-y-2.5"
-              >
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <Megaphone className="w-4 h-4" />
-                  <span>Bütün İstifadəçilərə Təcili Bildiriş / Elan Göndər</span>
-                </h3>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={announcementText}
-                    onChange={(e) => setAnnouncementText(e.target.value)}
-                    placeholder="Elan mətni yazın..."
-                    className="flex-1 min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!announcementText.trim()}
-                    className="min-h-[38px] px-4 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer disabled:opacity-40"
-                  >
-                    Göndər
-                  </button>
-                </div>
-              </form>
-
-              {/* Site Settings */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onUpdateSiteSettings({
-                    siteName: siteDraft.siteName.trim() || 'PulTok',
-                    announcementBanner: siteDraft.announcementBanner.trim(),
-                    siteRules: siteDraft.siteRules.trim(),
-                  });
-                }}
-                className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 space-y-3"
-              >
-                <h3 className="text-xs font-extrabold text-white flex items-center gap-1.5">
-                  <FileText className="w-4 h-4 text-amber-300" />
-                  <span>Sayt Ayarları (Ad, Banner &amp; Qaydalar)</span>
-                </h3>
-                <input
-                  type="text"
-                  value={siteDraft.siteName}
-                  onChange={(e) =>
-                    setSiteDraft((p) => ({ ...p, siteName: e.target.value }))
-                  }
-                  placeholder="Tətbiq adı"
-                  className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                />
-                <input
-                  type="text"
-                  value={siteDraft.announcementBanner}
-                  onChange={(e) =>
-                    setSiteDraft((p) => ({ ...p, announcementBanner: e.target.value }))
-                  }
-                  placeholder="Elan banneri"
-                  className="w-full min-h-[38px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                />
-                <textarea
-                  rows={3}
-                  value={siteDraft.siteRules}
-                  onChange={(e) =>
-                    setSiteDraft((p) => ({ ...p, siteRules: e.target.value }))
-                  }
-                  placeholder="Platforma qaydaları"
-                  className="w-full rounded-xl bg-[#121829] border border-white/15 px-3 py-2 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[38px] px-4 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>Sayt Ayarlarını Saxla</span>
-                </button>
-              </form>
-
-              {/* Hədiyyə Tarixçəsi (giftLogs) */}
-              <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2">
-                <h3 className="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
-                  <Gift className="w-4 h-4" />
-                  <span>Hədiyyə Tarixçəsi ({giftLogs.length})</span>
-                </h3>
-                <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                  {giftLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-xl bg-[#121829] px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="truncate text-slate-200">
-                        {log.giftEmoji} <strong>{log.senderName}</strong> →{' '}
-                        {log.recipientName} ({log.location})
-                      </span>
-                      <span className="font-mono-num text-amber-300 font-bold shrink-0">
-                        {log.cost} Sikkə
-                      </span>
+                        <Ban className="w-3.5 h-3.5" />
+                        <span>{u.isBanned ? 'Unban' : 'Ban'}</span>
+                      </button>
                     </div>
                   ))}
                 </div>
-              </div>
+              )}
+            </div>
+          )}
 
-              {/* Dəstək Mesajları (supportMessages) */}
-              <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2">
-                <h3 className="text-xs font-extrabold text-sky-300 flex items-center gap-1.5">
-                  <MessageSquare className="w-4 h-4" />
-                  <span>Dəstək Mesajları ({supportMessages.length})</span>
-                </h3>
-                {supportMessages.map((m) => (
+          {/* TAB 5: Tarixçə (admin_audit_logs, last 20 entries) */}
+          {tab === 'audit' && (
+            <div className="space-y-2.5">
+              {auditLoaded && auditLogs.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-8 text-center space-y-1.5">
+                  <History className="w-7 h-7 text-amber-300/60 mx-auto" />
+                  <p className="text-sm font-bold text-white">Hələ tarixçə qeydi yoxdur</p>
+                  <p className="text-xs text-purple-200/65">
+                    Admin əməliyyatları burada (son 20 qeyd) göstəriləcək.
+                  </p>
+                </div>
+              ) : (
+                auditLogs.map((log) => (
                   <div
-                    key={m.id}
-                    className="rounded-xl bg-[#121829] p-3 flex items-start justify-between gap-2 text-xs"
+                    key={log.id}
+                    className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-md p-3.5 space-y-1 text-xs"
                   >
-                    <div className="min-w-0">
-                      <p className="font-bold text-white">
-                        {m.userName} · {m.subject}
-                      </p>
-                      <p className="text-slate-300 mt-0.5">{m.message}</p>
-                    </div>
-                    {m.status === 'Yeni' ? (
-                      <button
-                        type="button"
-                        onClick={() => onReplySupportMessage(m.id)}
-                        className="px-2.5 py-1 rounded-lg bg-sky-400 text-slate-950 font-extrabold cursor-pointer shrink-0"
-                      >
-                        Cavablandı
-                      </button>
-                    ) : (
-                      <span className="text-emerald-400 font-bold shrink-0">Cavablandı</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* YouTube Tasks & Affiliate Products */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5">
-                  <h3 className="text-xs font-bold text-rose-300">
-                    YouTube Kanal / Video ({youtubeTasks.length})
-                  </h3>
-                  {youtubeTasks.map((t) => (
-                    <div
-                      key={t.id}
-                      className="rounded-xl bg-[#121829] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-white font-semibold">
-                          {t.title} (+{t.rewardCoins})
-                        </p>
-                        <p className="truncate text-[10px] text-rose-300/80">
-                          {t.channelHandle || t.url}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteYouTubeTask(t.id)}
-                        className="text-rose-400 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                  <div className="space-y-1.5">
-                    <input
-                      type="text"
-                      value={ytTitle}
-                      onChange={(e) => setYtTitle(e.target.value)}
-                      placeholder="Başlıq (məs. Zenflux AI rəsmi kanalı)"
-                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                    />
-                    <input
-                      type="text"
-                      value={ytChannel}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setYtChannel(val);
-                        if (val.trim().startsWith('@')) {
-                          setYtUrl(`https://www.youtube.com/${val.trim()}`);
-                        }
-                      }}
-                      placeholder="Kanal (@zenfluxai) və ya YouTube URL"
-                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                    />
-                    <input
-                      type="url"
-                      value={ytUrl}
-                      onChange={(e) => setYtUrl(e.target.value)}
-                      placeholder="https://www.youtube.com/@zenfluxai"
-                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                    />
-                    <div className="flex gap-1.5">
-                      <input
-                        type="number"
-                        value={ytCoins}
-                        onChange={(e) => setYtCoins(e.target.value)}
-                        className="w-20 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2 text-xs text-white font-mono-num"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const handleTrim = ytChannel.trim();
-                          const resolvedUrl =
-                            ytUrl.trim() ||
-                            (handleTrim.startsWith('@')
-                              ? `https://www.youtube.com/${handleTrim}`
-                              : 'https://www.youtube.com/@zenfluxai');
-                          const resolvedTitle =
-                            ytTitle.trim() ||
-                            (handleTrim ? `${handleTrim} Rəsmi Kanal` : 'YouTube Abunə');
-                          onAddYouTubeTask({
-                            title: resolvedTitle,
-                            url: resolvedUrl,
-                            channelHandle: handleTrim || undefined,
-                            rewardCoins: Math.max(10, Number(ytCoins) || 50),
-                          });
-                          setYtTitle('');
-                        }}
-                        className="flex-1 min-h-[34px] rounded-lg bg-rose-500 text-white text-xs font-bold cursor-pointer"
-                      >
-                        + Əlavə Et
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-[#0B0F19] p-3.5 space-y-2.5">
-                  <h3 className="text-xs font-bold text-emerald-300">
-                    Affiliate Məhsullar ({affiliateProducts.length})
-                  </h3>
-                  {affiliateProducts.map((p) => (
-                    <div
-                      key={p.id}
-                      className="rounded-xl bg-[#121829] px-2.5 py-2 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="truncate text-white">
-                        {p.title} ({p.commissionLabel})
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-amber-300 truncate">{log.action}</span>
+                      <span className="text-[11px] text-purple-200/65 font-mono-num shrink-0">
+                        {log.createdAt}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteAffiliateProduct(p.id)}
-                        className="text-rose-400 cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
                     </div>
-                  ))}
-                  <div className="space-y-1.5">
-                    <input
-                      type="text"
-                      value={affTitle}
-                      onChange={(e) => setAffTitle(e.target.value)}
-                      placeholder="Məhsul adı"
-                      className="w-full min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2.5 text-xs text-white"
-                    />
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={affCommission}
-                        onChange={(e) => setAffCommission(e.target.value)}
-                        className="flex-1 min-h-[34px] rounded-lg bg-[#121829] border border-white/15 px-2 text-xs text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!affTitle.trim()) return;
-                          onAddAffiliateProduct({
-                            title: affTitle.trim(),
-                            url: affUrl,
-                            commissionLabel: affCommission,
-                          });
-                          setAffTitle('');
-                        }}
-                        className="px-3 min-h-[34px] rounded-lg bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer"
-                      >
-                        + Əlavə
-                      </button>
-                    </div>
+                    <p className="text-[11px] text-purple-100/80 font-mono-num break-all">
+                      Hədəf ID: {log.targetId}
+                    </p>
+                    {log.note && <p className="text-[11px] text-slate-300">{log.note}</p>}
                   </div>
-                </div>
-              </div>
-
-              {/* AdSense, APK, Native Sponsor, OneSignal App ID */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  onUpdateIntegrationsConfig(intDraft);
-                }}
-                className="rounded-2xl border border-white/10 bg-[#0B0F19] p-4 space-y-2.5"
-              >
-                <h3 className="text-xs font-extrabold text-slate-200 flex items-center gap-1.5">
-                  <Bell className="w-4 h-4 text-amber-300" />
-                  <span>AdSense, APK, Native Sponsor &amp; OneSignal Ayarları</span>
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={intDraft.adSenseClientId}
-                    onChange={(e) =>
-                      setIntDraft((p) => ({ ...p, adSenseClientId: e.target.value }))
-                    }
-                    placeholder="AdSense Client ID (ca-pub-...)"
-                    className="min-h-[36px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={intDraft.oneSignalAppId}
-                    onChange={(e) =>
-                      setIntDraft((p) => ({ ...p, oneSignalAppId: e.target.value }))
-                    }
-                    placeholder="OneSignal App ID"
-                    className="min-h-[36px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={intDraft.apkDownloadUrl}
-                    onChange={(e) =>
-                      setIntDraft((p) => ({ ...p, apkDownloadUrl: e.target.value }))
-                    }
-                    placeholder="APK Yükləmə Linki"
-                    className="min-h-[36px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={intDraft.nativeSponsorTitle}
-                    onChange={(e) =>
-                      setIntDraft((p) => ({ ...p, nativeSponsorTitle: e.target.value }))
-                    }
-                    placeholder="Native Sponsor Başlığı"
-                    className="min-h-[36px] rounded-xl bg-[#121829] border border-white/15 px-3 text-xs text-white"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="min-h-[38px] px-4 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>İnteqrasiya Ayarlarını Saxla</span>
-                </button>
-              </form>
+                ))
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {previewReceiptUrl && (
+      {/* Fullscreen Receipt Lightbox */}
+      {lightboxUrl && (
         <div
-          className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setPreviewReceiptUrl(null)}
+          className="fixed inset-0 z-[95] bg-black/92 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxUrl(null)}
         >
-          <div
-            className="relative max-w-lg w-full rounded-2xl border border-white/15 bg-[#0B0F19] p-3 space-y-3"
-            onClick={(e) => e.stopPropagation()}
+          <button
+            type="button"
+            aria-label="Bağla"
+            onClick={() => setLightboxUrl(null)}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-white">Ödəniş Çeki Şəkli</span>
-              <button
-                type="button"
-                onClick={() => setPreviewReceiptUrl(null)}
-                className="min-w-[36px] min-h-[36px] rounded-lg bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <img
-              src={previewReceiptUrl}
-              alt="Ödəniş çeki böyük önizləmə"
-              className="w-full max-h-[75dvh] object-contain rounded-xl bg-black"
-            />
-          </div>
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Ödəniş çeki böyük görüntü"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88dvh] rounded-2xl object-contain border border-amber-400/40 shadow-2xl"
+          />
         </div>
       )}
     </div>
